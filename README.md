@@ -7,7 +7,7 @@
 | Case | When | What it is | Folder |
 |---|---|---|---|
 | **Anbu** — patterns after six artists' works, played as light and sound | October 2026, Seoul | One panel at a group show by six visually impaired artists. Visitors turn the knobs; each pattern has its own sound in Ableton Live. With the patterns, the panel firmware, a second board (FlowLocal) and the Live set. | [`exhibition_2026/`](exhibition_2026/) · [한국어](exhibition_2026/README.ko.md) |
-| **Ensemble** — many panels played as one | November 2026 – | A hub and eight or more panels on its Wi-Fi. Turn a knob on one and the others follow, at once or as a wave across the room. A browser console lays the room out in 2D and 3D, puts community patterns on every panel, records and edits shows, and wires MIDI to the panels with nodes. | [`ensemble/`](ensemble/) (in Korean; the console is in English) |
+| **Ensemble** — many panels played as one | November 2026, Seoul Design Festival | A hub and eight or more panels on its Wi-Fi. Turn a knob on one and the others follow, at once or as a wave across the room. A browser console lays the room out in 2D and 3D, puts community patterns on every panel, keeps scenes that a note from Ableton Live calls, records shows, and wires MIDI to the panels with nodes. With the Live set and the decks from the festival. | [`ensemble/`](ensemble/) · [한국어](ensemble/README.ko.md) |
 
 <p align="center">
   <img src="exhibition_2026/media/demo.gif" width="300" alt="A hand turns the knobs of a Patternflow LED panel; the pattern on the LEDs changes as the knobs move">

@@ -17,7 +17,7 @@
 // Reported in /api/status as `variant` / `variantVersion`, and to the hub,
 // which shows it on the console beside each panel.
 #define PF_VARIANT          "ensemble"
-#define PF_VARIANT_VERSION  "v0.2.0"
+#define PF_VARIANT_VERSION  "v0.2.1"
 
 // A hub that restarts must not leave the panels away for minutes. The core
 // raises a panel's own hotspot 15 s after its network went (net_config.h),

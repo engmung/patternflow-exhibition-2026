@@ -141,6 +141,46 @@ inline float noiseF(float x) {
 }
 }  // namespace gmath
 
+// A scene called over MIDI: a Note On (not its release) on channel 16 - the
+// channel that is every panel - from C1 (36) upward, a semitone a scene. A
+// DAW launches a clip with that one note in it and the ensemble changes with
+// the music. -1: this message calls none.
+constexpr int SCENE_NOTE_CHANNEL = 16;
+// All the scenes' programs together. Not 2 KB a scene: that was 16 KB of the
+// hub's memory held whether or not a scene kept anything, and the hub had
+// none to spare (2026-11-22: with it, the hub could no longer open a
+// connection to a panel). A graph of a dozen nodes is 150 bytes.
+constexpr size_t GRAPH_KEPT_BYTES = 4096;
+constexpr int SCENE_NOTE_FIRST = 36;
+inline int sceneOfNote(const uint8_t* m, size_t len) {
+  if (len < 3 || (m[0] & 0xF0) != 0x90 || (m[0] & 0x0F) != SCENE_NOTE_CHANNEL - 1 || (m[2] & 0x7F) == 0) return -1;
+  const int slot = (m[1] & 0x7F) - SCENE_NOTE_FIRST;
+  return slot >= 0 && slot < SCENES ? slot : -1;
+}
+
+// Where each controller starts is a byte of the program, and it is not what
+// the program is: it is where the controller was when the program was sent,
+// or when a scene kept it. Two programs that differ only there are the same
+// program with its controllers elsewhere.
+inline bool isStartByte(const uint8_t* b, size_t n, size_t i) {
+  return n > 5 && i >= 6 && i < 6 + (size_t)b[5] * 3 && (i - 6) % 3 == 2;
+}
+inline bool sameProgram(const uint8_t* a, size_t na, const uint8_t* b, size_t nb) {
+  if (na != nb) return false;
+  for (size_t i = 0; i < na; i++)
+    if (a[i] != b[i] && !(isStartByte(a, na, i) && isStartByte(b, nb, i))) return false;
+  return true;
+}
+// A program's fingerprint, for telling two apart over the console (FNV-1a
+// with the controllers' starting values left out; console/app.js works out
+// the same, drawingMark). 0 is "no program", so never a program's.
+inline uint32_t programMark(const uint8_t* b, size_t n) {
+  if (!n) return 0;
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; i++) { h ^= isStartByte(b, n, i) ? (uint8_t)0 : b[i]; h *= 16777619u; }
+  return h ? h : 1;
+}
+
 class Graph {
  public:
   void begin(Conductor* c, const ConductorIo& io) {
@@ -179,19 +219,21 @@ class Graph {
     ccFresh_ = ccWaiting_ = heard_ = 0;
     start_ = 6 + (size_t)ccCount_ * 3;
     restart(nowMs);
-    changed_ = true;
+    prime_ = false;
+    changed_ = say_ = true;
     return nullptr;
   }
   void clear() {
     len_ = 0;
-    changed_ = true;
+    changed_ = say_ = true;
   }
   bool active() const { return len_ > 0; }            // there is a program (running or not)
   // The switch. Off: nothing is driven and no controller is the graph's.
   void setEnabled(bool on, uint32_t nowMs) {
     if (on == enabled_) return;
     enabled_ = on;
-    changed_ = true;
+    changed_ = say_ = true;
+    prime_ = false;
     if (on) restart(nowMs);                           // everything it writes is sent afresh
   }
   bool enabled() const { return enabled_; }
@@ -244,8 +286,166 @@ class Graph {
     for (auto& s : seen_) s.ms = 0;
   }
 
+  // ── Scenes ────────────────────────────────────────────────────────────
+  // A scene of the conductor's is every panel's pattern and knobs. Kept with
+  // it here, when the person asks, is the program that was running and
+  // whether the switch was on - calling the scene brings those back too. A
+  // scene saved without is a scene of patterns and knobs, and leaves the
+  // program alone.
+  // False: the scenes' programs together would be too long (the scene then
+  // keeps what it kept before).
+  //
+  // Where the controllers are now is the scene's too, kept in the program's
+  // own "starts at" bytes: a knob the graph drives is then, when the scene is
+  // called, where it was when the scene was saved - like every other knob -
+  // and goes on from there when its controller next speaks. (Before, a call
+  // left the controllers where they last were, and the knobs they drive came
+  // back as whatever that made them: "some of it is saved and some is not",
+  // 2026-11-26.)
+  bool keep(int slot) {
+    if (slot < 0 || slot >= SCENES || !put(slot, code_, len_, enabled_)) return false;
+    Kept& k = kept_[slot];
+    for (int i = 0; k.len && i < ccCount_; i++) {
+      const float v = (ccWaiting_ & (1u << i)) ? ccNext_[i] : cc_[i];
+      pool_[k.at + 6 + i * 3 + 2] = (uint8_t)clampTo<int>((int)(v * 127.0f + 0.5f), 0, 127);
+    }
+    keptChanged_ |= (uint8_t)(1u << slot);
+    return true;
+  }
+  // A scene saved without its nodes: one graph serves every scene, and the
+  // scene still keeps where that graph's controllers were - as a program of
+  // nothing but its list of controllers. Called, it leaves the running
+  // program alone and puts the controllers it knows back, so the knobs the
+  // graph drives are as the scene was saved (2026-11-26: without this they
+  // came back as wherever the controllers happened to be).
+  bool keepControllers(int slot) {
+    if (slot < 0 || slot >= SCENES) return false;
+    uint8_t b[7 + GRAPH_MAX_CC * 3];
+    const int count = len_ ? ccCount_ : 0;
+    size_t n = 0;
+    b[n++] = 'P'; b[n++] = 'F'; b[n++] = 'G'; b[n++] = 1; b[n++] = 1; b[n++] = (uint8_t)count;
+    for (int i = 0; i < count; i++) {
+      const float v = (ccWaiting_ & (1u << i)) ? ccNext_[i] : cc_[i];
+      b[n++] = code_[6 + i * 3];
+      b[n++] = code_[6 + i * 3 + 1];
+      b[n++] = (uint8_t)clampTo<int>((int)(v * 127.0f + 0.5f), 0, 127);
+    }
+    b[n++] = G_END;
+    if (!put(slot, b, n, enabled_)) return false;
+    keptChanged_ |= (uint8_t)(1u << slot);
+    return true;
+  }
+  // Nothing but a list of controllers: what keepControllers keeps (no graph compiles to that).
+  static bool controllersOnly(const uint8_t* b, size_t n) { return n >= 7 && n == 7 + (size_t)b[5] * 3; }
+
+  void drop(int slot) {
+    if (slot < 0 || slot >= SCENES || !kept_[slot].has) return;
+    take(slot);
+    keptChanged_ |= (uint8_t)(1u << slot);
+    say_ = true;
+  }
+  // From the hub's flash. A program this hub does not understand is not kept.
+  bool setKept(int slot, const uint8_t* bytes, size_t n, bool enabled) {
+    if (slot < 0 || slot >= SCENES || (n && check(bytes, n))) return false;
+    return put(slot, bytes, n, enabled);
+  }
+  // The program that was staged (stageStart, stageMore), kept under a scene
+  // instead of run: a console putting a scene back. And "no program", kept.
+  const char* stageKeep(int slot, bool enabled) {
+    if (slot < 0 || slot >= SCENES) { stageWant_ = 0; return "no such scene"; }
+    if (!stageWant_ || stageLen_ != stageWant_) { stageWant_ = 0; return "the program did not arrive whole"; }
+    stageWant_ = 0;
+    const char* problem = check(stage_, stageLen_);
+    if (problem) return problem;
+    if (!put(slot, stage_, stageLen_, enabled)) return "the scenes' graphs together are too long for the hub";
+    keptChanged_ |= (uint8_t)(1u << slot);
+    return nullptr;
+  }
+  bool keepNone(int slot, bool enabled) {
+    if (slot < 0 || slot >= SCENES || !put(slot, code_, 0, enabled)) return false;
+    keptChanged_ |= (uint8_t)(1u << slot);
+    return true;
+  }
+  // What a scene keeps, in pieces, for a console's copy. "len" -1: it keeps none.
+  void sayKept(int slot) {
+    if (slot < 0 || slot >= SCENES) return;
+    const Kept& k = kept_[slot];
+    size_t at = 0;
+    do {
+      const size_t n = k.has && k.len - at > 240 ? 240 : (k.has ? k.len - at : 0);
+      char text[324];
+      const size_t chars = n ? base64Encode(pool_ + k.at + at, n, text) : 0;
+      Out o(line_, sizeof(line_));
+      o.str("{\"t\":\"scenep\",\"slot\":").i32(slot).str(",\"len\":").i32(k.has ? (int32_t)k.len : -1);
+      o.str(",\"en\":").u32(k.has && k.enabled ? 1 : 0).str(",\"at\":").u32((uint32_t)at).str(",\"d\":\"").raw(text, chars).str("\"}");
+      if (!o.overflow && io_.line) io_.line(io_.ctx, o.buf, o.len);
+      at += 240;
+    } while (k.has && at < k.len);
+  }
+  // kept: the scene keeps the program (its nodes). keptAny: it keeps something - the program, or only where
+  // the controllers were - which is what goes to the flash and to a console's copy.
+  bool keptAny(int slot) const { return slot >= 0 && slot < SCENES && kept_[slot].has; }
+  bool kept(int slot) const { return keptAny(slot) && !controllersOnly(pool_ + kept_[slot].at, kept_[slot].len); }
+  const uint8_t* keptBytes(int slot) const { return pool_ + (keptAny(slot) ? kept_[slot].at : 0); }
+  size_t keptSize(int slot) const { return keptAny(slot) ? kept_[slot].len : 0; }
+  bool keptEnabled(int slot) const { return keptAny(slot) && kept_[slot].enabled; }
+  size_t keptRoom() const { return GRAPH_KEPT_BYTES - poolUsed_; }      // bytes left for the scenes' programs
+  // The hub's glue keeps them in flash: a bit for every scene whose program has changed since this was last asked.
+  uint8_t takeKeptChanged() { const uint8_t was = keptChanged_; keptChanged_ = 0; return was; }
+
+  // Calling a scene: the panels' part is the conductor's; the program's is
+  // here, with the controllers where the scene has them.
+  bool recallScene(int slot, bool ripple, int origin, int glideMs, uint32_t nowMs) {
+    if (!c_ || !c_->sceneRecall(slot, ripple, origin, glideMs)) return false;
+    if (kept_[slot].has) {
+      const Kept& k = kept_[slot];
+      const uint8_t* bytes = pool_ + k.at;
+      if (controllersOnly(bytes, k.len)) {
+        // No program of its own: the one that is running stays, and those of its
+        // controllers the scene knows go to where it has them.
+        for (int j = 0; j < bytes[5]; j++)
+          for (int i = 0; len_ && i < ccCount_; i++)
+            if (code_[6 + i * 3] == bytes[6 + j * 3] && code_[6 + i * 3 + 1] == bytes[6 + j * 3 + 1]) putController(i, bytes[6 + j * 3 + 2], nowMs);
+      } else {
+        if (!k.len) clear();
+        else if (!sameProgram(bytes, k.len, code_, len_)) {
+          load(bytes, k.len, nowMs);
+          for (int i = 0; monitor_ && i < ccCount_; i++) sayMidi(code_[6 + i * 3], code_[6 + i * 3 + 1], code_[6 + i * 3 + 2], nowMs);
+        } else {
+          // The program that is running already: it is not started again (an LFO
+          // keeps its place), and only the controllers go to where the scene has them.
+          for (int i = 0; i < ccCount_; i++) putController(i, bytes[6 + i * 3 + 2], nowMs);
+        }
+        setEnabled(k.enabled, nowMs);
+      }
+    }
+    // What the scene holds is what shows: at its next step the graph only
+    // notes what it would give, and gives nothing - until a controller speaks
+    // or a value of its own moves (an LFO goes on moving). Giving its values
+    // afresh here put the knobs it drives wherever the graph had them, over
+    // what the scene was saved with.
+    prime_ = true;
+    say_ = true;
+    return true;
+  }
+  // What is running and what each scene keeps, as marks a console can compare:
+  // "run" the running program's (0: none), "k" each scene's (-1: it keeps
+  // none), "room" the bytes left for the scenes' programs.
+  void say() {
+    say_ = false;
+    Out o(line_, sizeof(line_));
+    o.str("{\"t\":\"sn\",\"run\":").u32(programMark(code_, len_)).str(",\"en\":").u32(enabled_ ? 1 : 0).str(",\"k\":[");
+    for (int s = 0; s < SCENES; s++) {
+      if (s) o.ch(',');
+      if (kept(s)) o.u32(programMark(pool_ + kept_[s].at, kept_[s].len)); else o.i32(-1);
+    }
+    o.str("],\"room\":").u32((uint32_t)keptRoom()).ch('}');
+    if (!o.overflow && io_.line) io_.line(io_.ctx, o.buf, o.len);
+  }
+
   // ── Every pass of the hub's loop ──────────────────────────────────────
   void tick(uint32_t nowMs) {
+    if (say_) say();
     if (!c_ || !len_ || !enabled_) return;
     const uint32_t dtMs = since(nowMs, lastMs_);
     if (dtMs < GRAPH_TICK_MS) return;
@@ -275,6 +475,7 @@ class Graph {
       for (int k = 0; k < KNOBS; k++) {
         if (!(wrote & (1 << k))) continue;
         const int v = clampTo<int>((int)(out[k] * (float)KNOB_MAX + 0.5f), 0, KNOB_MAX);
+        if (prime_ && !(from[k] & heard_)) { sent_[i][k] = (int16_t)v; continue; }
         if (v == sent_[i][k] && !(from[k] & heard_)) continue;
         sent_[i][k] = (int16_t)v;
         knob[k] = v;
@@ -283,12 +484,14 @@ class Graph {
       int pattern = -1;
       if (wrote & (1 << GO_PATTERN)) {
         const int v = clampTo<int>((int)gmath::floorF(out[GO_PATTERN] + 0.5f), 0, NO_PATTERN - 1);
-        if (v != sent_[i][GO_PATTERN] || (from[GO_PATTERN] & heard_)) { sent_[i][GO_PATTERN] = (int16_t)v; pattern = v; any = true; }
+        if (prime_ && !(from[GO_PATTERN] & heard_)) sent_[i][GO_PATTERN] = (int16_t)v;
+        else if (v != sent_[i][GO_PATTERN] || (from[GO_PATTERN] & heard_)) { sent_[i][GO_PATTERN] = (int16_t)v; pattern = v; any = true; }
       }
       if (any) c_->setPanel(i, pattern, knob, GRAPH_GLIDE_MS);
       if (wrote & (1 << GO_BRIGHT)) {
         const int v = BRIGHTNESS_MIN + (int)(clampTo<float>(out[GO_BRIGHT], 0.0f, 1.0f) * (float)(255 - BRIGHTNESS_MIN) + 0.5f);
-        if (v != sent_[i][GO_BRIGHT] || (from[GO_BRIGHT] & heard_)) { sent_[i][GO_BRIGHT] = (int16_t)v; c_->setBrightness(i, v); }
+        if (prime_ && !(from[GO_BRIGHT] & heard_)) sent_[i][GO_BRIGHT] = (int16_t)v;
+        else if (v != sent_[i][GO_BRIGHT] || (from[GO_BRIGHT] & heard_)) { sent_[i][GO_BRIGHT] = (int16_t)v; c_->setBrightness(i, v); }
       }
 
       if (monitorDue && !monitored && (monitorId_ == 0 || p.id == monitorId_)) {
@@ -297,6 +500,7 @@ class Graph {
       }
     }
     if (monitorDue) monitorMs_ = nowMs;
+    prime_ = false;
 
     // The controllers: what the program has now been run on, and the values
     // that waited for this step to be over (a tap's release) come up.
@@ -359,6 +563,49 @@ class Graph {
   }
 
  private:
+  // A controller put where a scene has it (0..127): the program reads it there from now on, and a console
+  // that is watching sees its fader go there.
+  void putController(int i, uint8_t value, uint32_t nowMs) {
+    const uint32_t bit = 1u << i;
+    code_[6 + i * 3 + 2] = value;
+    cc_[i] = ccSeen_[i] = (float)value / 127.0f;
+    ccFresh_ &= ~bit;
+    ccWaiting_ &= ~bit;
+    heard_ &= ~bit;
+    changed_ = true;
+    if (monitor_) sayMidi(code_[6 + i * 3], code_[6 + i * 3 + 1], value, nowMs);
+  }
+
+  // The scenes' programs lie end to end in one pool. Taking one out closes
+  // the gap; putting one in replaces what the scene kept (and is refused,
+  // with nothing changed, if it would not fit).
+  void take(int slot) {
+    Kept& k = kept_[slot];
+    if (k.has && k.len) {
+      const size_t from = (size_t)k.at + k.len;
+      for (size_t i = from; i < poolUsed_; i++) pool_[i - k.len] = pool_[i];
+      for (int s = 0; s < SCENES; s++)
+        if (kept_[s].has && kept_[s].at > k.at) kept_[s].at = (uint16_t)(kept_[s].at - k.len);
+      poolUsed_ -= k.len;
+    }
+    k.has = false;
+    k.len = 0;
+    k.at = 0;
+  }
+  bool put(int slot, const uint8_t* bytes, size_t n, bool enabled) {
+    Kept& k = kept_[slot];
+    if (n > keptRoom() + (k.has ? k.len : 0)) return false;
+    take(slot);
+    k.has = true;
+    k.enabled = enabled;
+    k.len = (uint16_t)n;
+    k.at = (uint16_t)poolUsed_;
+    copyBytes(pool_ + poolUsed_, bytes, n);
+    poolUsed_ += n;
+    say_ = true;
+    return true;
+  }
+
   void restart(uint32_t nowMs) {
     startMs_ = nowMs;
     lastMs_ = nowMs - GRAPH_TICK_MS;
@@ -563,6 +810,14 @@ class Graph {
 
   uint8_t stage_[GRAPH_MAX_BYTES];
   size_t stageLen_ = 0, stageWant_ = 0;
+
+  struct Kept { bool has = false; bool enabled = false; uint16_t len = 0, at = 0; };
+  Kept kept_[SCENES];                              // the program each scene keeps, if it keeps one: where in the pool
+  uint8_t pool_[GRAPH_KEPT_BYTES];
+  size_t poolUsed_ = 0;
+  uint8_t keptChanged_ = 0;
+  bool say_ = false;                               // the `sn` line is due
+  bool prime_ = false;                             // a scene was just called: the next step notes its values and gives none
 
   bool monitor_ = false;
   int monitorId_ = 0;

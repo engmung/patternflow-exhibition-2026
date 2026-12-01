@@ -46,7 +46,7 @@ constexpr int SCENES = 8;
 constexpr int MAX_NAMES = 96;        // pattern names, learned from the panels or told by the console
 constexpr size_t NAME_LEN = 24;
 constexpr int NAMES_A_LINE = 24;     // names in one "names" line to the console
-constexpr size_t SAVE_MAX = 4352;    // the most save() writes
+constexpr size_t SAVE_MAX = 4608;    // the most save() writes
 
 constexpr uint32_t PANEL_TIMEOUT_MS = 3000;    // six missed heartbeats
 constexpr uint32_t MAX_DELAY_MS = 30000;       // no wave takes longer than this to cross
@@ -89,6 +89,7 @@ struct SceneEntry {
 struct Scene {
   bool used = false;
   uint8_t count = 0;
+  char name[NAME_LEN] = {0};         // what the person calls it
   SceneEntry e[MAX_PANELS];
 };
 
@@ -217,7 +218,9 @@ class Conductor {
     for (int i = 0; i < MAX_PANELS; i++) { panels_[i] = Panel(); wires_[i] = 0; }
     wireDistDirty_ = true;
     wiresDirty_ = true;
-    for (int s = 0; s < SCENES; s++) { scenes_[s].used = false; scenes_[s].count = 0; }
+    for (int s = 0; s < SCENES; s++) { scenes_[s].used = false; scenes_[s].count = 0; scenes_[s].name[0] = 0; }
+    lastScene_ = -1;
+    sceneCalls_ = 0;
     head_ = 0;
     count_ = 0;
     eventSeq_ = 0;
@@ -471,9 +474,17 @@ class Conductor {
   }
 
   // Scenes: what every panel is showing, kept under a number.
+  //
+  // A panel the hub holds no target for - one that has not been on since the
+  // hub started - is not in what there is to save. It keeps what the scene had
+  // for it before: saving with three panels on is a change to those three, not
+  // the loss of the other seven. (It used to be dropped from the scene, and a
+  // call then left it showing the scene before - so that saving one scene
+  // seemed to change another, 2026-11-27.)
   bool sceneSave(int slot) {
     if (slot < 0 || slot >= SCENES) return false;
     Scene& s = scenes_[slot];
+    const Scene was = s;
     s.count = 0;
     for (int i = 0; i < MAX_PANELS; i++) {
       const Panel& p = panels_[i];
@@ -483,7 +494,13 @@ class Conductor {
       e.pattern = p.tPattern;
       for (int k = 0; k < KNOBS; k++) e.knob[k] = p.tKnob[k];
     }
+    for (int j = 0; was.used && j < was.count && s.count < MAX_PANELS; j++) {
+      const int i = findPanel(was.e[j].uid);
+      if (i < 0 || panels_[i].haveTarget) continue;      // forgotten, or saved afresh just now
+      s.e[s.count++] = was.e[j];
+    }
     s.used = s.count > 0;
+    if (s.used) lastScene_ = (int8_t)slot;       // what the panels show now is this scene
     scenesDirty_ = true;
     touchPersist();
     return s.used;
@@ -492,10 +509,95 @@ class Conductor {
     if (slot < 0 || slot >= SCENES) return false;
     scenes_[slot].used = false;
     scenes_[slot].count = 0;
+    scenes_[slot].name[0] = 0;
+    if (lastScene_ == slot) lastScene_ = -1;
     scenesDirty_ = true;
     touchPersist();
     return true;
   }
+  // A scene's name, for the person at the console. An empty one can be named before it is saved.
+  bool sceneName(int slot, const char* name) {
+    if (slot < 0 || slot >= SCENES) return false;
+    char fresh[NAME_LEN];
+    setTextUtf8(fresh, NAME_LEN, name);
+    if (sameBytes(scenes_[slot].name, fresh, NAME_LEN)) return true;
+    copyBytes(scenes_[slot].name, fresh, NAME_LEN);
+    scenesDirty_ = true;
+    touchPersist();
+    return true;
+  }
+  const char* sceneNameAt(int slot) const { return slot >= 0 && slot < SCENES ? scenes_[slot].name : ""; }
+
+  // A scene's content said and taken, for a console that keeps a copy of it:
+  // to tell what has changed since, and to put a scene back as it was.
+  // Said in pieces of eight panels a line; taken an entry at a time after a
+  // start that empties it.
+  void saySceneContent(int slot) {
+    if (slot < 0 || slot >= SCENES) return;
+    const Scene& s = scenes_[slot];
+    const int count = s.used ? s.count : 0;
+    int at = 0;
+    do {
+      Out o(line_, sizeof(line_));
+      o.str("{\"t\":\"scene\",\"slot\":").i32(slot).str(",\"of\":").i32(count).str(",\"at\":").i32(at).str(",\"e\":[");
+      for (int j = at; j < count && j < at + 8; j++) {
+        if (j > at) o.ch(',');
+        o.str("[\"");
+        for (int b = 0; b < 6; b++) o.hex8(s.e[j].uid[b]);
+        o.str("\",").u32(s.e[j].pattern);
+        for (int k = 0; k < KNOBS; k++) o.ch(',').u32(s.e[j].knob[k]);
+        o.ch(']');
+      }
+      o.str("]}");
+      flush(o);
+      at += 8;
+    } while (at < count);
+  }
+  bool scenePutStart(int slot) {
+    if (slot < 0 || slot >= SCENES) return false;
+    scenes_[slot].used = false;
+    scenes_[slot].count = 0;
+    scenesDirty_ = true;
+    touchPersist();
+    return true;
+  }
+  bool scenePutEntry(int slot, const uint8_t uid[6], int pattern, const int knob[KNOBS]) {
+    if (slot < 0 || slot >= SCENES || scenes_[slot].count >= MAX_PANELS) return false;
+    Scene& s = scenes_[slot];
+    SceneEntry& e = s.e[s.count++];
+    copyBytes(e.uid, uid, 6);
+    e.pattern = (uint8_t)clampTo<int>(pattern, 0, NO_PATTERN - 1);
+    for (int k = 0; k < KNOBS; k++) e.knob[k] = (uint16_t)clampTo<int>(knob[k], 0, KNOB_MAX);
+    s.used = true;
+    scenesDirty_ = true;
+    touchPersist();
+    return true;
+  }
+  // Which scene the panels are said to be in, without calling it (a console undoing a call).
+  bool sceneSetCurrent(int slot) {
+    if (slot < -1 || slot >= SCENES) return false;
+    lastScene_ = (int8_t)slot;
+    scenesDirty_ = true;
+    return true;
+  }
+  // A mark of a scene's content (0: empty), so a console knows when its copy is old.
+  uint32_t sceneMark(int slot) const {
+    if (slot < 0 || slot >= SCENES || !scenes_[slot].used) return 0;
+    const Scene& s = scenes_[slot];
+    uint32_t h = 2166136261u;
+    auto eat = [&h](uint8_t b) { h ^= b; h *= 16777619u; };
+    for (int j = 0; j < s.count; j++) {
+      for (int b = 0; b < 6; b++) eat(s.e[j].uid[b]);
+      eat(s.e[j].pattern);
+      for (int k = 0; k < KNOBS; k++) { eat((uint8_t)s.e[j].knob[k]); eat((uint8_t)(s.e[j].knob[k] >> 8)); }
+    }
+    return h ? h : 1;
+  }
+  // The scene saved or called last (-1: none since the hub started), and how
+  // many have been called: a console tells a second call of the same scene
+  // from no call by that.
+  int sceneCurrent() const { return lastScene_; }
+  uint32_t sceneCalls() const { return sceneCalls_; }
   bool sceneRecall(int slot, bool ripple, int origin, int glideMs) {
     if (slot < 0 || slot >= SCENES || !scenes_[slot].used) return false;
     const uint16_t glide = (uint16_t)clampTo<int>(glideMs < 0 ? cfg_.glideMs : glideMs, 0, 60000);
@@ -503,6 +605,9 @@ class Conductor {
     Event* e = push(0x1F, (uint16_t)slot, wave ? origin : -1, !wave, false, glide, EV_SCENE);
     (void)e;
     runWaves();
+    lastScene_ = (int8_t)slot;
+    sceneCalls_++;
+    scenesDirty_ = true;
     return true;
   }
   bool sceneUsed(int slot) const { return slot >= 0 && slot < SCENES && scenes_[slot].used; }
@@ -651,6 +756,8 @@ class Conductor {
         if (place[j] >= 0 && ((wires_[i] >> j) & 1u)) m |= 1u << place[j];
       b[n++] = (uint8_t)m; b[n++] = (uint8_t)(m >> 8); b[n++] = (uint8_t)(m >> 16);
     }
+    // Version 5: the scenes' names.
+    for (int s = 0; s < SCENES; s++) { copyBytes(b + n, scenes_[s].name, NAME_LEN); n += NAME_LEN; }
     return n;
   }
 
@@ -688,7 +795,7 @@ class Conductor {
   }
 
  private:
-  static constexpr uint8_t SAVE_VERSION = 4;       // 1: a place was x and y; 2: and z; 3: and how it is turned; 4: and the wires. All load.
+  static constexpr uint8_t SAVE_VERSION = 5;       // 1: a place was x and y; 2: and z; 3: and how it is turned; 4: and the wires; 5: and the scenes' names. All load.
   static constexpr uint32_t WAVE_TICK_MS = 5;
   static constexpr uint32_t SEND_MIN_MS = 30;      // a changing target: 33 STATEs a second at most
   static constexpr uint32_t RESEND_MS = 200;       // not acknowledged: again, five times a second
@@ -749,6 +856,7 @@ class Conductor {
         Scene& sc = scenes_[s];
         sc.used = c > 0;
         sc.count = (uint8_t)c;
+        sc.name[0] = 0;                 // one saved before scenes had names has none
         for (int j = 0; j < c; j++) {
           const uint8_t* e = b + n + (size_t)j * 15;
           copyBytes(sc.e[j].uid, e, 6);
@@ -775,6 +883,17 @@ class Conductor {
       }
       n += 1 + (size_t)count * 3;
     }
+    if (b[4] >= 5) {
+      if (!need((size_t)SCENES * NAME_LEN)) return false;
+      if (store) {
+        for (int s = 0; s < SCENES; s++) {
+          copyBytes(scenes_[s].name, b + n + (size_t)s * NAME_LEN, NAME_LEN);
+          scenes_[s].name[NAME_LEN - 1] = 0;
+        }
+      }
+      n += (size_t)SCENES * NAME_LEN;
+    }
+    if (store) lastScene_ = -1;
     return true;
   }
 
@@ -1301,7 +1420,11 @@ class Conductor {
       Out o(line_, sizeof(line_));
       o.str("{\"t\":\"scenes\",\"u\":[");
       for (int s = 0; s < SCENES; s++) { if (s) o.ch(','); o.u32(scenes_[s].used ? scenes_[s].count : 0); }
-      o.str("]}");
+      o.str("],\"n\":[");
+      for (int s = 0; s < SCENES; s++) { if (s) o.ch(','); o.json(scenes_[s].name, NAME_LEN); }
+      o.str("],\"h\":[");
+      for (int s = 0; s < SCENES; s++) { if (s) o.ch(','); o.u32(sceneMark(s)); }
+      o.str("],\"cur\":").i32(lastScene_).str(",\"seq\":").u32(sceneCalls_).ch('}');
       flush(o);
     }
     for (int i = 0; i < MAX_PANELS; i++) {
@@ -1331,6 +1454,8 @@ class Conductor {
   Config cfg_;
   Panel panels_[MAX_PANELS];
   Scene scenes_[SCENES];
+  int8_t lastScene_ = -1;
+  uint32_t sceneCalls_ = 0;
   Event events_[MAX_EVENTS];
   int head_ = 0;
   int count_ = 0;

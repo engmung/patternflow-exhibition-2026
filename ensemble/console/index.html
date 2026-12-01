@@ -71,6 +71,36 @@ h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
 .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 .seg.small button { padding: 3px 9px; font-size: 12.5px; }
+#insp-set > .seg { align-self: flex-start; }
+.scn-fold > summary { cursor: pointer; user-select: none; }
+.scn-fold > summary h2 { display: inline; margin-right: 8px; }
+.scn-fold[open] > summary { margin-bottom: 8px; }
+.scn-fold .check { margin: 6px 0; }
+#scn-quick[hidden], #ng-scn-save[hidden] { display: none; }
+#ng-scn { position: absolute; right: 10px; top: 210px; width: 320px; z-index: 3; box-sizing: border-box; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 7px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--rule); border-radius: 8px; }
+#ng-stage.dragging #ng-scn { pointer-events: none; opacity: 0.35; }
+#ng-scn .ng-scn-head { display: flex; align-items: baseline; gap: 8px; }
+#ng-scn .ng-scn-head .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ng-scn-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.scn-chip { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); font-size: 12px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scn-chip b { color: var(--faint); font-weight: 600; }
+.scn-chip.empty { color: var(--faint); border-style: dashed; }
+.scn-chip.keeps { border-bottom: 2px solid var(--muted); }
+.scn-chip.cur { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+.scn-chip.cur b { color: var(--cream); }
+.scn-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+.scn .scn-few { font-size: 10.5px; line-height: 1.5; color: var(--warn); border: 1px solid var(--warn); border-radius: 4px; padding: 0 4px; }
+.scn .scn-few[hidden] { display: none; }
+.scn { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto auto auto auto; gap: 4px; align-items: center; margin-bottom: 4px; }
+.scn .scn-num { text-align: center; font-size: 12.5px; font-weight: 600; color: var(--faint); border-radius: 4px; padding: 2px 0; }
+.scn.cur .scn-num { background: var(--ink); color: var(--cream); }
+.scn input[type="text"] { padding: 3px 6px; font-size: 12.5px; min-width: 0; width: 100%; }
+.scn .btn.small { padding: 3px 7px; }
+.scn .scn-n { font-size: 10.5px; line-height: 1.5; color: var(--muted); border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; }
+.scn .scn-n[hidden], .scn .btn[hidden] { display: none; }
+.scn .btn.due { border-color: var(--warn); color: var(--warn); }
+.set-sub { padding-left: 10px; border-left: 2px solid var(--rule); }
+.set-sub[hidden] { display: none; }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--rule); font-size: 12px; color: var(--muted); background: var(--panel); }
 .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
@@ -249,6 +279,8 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
 .gn-val { color: #625C51; font-size: 11.5px; min-width: 30px; text-align: right; }
 .gn-row.out .gn-val { margin-right: auto; text-align: left; }
 .sock { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #9A9384; border: 2px solid #FFFCFA; box-shadow: 0 0 0 1px #6B655B; cursor: crosshair; top: 50%; margin-top: -6px; }
+/* A wider place to press and to let go than the dot that is drawn: the height of its row. */
+.sock::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
 .sock.in { left: -7px; }
 .sock.out { right: -7px; }
 .sock.in.wired, .sock:hover { background: var(--led); }
@@ -326,6 +358,8 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
     <span class="pill" id="conn-status">Starting</span>
   </div>
   <div class="stats num" id="hub-stats" aria-live="off"></div>
+  <button type="button" class="btn small" id="undo-btn" aria-label="Undo" disabled>↶</button>
+  <button type="button" class="btn small" id="redo-btn" aria-label="Redo" disabled>↷</button>
   <button type="button" class="btn small" id="help-open" aria-haspopup="dialog">Help</button>
 </header>
 
@@ -342,6 +376,16 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
       <div class="row"><label for="all-bright">Brightness</label><div class="grow"><input type="range" id="all-bright" min="5" max="255" step="1" value="128"></div><span class="val num" id="all-bright-v">–</span></div>
       <div class="actions"><button type="button" class="btn small" id="all-sleep" aria-pressed="false">Sleep</button></div>
       <p class="note" id="all-pattern-warn" style="color:var(--warn)" hidden></p>
+    </div>
+
+    <div class="group">
+      <details class="scn-fold" id="scn-more">
+        <summary><h2>Scenes</h2><span class="note" id="scn-now"></span></summary>
+        <div id="scn-rows"></div>
+        <label class="check" title="Off: one graph for every scene - a scene is the panels' patterns and knobs and where the controllers were, and calling it leaves the graph alone. On: a scene also keeps the node graph the hub is running and whether Nodes is on, and calling it brings them back"><input type="checkbox" id="scn-nodes" checked> Save the nodes too</label>
+        <p class="note">From a DAW: a note on MIDI channel 16 calls a scene. C1 is the first, G1 the eighth.</p>
+      </details>
+      <button type="button" class="btn primary" id="scn-quick" hidden></button>
     </div>
 
     <div class="group">
@@ -454,11 +498,21 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
 
     <div id="insp-set" class="group" hidden>
       <h2>Set from the console</h2>
-      <div class="seg small" role="group" aria-label="Which panels take the value">
-        <button type="button" id="scope-one" aria-pressed="true" title="The selected panels and no other, whatever the rules on the left say">Selected</button>
-        <button type="button" id="scope-turn" aria-pressed="false" title="As if that panel's own knob had been turned: the rules on the left decide who else takes it - Solo, Sync or Ripple, and only along the wires when that is on">As a turn</button>
-        <button type="button" id="scope-wave" aria-pressed="false" title="Every panel, as a wave from the selected one">Ripple</button>
-        <button type="button" id="scope-all" aria-pressed="false" title="Every panel at once">All</button>
+      <div class="seg small" role="group" aria-label="How what is set here reaches the panels">
+        <button type="button" id="set-turn" aria-pressed="false" title="As if the selected panel's own knob had been turned: the rules on the left (When a knob turns) decide who else takes it - Solo, Sync or Ripple, and only along the wires when that is on">As a turn</button>
+        <button type="button" id="set-direct" aria-pressed="true" title="Straight to the panels chosen below, whatever the rules on the left say">Direct</button>
+      </div>
+      <div class="set-sub" id="scope-direct">
+        <div class="seg small" role="group" aria-label="Which panels take the value">
+          <button type="button" id="scope-one" aria-pressed="true" title="The selected panels and no other">Selected</button>
+          <button type="button" id="scope-wave" aria-pressed="false" title="Every panel, as a wave from the selected one">Ripple</button>
+          <button type="button" id="scope-all" aria-pressed="false" title="Every panel at once">All</button>
+        </div>
+      </div>
+      <p class="note" id="set-says" style="white-space:pre-line"></p>
+      <div class="row" id="set-wait" hidden>
+        <span class="note" id="set-wait-says" style="flex:1;color:var(--warn)"></span>
+        <button type="button" class="btn small" id="set-wait-stop">Stop the show</button>
       </div>
       <div class="field"><span>Pattern</span><div class="step">
         <button type="button" class="btn" id="p-pattern-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
@@ -567,7 +621,7 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
   <section class="col" aria-label="Firmware">
     <div class="group">
       <div class="pat-head"><h2>Firmware</h2></div>
-      <p class="note">The ensemble's panel image, <span class="mono">firmware.bin</span>. Choose it once and this browser keeps it. A new panel running anything else gets it as it comes in, and the panels below can be updated with it. About two minutes a panel.</p>
+      <p class="note">The ensemble's panel image, <span class="mono">firmware.bin</span>. Choose it once and this browser keeps it. A new panel running anything else gets it as it comes in, and the panels below can be updated with it. About twenty seconds a panel.</p>
       <div class="row"><button type="button" class="btn" id="su-file-pick">Choose firmware.bin</button><span class="note" id="su-file-info" style="flex:1">None chosen</span></div>
       <input type="file" id="su-file" accept=".bin,application/octet-stream" hidden>
       <ul class="pat-panels" id="su-panels"></ul>
@@ -646,6 +700,11 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
     </div>
     <div class="node-menu" id="ng-menu" hidden></div>
     <canvas id="ng-mini" aria-label="Where the panels are, and their numbers" hidden></canvas>
+    <div id="ng-scn" aria-label="Scenes">
+      <div class="ng-scn-head"><h2>Scenes</h2><span class="note" id="ng-scn-now"></span></div>
+      <div id="ng-scn-chips"></div>
+      <button type="button" class="btn small primary" id="ng-scn-save" hidden></button>
+    </div>
   </div>
 </main>
 
@@ -708,7 +767,9 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
         <tr><th><kbd>F</kbd></th><td>Wire the selection, as Blender joins vertices. Two panels: a wire between them (or away with it). More: a chain, each to its nearest</td></tr>
         <tr><th><kbd>Ctrl</kbd> + right-drag</th><td>Cut every wire the stroke crosses</td></tr>
         <tr><th><b>Wire</b> button</th><td>The same with the left button: drag panel → panel to join, drag from empty space to cut</td></tr>
-        <tr><th>The side column</th><td>Says what the selected panel is wired to, and removes its wires. Under <b>Set from the console</b>, <b>As a turn</b> sends a change the way a turn of that panel's own knob would go: to the panels its wires lead to when Only along wires is on</td></tr>
+        <tr><th>Scenes</th><td>Eight of them, kept by the hub. A scene is every panel's pattern and four knobs under a number and a name and, with <b>Save the nodes too</b>, the node graph the hub is running and whether Nodes is on. The one called or saved last is the current one. When what the panels show (their patterns, a knob set from here) or the graph is no longer what it keeps, <b>Save to scene N</b> appears - on the Stage under Scenes, and on the node page: one press saves it there. Open <b>Scenes</b> for the list: <b>Go</b> calls one, <b>Save</b> keeps the present state in that one, ✕ empties it. On the node page the same eight are the small buttons at the right: a press calls a scene, or fills an empty one. A called scene shows what it was saved with, knobs the nodes drive included: the graph gives nothing until a controller speaks or a value of its own moves, and the controllers are put back where they were when the scene was saved, so it goes on from there. Without <b>Save the nodes too</b> one graph serves every scene. From a DAW a scene is called by a note on MIDI channel 16: C1 the first, up to G1 the eighth (in Live: one MIDI track sent to Patternflow Ensemble on channel 16, and in each scene's row a clip with that one note, its Loop off)</td></tr>
+        <tr><th>Undo</th><td><b>Ctrl+Z</b> undoes and <b>Ctrl+Shift+Z</b> (or Ctrl+Y) does again what was done from this console, on any page: panels moved, turned, numbered or named, wires, the rules, values set from here, the node graph and its switch, scenes saved, replaced, emptied, named or called. The arrows at the top right do the same. What a hand at a panel or MIDI did is not a step and is left alone. In a text field Ctrl+Z is that field's own. The steps are this page's: a reload or another connection starts afresh</td></tr>
+        <tr><th>The side column</th><td>Says what the selected panel is wired to, and removes its wires. Under <b>Set from the console</b>: <b>As a turn</b> sends a change the way a turn of that panel's own knob would go, so the rules on the left decide who else takes it (the panels its wires lead to when Only along wires is on); <b>Direct</b> sends it to the selected panels, or to every panel, whatever the rules say. The line under the buttons says who takes it as things stand, and it stays as you left it</td></tr>
       </table>
     </section>
     <section>
@@ -729,7 +790,7 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
   <div class="help-body" id="help-patterns" hidden>
     <section>
       <h3>New panels and firmware (Setup)</h3>
-      <p><b>Setup</b>, at the end of the page buttons. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about two minutes each). Afterwards: place the panel on the Stage, give it the set on Patterns.</p>
+      <p><b>Setup</b>, at the end of the page buttons. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about twenty seconds each). Afterwards: place the panel on the Stage, give it the set on Patterns.</p>
       <p>A panel that knows another Wi-Fi in its reach (the room's) joins that and starts no hotspot, and the hub cannot see it. <b>Panels on this computer's Wi-Fi</b> is for those: with this computer on that same Wi-Fi and the USB cable to the hub, tick the panel (or add it by its name, <span class="mono">patternflow-</span> and four digits) and <b>Send them to the hub</b>.</p>
       <h3>Patterns</h3>
       <ol>

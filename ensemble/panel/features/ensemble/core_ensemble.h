@@ -362,6 +362,19 @@ inline void drawOverlay(const PFFeatureFrame& frame) {
   else dma_display->fillTriangle(cx, cy - r, cx - r - 6, cy + r, cx + r + 6, cy + r, c);
 }
 
+// Whether drawOverlay is going to draw on this frame. Patternflow after
+// v3.12.0 asks: a frame nothing is drawn over is pushed to the panel by the
+// other core while the loop starts on the next one, and a feature that has
+// a drawOverlay and does not answer is taken to draw on every frame - which
+// would keep every frame of an ensemble panel on the loop task for a mark it
+// shows a few seconds a year. Only while the mark is up. Asked after
+// fillInput and before drawOverlay, so both read the same frameOut. (The
+// pattern's name on a change needs nothing here: the core keeps that frame
+// for its own notice, drawOverlay is called, and the timer is zero again.)
+inline bool overlayActive(const PFFeatureFrame& frame) {
+  return frameOut.identify && !frame.chromeVisible && frame.running;
+}
+
 inline void appendStatus(String& json) {
   const uint32_t hub = statHub.load(std::memory_order_relaxed);
   // `uid` is the name the hub knows this panel by. Nothing else on this

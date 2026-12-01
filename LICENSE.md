@@ -8,6 +8,6 @@ One folder a case, and each case says which licence applies to what in it. In sh
 | Case | Where its licences are spelled out |
 |---|---|
 | [`exhibition_2026/`](exhibition_2026/) — Anbu | [`exhibition_2026/LICENSE.md`](exhibition_2026/LICENSE.md), with the artists in [`exhibition_2026/CREDITS.md`](exhibition_2026/CREDITS.md) |
-| [`ensemble/`](ensemble/) — Ensemble | Every source file says `License: MIT` in its head. The documents (`README.md`, `PROTOCOL.md`) are CC BY-SA 4.0. The panel image is built from [Patternflow](https://github.com/engmung/Patternflow)'s own source, under Patternflow's licences. |
+| [`ensemble/`](ensemble/) — Ensemble | Every source file says `License: MIT` in its head. The documents (`README.md`, `README.ko.md`, `PROTOCOL.md`) and the Live set in `examples/` are CC BY-SA 4.0. The panel image is built from [Patternflow](https://github.com/engmung/Patternflow)'s own source, under Patternflow's licences. |
 
 Licence texts: [MIT](https://opensource.org/license/mit) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

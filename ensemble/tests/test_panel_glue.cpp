@@ -98,7 +98,7 @@ int main() {
   // does not use.
   CHECK(std::string(F.name) == "ensemble" && std::string(F.cap) == "ensemble");
   CHECK(F.setup && F.onNetwork && F.loop && F.fillInput && F.takePattern && F.claimsPattern);
-  CHECK(F.appendStatus && F.drawOverlay);
+  CHECK(F.appendStatus && F.drawOverlay && F.overlayActive);
   CHECK(!F.observeFrame && !F.onUserInput && !F.onSleep && F.requestSleep && !F.shortName);
   CHECK(!F.composeFrame && !F.handleSelectInput && !F.drawSelect && !F.decorateSelect);
 
@@ -323,8 +323,14 @@ int main() {
   stub::lastShape.clear();
   frames(3);
   CHECK(stub::lastShape.empty());
+  // Nothing to draw over the pattern: the core may hand such a frame to its other core.
+  const PFFeatureFrame running{0.016f, "Origin", true, false, 0, 0};
+  const PFFeatureFrame menu{0.016f, "Origin", true, true, 0, 0};
+  CHECK(!F.overlayActive(running));
   hub.identify(me, true);
   frames(6);
+  CHECK(F.overlayActive(running));                             // the mark is up: these frames stay on the loop
+  CHECK(!F.overlayActive(menu));                               // not over the panel's own menu, as drawOverlay
   CHECK(stub::drawn.empty());                                  // the mark alone, no number
   CHECK(stub::lastShape == "circle" && stub::lastFill == theDisplay.color565(255, 0, 0));   // 1: a red circle
   // The mark follows the number the console gives it: 6 is a green triangle.
@@ -336,6 +342,7 @@ int main() {
   hub.editPanel(me, nullptr, nullptr, &one, nullptr, nullptr);
   hub.identify(me, false);
   frames(6);
+  CHECK(!F.overlayActive(running));
 
   // /api/status.
   String json;

@@ -261,6 +261,7 @@ class Console {
         if (!out.overflow && io_.line) io_.line(io_.ctx, out.buf, out.len);
       }
       c_.sendAll();
+      if (graph_) graph_->say();
       return nullptr;
     }
 
@@ -434,10 +435,19 @@ class Console {
     }
     // A MIDI controller moved from the console instead of from a MIDI port: for the graph.
     if (is("midi")) {
-      int ch = 0, cc = -1, v = -1;
+      int ch = 0, cc = -1, v = -1, note = -1;
       o.integer("ch", &ch);
       o.integer("cc", &cc);
       o.integer("v", &v);
+      // "note": a Note On, as a MIDI port would bring it - the one thing a note does is call a scene.
+      if (o.integer("note", &note)) {
+        if (ch < 1 || ch > 16 || note < 0 || note > 127 || v < 0 || v > 127) return "ch 1-16, note and v 0-127";
+        const uint8_t m[3] = {(uint8_t)(0x90 | (ch - 1)), (uint8_t)note, (uint8_t)v};
+        const int slot = sceneOfNote(m, 3);
+        if (slot < 0) return nullptr;
+        const bool done = graph_ ? graph_->recallScene(slot, false, -1, -1, c_.nowMs()) : c_.sceneRecall(slot, false, -1, -1);
+        return done ? nullptr : "empty scene";
+      }
       if (ch < 1 || ch > 16 || cc < 0 || cc > 127 || v < 0 || v > 127) return "ch 1-16, cc and v 0-127";
       if (graph_) graph_->onCC(ch, cc, v, c_.nowMs());
       return nullptr;
@@ -480,12 +490,82 @@ class Console {
       int slot = -1, glide = -1;
       o.integer("slot", &slot);
       o.integer("glide", &glide);
-      if (o.is("op", "save")) return c_.sceneSave(slot) ? nullptr : "nothing to save";
-      if (o.is("op", "clear")) return c_.sceneClear(slot) ? nullptr : "no such scene";
-      if (o.is("op", "recall"))
-        return c_.sceneRecall(slot, o.is("mode", "ripple"), panelOf(o, "from"), glide) ? nullptr
-                                                                                       : "empty scene";
-      return "op: save, recall or clear";
+      if (o.is("op", "save")) {
+        if (!c_.sceneSave(slot)) return "nothing to save";
+        // "nodes": true - the program that is running, and its switch, are the scene's too.
+        bool nodes = false;
+        if (graph_) {
+          // Without "nodes" the scene still keeps where the graph's controllers were (one graph for every scene).
+          if (!o.boolean("nodes", &nodes) || !nodes) graph_->keepControllers(slot);
+          else if (!graph_->keep(slot))
+            return "the scene is saved, but not its nodes: the scenes' graphs together are too long for the hub";
+        }
+        return nullptr;
+      }
+      if (o.is("op", "clear")) {
+        if (!c_.sceneClear(slot)) return "no such scene";
+        if (graph_) graph_->drop(slot);
+        return nullptr;
+      }
+      // A console's copy of a scene: said (get), and put back - its panels
+      // (put, pieces of them, "at" 0 first), what it keeps of the graph
+      // (nodes: none, "no program", or the program just staged with graph
+      // begin / data), and which scene the panels are said to be in (cur).
+      if (o.is("op", "get")) {
+        if (slot < 0 || slot >= SCENES) return "no such scene";
+        c_.saySceneContent(slot);
+        if (graph_) graph_->sayKept(slot);
+        return nullptr;
+      }
+      if (o.is("op", "put")) {
+        if (slot < 0 || slot >= SCENES) return "no such scene";
+        int at = 0;
+        o.integer("at", &at);
+        const JVal* list = o.get("e");
+        if (!list || list->type != 'a') return "e: [[uid, pattern, k1, k2, k3, k4], ...]";
+        if (at == 0) c_.scenePutStart(slot);
+        size_t i = 0;
+        JVal row;
+        while (nextElement(*list, &i, &row)) {
+          if (row.type != 'a') return "e: [[uid, pattern, k1, k2, k3, k4], ...]";
+          size_t j = 0;
+          JVal v;
+          uint8_t uid[6];
+          if (!nextElement(row, &j, &v) || v.type != 's' || !parseUid(v.p, v.n, uid)) return "e: a uid of twelve hex digits first";
+          int vals[1 + KNOBS] = {0, 0, 0, 0, 0};
+          for (int q = 0; q < 1 + KNOBS; q++) {
+            float f;
+            if (!nextElement(row, &j, &v) || v.type != 'n' || !parseNumber(v.p, v.n, &f)) return "e: a pattern and four knobs after the uid";
+            vals[q] = (int)roundToLong(f);
+          }
+          if (!c_.scenePutEntry(slot, uid, vals[0], vals + 1)) return "the scene is full";
+        }
+        return nullptr;
+      }
+      if (o.is("op", "nodes")) {
+        if (!graph_) return "this hub runs no graphs";
+        if (slot < 0 || slot >= SCENES) return "no such scene";
+        bool keep = true, staged = false, en = false;
+        o.boolean("en", &en);
+        if (o.boolean("keep", &keep) && !keep) { graph_->drop(slot); return nullptr; }
+        if (o.boolean("staged", &staged) && staged) return graph_->stageKeep(slot, en);
+        return graph_->keepNone(slot, en) ? nullptr : "no such scene";
+      }
+      if (o.is("op", "cur")) return c_.sceneSetCurrent(slot) ? nullptr : "no such scene";
+      if (o.is("op", "name")) {
+        char name[NAME_LEN + 8] = {0};
+        const JVal* nv = o.get("name");
+        if (nv && nv->type == 's') unescape(*nv, name, sizeof(name));
+        return c_.sceneName(slot, name) ? nullptr : "no such scene";
+      }
+      if (o.is("op", "recall")) {
+        const bool ripple = o.is("mode", "ripple");
+        const int from = panelOf(o, "from");
+        const bool done = graph_ ? graph_->recallScene(slot, ripple, from, glide, c_.nowMs())
+                                 : c_.sceneRecall(slot, ripple, from, glide);
+        return done ? nullptr : "empty scene";
+      }
+      return "op: save, recall, name, clear, get, put, nodes or cur";
     }
 
     if (is("identify")) {

@@ -1066,6 +1066,65 @@ static void testScenes() {
   CHECK(!sim->conductor().sceneUsed(1));
 }
 
+// A scene saved while a panel has not been on since the hub started keeps what it had for that panel.
+static void testSceneOfSomePanels() {
+  g_test = "scene of some panels";
+  fresh(4);
+  links("solo", "solo");
+  cmd("{\"c\":\"cfg\",\"glide\":0}");
+  run(600);
+  for (int i = 0; i < 4; i++)
+    cmd("{\"c\":\"set\",\"to\":\"" + uidOf(i) + "\",\"pat\":" + std::to_string(i + 1) + ",\"k\":[" + std::to_string(100 * (i + 1)) + ",500,500,500]}");
+  run(400);
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":6}");                      // the seventh: 1, 2, 3, 4 and 100 .. 400
+  cmd("{\"c\":\"set\",\"to\":\"all\",\"pat\":7,\"k\":[900,900,900,900]}");
+  run(400);
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":7}");                      // the eighth: 7 and 900 everywhere
+  const uint32_t eighth = sim->conductor().sceneMark(7);
+  run(3000);
+
+  // The hub restarts while two panels are off: it holds a target for the two that are on only.
+  sim->power(2, false);
+  sim->power(3, false);
+  run(4000);
+  sim->restartHub();
+  run(3000);
+  CHECK(hp(0).haveTarget && hp(1).haveTarget && !hp(2).haveTarget && !hp(3).haveTarget);
+  // The seventh saved again with those two changed: the other two keep what it had for them.
+  cmd("{\"c\":\"set\",\"to\":\"" + uidOf(0) + "\",\"pat\":5,\"k\":[111,500,500,500]}");
+  run(400);
+  sim->outClear();
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":6}");
+  run(200);
+  CHECK(anyLine("\"t\":\"scenes\"", "\"u\":[0,0,0,0,0,0,4,4]"));
+  CHECK_EQ((long)sim->conductor().sceneMark(7), (long)eighth);       // and the eighth is what it was
+  // Everything on again, the eighth called and then the seventh.
+  sim->power(2, true);
+  sim->power(3, true);
+  run(5000);
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":7}");
+  run(600);
+  CHECK(allPattern(7) && allValue(0, 900));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":6}");
+  run(600);
+  CHECK_EQ(sim->panel(0).actual, 5);
+  CHECK_EQ(val(0, 0), 111);
+  CHECK_EQ(sim->panel(1).actual, 7);                                  // it was on, showing the eighth: saved as it was
+  CHECK_EQ(sim->panel(2).actual, 3);                                  // as the seventh had them before, not as the eighth left them
+  CHECK_EQ(val(2, 0), 300);
+  CHECK_EQ(sim->panel(3).actual, 4);
+  CHECK_EQ(val(3, 0), 400);
+  // A panel the hub has forgotten is not kept in a scene saved afterwards.
+  sim->power(3, false);
+  run(9000);
+  cmd("{\"c\":\"forget\",\"uid\":\"" + uidOf(3) + "\"}");
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":6}");
+  sim->outClear();
+  cmd("{\"c\":\"get\"}");
+  run(200);
+  CHECK(anyLine("\"t\":\"scenes\"", "\"u\":[0,0,0,0,0,0,3,4]"));
+}
+
 static void testLossyAir() {
   g_test = "loss";
   fresh(10, 99);
@@ -1304,7 +1363,7 @@ static void testDepth() {
   // Saved and loaded, the depth and the turn are there.
   static uint8_t blob[SAVE_MAX];
   const size_t n = sim->conductor().save(blob, sizeof(blob));
-  CHECK(n > 0 && n <= SAVE_MAX && blob[4] == 4);
+  CHECK(n > 0 && n <= SAVE_MAX && blob[4] == 5);
   static Conductor other;
   other.reset();
   CHECK(other.load(blob, n));
@@ -1326,7 +1385,7 @@ static void testDepth() {
       at += 6 + 2 + 18 + NAME_LEN;
       to += 6 + 2 + keep + NAME_LEN;
     }
-    const size_t wires = 1 + 3 * (size_t)count;                              // what version 4 put after the scenes
+    const size_t wires = 1 + 3 * (size_t)count + SCENES * NAME_LEN;          // what versions 4 and 5 put after the scenes
     std::memcpy(old + to, blob + at, n - at - wires);                        // the scenes
     const size_t oldLen = to + (n - at - wires);
     static Conductor before;
@@ -1340,7 +1399,7 @@ static void testDepth() {
     CHECK(!before.load(old, oldLen - 2));
   }
   // The full house still fits.
-  CHECK(5 + CHANNELS + 11 + MAX_PANELS * (6 + 2 + 18 + NAME_LEN) + SCENES * (1 + MAX_PANELS * 15) + 1 + MAX_PANELS * 3 <= SAVE_MAX);
+  CHECK(5 + CHANNELS + 11 + MAX_PANELS * (6 + 2 + 18 + NAME_LEN) + SCENES * (1 + MAX_PANELS * 15) + 1 + MAX_PANELS * 3 + SCENES * NAME_LEN <= SAVE_MAX);
 }
 
 static void testK4AsKnob() {
@@ -2375,6 +2434,335 @@ static void testWires() {
   CHECK_EQ(val(1, 1), before[1]);
 }
 
+// Scenes that keep the node graph's program, their names, and a scene called by a MIDI note.
+static void testSceneNodes() {
+  g_test = "scene nodes";
+  fresh(4);
+  links("solo", "solo");
+  cmd("{\"c\":\"cfg\",\"k4\":false,\"glide\":0}");
+  run(600);
+
+  // Program A gives controller 5/21 to every panel's K1; B gives it to K2, and 5/30 to K3.
+  Prog a;
+  a.out(a.op(G_CC, {a.ctl(5, 21, 64)}), GO_K1);
+  Prog b;
+  {
+    const int c1 = b.op(G_CC, {b.ctl(5, 21, 10)});
+    const int c2 = b.op(G_CC, {b.ctl(5, 30, 127)});
+    b.out(c1, GO_K2);
+    b.out(c2, GO_K3);
+  }
+  const std::vector<uint8_t> ab = a.bytes(), bb = b.bytes();
+  CHECK(programMark(ab.data(), ab.size()) != 0 && programMark(ab.data(), ab.size()) != programMark(bb.data(), bb.size()));
+  CHECK_EQ((int)programMark(ab.data(), 0), 0);
+  {
+    // Where a controller starts is not what the program is: the mark is the same, and so is the program.
+    std::vector<uint8_t> moved = ab;
+    moved[6 + 2] = 99;
+    CHECK(programMark(moved.data(), moved.size()) == programMark(ab.data(), ab.size()) && !sameBytes(moved.data(), ab.data(), ab.size()));
+    CHECK(sameProgram(moved.data(), moved.size(), ab.data(), ab.size()) && !sameProgram(ab.data(), ab.size(), bb.data(), bb.size()));
+    moved[6] = 6;                                                     // another channel: another program
+    CHECK(!sameProgram(moved.data(), moved.size(), ab.data(), ab.size()) && programMark(moved.data(), moved.size()) != programMark(ab.data(), ab.size()));
+  }
+
+  // The first scene: a pattern each, K2 at 700, program A running and switched on.
+  sendGraph(a);
+  for (int i = 0; i < 4; i++)
+    cmd("{\"c\":\"set\",\"to\":\"" + uidOf(i) + "\",\"pat\":" + std::to_string(i + 2) + ",\"kn\":1,\"v\":700}");
+  run(400);
+  midiCC(5, 21, 127);
+  run(400);
+  CHECK(allValue(0, 1000) && allValue(1, 700));
+  sim->graph().takeKeptChanged();
+  sim->outClear();
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":0,\"nodes\":true}");
+  cmd("{\"c\":\"scene\",\"op\":\"name\",\"slot\":0,\"name\":\"Intro\"}");
+  run(200);
+  CHECK(sim->graph().kept(0) && sim->graph().keptEnabled(0));
+  CHECK_EQ((int)sim->graph().keptSize(0), (int)ab.size());
+  CHECK_EQ((int)sim->graph().keptBytes(0)[6 + 2], 127);              // where the controller was is kept with it
+  CHECK_EQ((int)sim->graph().takeKeptChanged(), 1);                 // for the hub's flash: the first scene's
+  CHECK(std::string(sim->conductor().sceneNameAt(0)) == "Intro");
+  CHECK(anyLine("\"t\":\"scenes\"", "\"n\":[\"Intro\",\"\""));
+  CHECK(anyLine("\"t\":\"scenes\"", "\"cur\":0,\"seq\":0"));
+  CHECK(anyLine("\"t\":\"sn\"", ("\"k\":[" + std::to_string(programMark(ab.data(), ab.size())) + ",-1,").c_str()));
+  CHECK(anyLine("\"t\":\"sn\"", ("\"run\":" + std::to_string(programMark(ab.data(), ab.size())) + ",\"en\":1").c_str()));
+
+  // Something else altogether, and a second scene that keeps patterns and knobs only.
+  sendGraph(b);
+  run(400);
+  midiCC(5, 21, 100);                                               // heard while B runs: K2
+  cmd("{\"c\":\"set\",\"to\":\"all\",\"pat\":0}");
+  run(400);
+  CHECK(allValue(1, 787) && allValue(2, 1000) && allPattern(0));
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":1}");
+  CHECK(sim->conductor().sceneUsed(1) && !sim->graph().kept(1));
+  CHECK_EQ(sim->conductor().sceneCurrent(), 1);
+
+  // The first scene called: its patterns, its program, and the controller where it was when the
+  // scene was saved (127: K1 at 1000) - not where it is now (100), nor where program A says it starts.
+  sim->outClear();
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":0}");
+  run(400);
+  CHECK_EQ((int)sim->graph().size(), (int)ab.size());
+  CHECK(sameProgram(sim->graph().bytes(), sim->graph().size(), ab.data(), ab.size()) && sim->graph().enabled());
+  for (int i = 0; i < 4; i++) CHECK_EQ(sim->panel(i).actual, i + 2);
+  CHECK(allValue(0, 1000));                                         // K1 as it was saved: the controller is back at 127
+  CHECK(allValue(1, 700));                                          // K2 is the scene's: A does not write it
+  CHECK(anyLine("\"t\":\"scenes\"", "\"cur\":0,\"seq\":1"));
+  CHECK_EQ((int)sim->conductor().sceneCalls(), 1);
+
+  // The second scene (no program of its own): A stays. What shows is what the scene holds (1000
+  // for K1, though A drives it and the controller is elsewhere), and the controller it shares with
+  // the program that ran when the scene was saved goes to where it was then (100) - seen when it speaks.
+  midiCC(5, 21, 50);
+  run(400);
+  CHECK(allValue(0, 394));
+  CHECK(sim->graph().keptAny(1) && !sim->graph().kept(1));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":1}");
+  run(400);
+  CHECK(allPattern(0) && allValue(0, 1000));
+  run(2000);
+  CHECK(allValue(0, 1000));                                         // and stays: the graph gives nothing until something of its own moves
+  midiCC(5, 21, 100);                                               // the same value the scene put it at: a controller that speaks is given
+  run(400);
+  CHECK(allValue(0, 787));
+  CHECK(allValue(1, 787));                                          // what the scene held for K2
+  CHECK(sameProgram(sim->graph().bytes(), sim->graph().size(), ab.data(), ab.size()));
+
+  // A scene that keeps the very program that is running does not start it again; the
+  // controller goes to where the scene has it (50), from wherever it has been since.
+  cmd("{\"c\":\"set\",\"to\":\"all\",\"kn\":0,\"v\":555}");            // K1 set from the console, over what the graph gave it
+  run(400);
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":3,\"nodes\":true}");
+  midiCC(5, 21, 80);
+  run(400);
+  CHECK(allValue(0, 630));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":3}");
+  run(400);
+  CHECK(allValue(0, 555));                                           // as it was saved, not what the graph would make of the controller
+  midiCC(5, 21, 81);                                                 // and it goes on from the graph when the controller speaks
+  run(400);
+  CHECK(allValue(0, 638));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":3}");
+  run(400);
+  CHECK(allValue(0, 555));
+  midiCC(5, 21, 100);                                                // the controller was put back where the scene has it: 100
+  midiCC(5, 21, 101);
+  run(400);
+  CHECK(allValue(0, 795));
+
+  // One graph for every scene: a scene saved without its nodes keeps where the controllers were
+  // all the same, and a call puts them back - the knob the graph drives is as it was saved.
+  midiCC(5, 21, 30);
+  run(400);
+  CHECK(allValue(0, 236));
+  sim->outClear();
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":4}");
+  run(200);
+  CHECK(sim->conductor().sceneUsed(4) && !sim->graph().kept(4) && sim->graph().keptAny(4));
+  CHECK(anyLine("\"t\":\"sn\"", ",-1,-1,-1]"));                     // to a console it keeps no nodes
+  midiCC(5, 21, 120);
+  run(400);
+  CHECK(allValue(0, 945));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":4}");
+  run(400);
+  CHECK(allValue(0, 236));
+  CHECK(sameProgram(sim->graph().bytes(), sim->graph().size(), ab.data(), ab.size()) && sim->graph().enabled());
+  midiCC(5, 21, 121);                                                // and on from there
+  run(400);
+  CHECK(allValue(0, 953));
+  // A controller the running program does not name is nothing to it.
+  sendGraph(b);
+  run(400);
+  const uint16_t k2Saved = hp(0).tKnob[1];
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":4}");
+  run(400);
+  CHECK(allValue(1, k2Saved) || allValue(1, 787));                   // what the scene holds for K2, B (5/21 to K2) saying nothing yet
+  midiCC(5, 21, 30);                                                 // the controller speaks, where the scene put it
+  run(400);
+  CHECK(allValue(1, 236));
+  sendGraph(a);
+  run(400);
+
+  // The switch is the scene's too.
+  cmd("{\"c\":\"graph\",\"op\":\"off\"}");
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":2,\"nodes\":true}");
+  CHECK(sim->graph().kept(2) && !sim->graph().keptEnabled(2));
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":0}");
+  CHECK(sim->graph().enabled());
+  cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":2}");
+  CHECK(!sim->graph().enabled());
+
+  // Called by a note: channel 16, C1 upward. Nothing else is a call.
+  const uint8_t on[3] = {0x9F, 36, 100}, off[3] = {0x9F, 36, 0}, other[3] = {0x90, 36, 100},
+                last[3] = {0x9F, 43, 1}, above[3] = {0x9F, 44, 100}, below[3] = {0x9F, 35, 100}, cc[3] = {0xBF, 36, 100};
+  CHECK_EQ(sceneOfNote(on, 3), 0);
+  CHECK_EQ(sceneOfNote(last, 3), 7);
+  CHECK_EQ(sceneOfNote(off, 3), -1);
+  CHECK_EQ(sceneOfNote(other, 3), -1);
+  CHECK_EQ(sceneOfNote(above, 3), -1);
+  CHECK_EQ(sceneOfNote(below, 3), -1);
+  CHECK_EQ(sceneOfNote(cc, 3), -1);
+  CHECK_EQ(sceneOfNote(on, 2), -1);
+  cmd("{\"c\":\"set\",\"to\":\"all\",\"pat\":1}");
+  run(400);
+  cmd("{\"c\":\"midi\",\"ch\":16,\"note\":36,\"v\":100}");
+  run(400);
+  for (int i = 0; i < 4; i++) CHECK_EQ(sim->panel(i).actual, i + 2);
+  CHECK(sim->graph().enabled());
+  CHECK_EQ(sim->conductor().sceneCurrent(), 0);
+  cmd("{\"c\":\"set\",\"to\":\"all\",\"pat\":1}");
+  run(400);
+  cmd("{\"c\":\"midi\",\"ch\":1,\"note\":36,\"v\":100}");            // another channel: not a call
+  cmd("{\"c\":\"midi\",\"ch\":16,\"note\":36,\"v\":0}");             // the note's release
+  run(400);
+  CHECK(allPattern(1));
+  sim->outClear();
+  cmd("{\"c\":\"midi\",\"ch\":16,\"note\":43,\"v\":100}");           // the eighth scene: nothing in it
+  CHECK(anyLine("\"t\":\"err\"", "empty scene"));
+
+  // Saved and loaded: the names. A setup from before scenes had names loads without.
+  static uint8_t blob[SAVE_MAX];
+  const size_t n = sim->conductor().save(blob, sizeof(blob));
+  CHECK(n > 0 && n <= SAVE_MAX && blob[4] == 5);
+  static Conductor other2;
+  other2.reset();
+  CHECK(other2.load(blob, n));
+  CHECK(std::string(other2.sceneNameAt(0)) == "Intro" && other2.sceneUsed(0) && other2.sceneUsed(1));
+  CHECK_EQ(other2.sceneCurrent(), -1);
+  CHECK(!other2.load(blob, n - 1));                                  // cut short: nothing of it is taken
+  blob[4] = 4;
+  other2.reset();
+  CHECK(other2.load(blob, n - SCENES * NAME_LEN));
+  CHECK(std::string(other2.sceneNameAt(0)).empty() && other2.sceneUsed(0));
+
+  // The hub's flash gives a kept program back; one it does not understand is not kept.
+  static Graph cold;
+  CHECK(cold.setKept(5, bb.data(), bb.size(), true) && cold.kept(5) && cold.keptEnabled(5));
+  CHECK_EQ((int)cold.keptSize(5), (int)bb.size());
+  CHECK(cold.setKept(6, nullptr, 0, false) && cold.kept(6));          // "no program, and off" is a thing to keep
+  const uint8_t junk[8] = {'P', 'F', 'X', 1, 1, 0, 0, 0};
+  CHECK(!cold.setKept(4, junk, sizeof(junk), true) && !cold.kept(4));
+  CHECK(!cold.setKept(SCENES, bb.data(), bb.size(), true));
+
+  // The scenes' programs share one pool: taking one out leaves the others whole, and one
+  // that would not fit is refused with nothing changed.
+  {
+    static Graph pool;
+    const size_t room = pool.keptRoom();
+    CHECK_EQ((int)room, (int)GRAPH_KEPT_BYTES);
+    CHECK(pool.setKept(0, ab.data(), ab.size(), true) && pool.setKept(1, bb.data(), bb.size(), false) && pool.setKept(2, ab.data(), ab.size(), true));
+    CHECK_EQ((int)pool.keptRoom(), (int)(room - 2 * ab.size() - bb.size()));
+    pool.drop(0);
+    CHECK(!pool.kept(0) && pool.kept(1) && pool.kept(2));
+    CHECK(pool.keptSize(1) == bb.size() && sameBytes(pool.keptBytes(1), bb.data(), bb.size()) && !pool.keptEnabled(1));
+    CHECK(pool.keptSize(2) == ab.size() && sameBytes(pool.keptBytes(2), ab.data(), ab.size()) && pool.keptEnabled(2));
+    CHECK(pool.setKept(1, ab.data(), ab.size(), true));                 // replaced by a shorter one
+    CHECK(sameBytes(pool.keptBytes(1), ab.data(), ab.size()) && sameBytes(pool.keptBytes(2), ab.data(), ab.size()));
+    CHECK_EQ((int)pool.keptRoom(), (int)(room - 2 * ab.size()));
+    // A long program (a thousand constants), until the pool is full.
+    Prog big;
+    int last = 0;
+    for (int i = 0; i < 300; i++) { big.regs = 0; last = big.k((float)i); }
+    big.regs = 1;
+    big.out(last, GO_K1);
+    const std::vector<uint8_t> lb = big.bytes();
+    CHECK(lb.size() > 1500 && lb.size() <= GRAPH_MAX_BYTES && Graph::check(lb.data(), lb.size()) == nullptr);
+    CHECK(pool.setKept(3, lb.data(), lb.size(), true) && pool.setKept(4, lb.data(), lb.size(), true));
+    const size_t left = pool.keptRoom();
+    CHECK(left < lb.size());
+    CHECK(!pool.setKept(5, lb.data(), lb.size(), true) && !pool.kept(5));
+    CHECK_EQ((int)pool.keptRoom(), (int)left);
+    CHECK(!pool.setKept(1, lb.data(), lb.size(), true));               // nor in the place of a short one: that one stays
+    CHECK(pool.kept(1) && sameBytes(pool.keptBytes(1), ab.data(), ab.size()));
+    CHECK(sameBytes(pool.keptBytes(4), lb.data(), lb.size()) && sameBytes(pool.keptBytes(2), ab.data(), ab.size()));
+    pool.drop(3);
+    CHECK(pool.setKept(5, lb.data(), lb.size(), true) && sameBytes(pool.keptBytes(5), lb.data(), lb.size()));
+    CHECK(sameBytes(pool.keptBytes(4), lb.data(), lb.size()));
+  }
+
+  // A console's copy: a scene said, emptied, and put back as it was - panels, program, switch.
+  {
+    const uint32_t mark = sim->conductor().sceneMark(0);
+    CHECK(mark != 0 && sim->conductor().sceneMark(7) == 0);
+    sim->outClear();
+    cmd("{\"c\":\"scene\",\"op\":\"get\",\"slot\":0}");
+    CHECK(anyLine("\"t\":\"scene\",\"slot\":0,\"of\":4,\"at\":0", ("[\"" + uidOf(0) + "\",2,").c_str()));
+    CHECK(anyLine("\"t\":\"scenep\",\"slot\":0", ("\"len\":" + std::to_string(ab.size()) + ",\"en\":1,\"at\":0").c_str()));
+    // What the line said, taken apart the way a console does.
+    std::string entries, program;
+    for (const auto& l : lines()) {
+      if (l.find("\"t\":\"scene\",") != std::string::npos) entries = l.substr(l.find("\"e\":") + 4, l.rfind('}') - l.find("\"e\":") - 4);
+      if (l.find("\"t\":\"scenep\"") != std::string::npos) program = l.substr(l.find("\"d\":\"") + 5, l.rfind('"') - l.find("\"d\":\"") - 5);
+    }
+    CHECK(!entries.empty() && !program.empty());
+    cmd("{\"c\":\"scene\",\"op\":\"get\",\"slot\":7}");
+    CHECK(anyLine("\"t\":\"scene\",\"slot\":7,\"of\":0", "\"e\":[]"));
+    CHECK(anyLine("\"t\":\"scenep\",\"slot\":7", "\"len\":-1"));
+
+    cmd("{\"c\":\"scene\",\"op\":\"clear\",\"slot\":0}");
+    CHECK(!sim->conductor().sceneUsed(0) && !sim->graph().kept(0) && sim->conductor().sceneMark(0) == 0);
+    cmd("{\"c\":\"scene\",\"op\":\"put\",\"slot\":0,\"at\":0,\"e\":" + entries + "}");
+    CHECK(sim->conductor().sceneUsed(0));
+    CHECK_EQ((long)sim->conductor().sceneMark(0), (long)mark);
+    cmd("{\"c\":\"graph\",\"op\":\"begin\",\"len\":" + std::to_string(ab.size()) + "}");
+    cmd("{\"c\":\"graph\",\"op\":\"data\",\"d\":\"" + program + "\"}");
+    const size_t ranBefore = sim->graph().size();
+    cmd("{\"c\":\"scene\",\"op\":\"nodes\",\"slot\":0,\"staged\":true,\"en\":true}");
+    CHECK(sim->graph().kept(0) && sim->graph().keptEnabled(0) && sim->graph().keptSize(0) == ab.size());
+    CHECK(sameProgram(sim->graph().keptBytes(0), sim->graph().keptSize(0), ab.data(), ab.size()));
+    CHECK_EQ((int)sim->graph().size(), (int)ranBefore);                // what is running was not touched
+    cmd("{\"c\":\"scene\",\"op\":\"name\",\"slot\":0,\"name\":\"Intro\"}");
+    // And it is the scene it was.
+    cmd("{\"c\":\"set\",\"to\":\"all\",\"pat\":1}");
+    run(400);
+    cmd("{\"c\":\"scene\",\"op\":\"recall\",\"slot\":0}");
+    run(400);
+    for (int i = 0; i < 4; i++) CHECK_EQ(sim->panel(i).actual, i + 2);
+    CHECK(sameProgram(sim->graph().bytes(), sim->graph().size(), ab.data(), ab.size()) && sim->graph().enabled());
+
+    // Nothing kept, "no program" kept, and a program that is not one.
+    cmd("{\"c\":\"scene\",\"op\":\"nodes\",\"slot\":0,\"keep\":false}");
+    CHECK(!sim->graph().kept(0));
+    cmd("{\"c\":\"scene\",\"op\":\"nodes\",\"slot\":0,\"en\":false}");
+    CHECK(sim->graph().kept(0) && sim->graph().keptSize(0) == 0 && !sim->graph().keptEnabled(0));
+    sim->outClear();
+    cmd("{\"c\":\"scene\",\"op\":\"nodes\",\"slot\":0,\"staged\":true,\"en\":true}");      // nothing was staged
+    CHECK(anyLine("\"t\":\"err\"", "did not arrive whole"));
+    CHECK(sim->graph().kept(0) && sim->graph().keptSize(0) == 0);
+    cmd("{\"c\":\"graph\",\"op\":\"begin\",\"len\":" + std::to_string(ab.size()) + "}");
+    cmd("{\"c\":\"graph\",\"op\":\"data\",\"d\":\"" + program + "\"}");
+    cmd("{\"c\":\"scene\",\"op\":\"nodes\",\"slot\":0,\"staged\":true,\"en\":true}");
+    CHECK(sim->graph().keptSize(0) == ab.size());
+
+    // The scene the panels are said to be in, set without a call.
+    const uint32_t calls = sim->conductor().sceneCalls();
+    cmd("{\"c\":\"scene\",\"op\":\"cur\",\"slot\":1}");
+    CHECK_EQ(sim->conductor().sceneCurrent(), 1);
+    cmd("{\"c\":\"scene\",\"op\":\"cur\",\"slot\":-1}");
+    CHECK_EQ(sim->conductor().sceneCurrent(), -1);
+    CHECK_EQ((int)sim->conductor().sceneCalls(), (int)calls);
+    sim->outClear();
+    cmd("{\"c\":\"scene\",\"op\":\"put\",\"slot\":5,\"at\":0,\"e\":[[\"zz\",1,2,3,4,5]]}");
+    CHECK(anyLine("\"t\":\"err\"", "twelve hex digits"));
+    cmd("{\"c\":\"scene\",\"op\":\"put\",\"slot\":5,\"at\":0,\"e\":[]}");                  // put with nothing in it: empty
+    CHECK(!sim->conductor().sceneUsed(5));
+    run(200);
+    CHECK(anyLine("\"t\":\"scenes\"", "\"h\":["));
+    cmd("{\"c\":\"scene\",\"op\":\"cur\",\"slot\":0}");
+  }
+
+  // A scene cleared keeps nothing, and has no name.
+  cmd("{\"c\":\"scene\",\"op\":\"clear\",\"slot\":0}");
+  CHECK(!sim->graph().kept(0) && !sim->conductor().sceneUsed(0));
+  CHECK(std::string(sim->conductor().sceneNameAt(0)).empty());
+  CHECK_EQ(sim->conductor().sceneCurrent(), -1);
+  // Saved again without its nodes: the program it kept is let go.
+  cmd("{\"c\":\"scene\",\"op\":\"save\",\"slot\":2}");
+  CHECK(sim->conductor().sceneUsed(2) && !sim->graph().kept(2));
+}
+
 int main() {
   testCodec();
   testFollower();
@@ -2387,6 +2775,7 @@ int main() {
   testSleep();
   testMidi();
   testScenes();
+  testSceneOfSomePanels();
   testLossyAir();
   testReordering();
   testDropout();
@@ -2400,6 +2789,7 @@ int main() {
   testSolo();
   testGraph();
   testWires();
+  testSceneNodes();
   std::printf("%s  %d checks, %d failed\n", g_failed ? "FAIL" : "PASS", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

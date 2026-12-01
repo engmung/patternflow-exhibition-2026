@@ -40,4 +40,5 @@ struct PFFeature {
   bool (*handleSelectInput)(InputFrame&);
   bool (*drawSelect)();
   void (*decorateSelect)();
+  bool (*overlayActive)(const PFFeatureFrame&);
 };

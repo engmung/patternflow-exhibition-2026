@@ -24,6 +24,9 @@
 //     Program Change  pattern
 //     Anything else, and a channel that is no panel, is ignored. Nothing a
 //     host sends comes back to it (no MIDI Thru).
+//     (One thing is taken before any of this, by whoever holds the port: a
+//     Note On on channel 16 from C1 upward calls a scene - pfe_graph.h,
+//     sceneOfNote.)
 //
 // What goes to the host is state, not a queue: per channel and control, the
 // value to say and the value the port last took. A port that takes sixteen

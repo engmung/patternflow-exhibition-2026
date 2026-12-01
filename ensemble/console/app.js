@@ -44,14 +44,20 @@
     panels: new Map(),       // hub index -> the panel's last line
     names: [],
     scenes: [],
+    // The hub's scenes: panels in each, names, marks of their content (h) and of the programs they keep (k),
+    // the one called or saved last, this console's copies of them (data; part: one on its way), and whether
+    // a knob was set from here since the current one was called.
+    scn: { u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, touched: false, canGet: false, data: Array(8).fill(undefined), part: Array(8).fill(null) },
     hub: null,
     waves: [],               // rings being drawn
     wires: [],               // hub index -> a bit for every panel it is wired to
     wireMode: false,         // the Wire tool: the left button pulls wires instead of moving panels
     midiOut: null,           // how the hub's MIDI pipe to the computer is doing
+    mem: null,               // the hub's free memory, as it last said
     sel: null,               // hub index of the chosen panel the side shows
     picked: new Set(),       // every chosen panel (the one above among them)
-    scope: 'one',
+    turn: false,             // the side column sets as a turn of the panel's own knob: the rules on the left say who else takes it
+    scope: 'one',            // and when not: who takes it whatever the rules say - 'one' the chosen panels, 'wave' or 'all' every panel
     cam: { x: 0, y: 0, z: 90, fitted: false },
     view: '2d',              // the map flat, or '3d': as a room
     page: 'stage',           // or 'patterns': the set of patterns and the panels it goes to
@@ -295,6 +301,7 @@
   }
 
   function send(obj) {
+    undoNote(obj);
     const text = JSON.stringify(obj);
     if ($('log-raw').checked) log('me', '→ ' + text);
     if (S.transport) S.transport.send(text);
@@ -305,10 +312,13 @@
     S.panels.clear();
     S.names = [];
     S.scenes = [];
+    S.scn = scnFresh();
+    undoReset();
     S.hub = null;
     S.waves = [];
     S.wires = [];
     S.midiOut = null;
+    S.mem = null;
     S.sel = null;
     S.picked = new Set();
     S.flash.clear();
@@ -326,6 +336,8 @@
   function dropped(why) {
     S.connected = false;
     relayDropped();
+    renderScenes();
+    undoButtons();
     status('Disconnected', 'bad');
     log('err', why);
     toast(why);
@@ -345,6 +357,7 @@
     P.panels.clear();
     P.presets = null;
     resetState();
+    renderScenes();
     S.mode = mode;
     setPressed(['conn-demo', 'conn-usb', 'conn-wifi'], 'conn-' + mode);
     $('demo-box').hidden = mode !== 'demo';
@@ -355,6 +368,7 @@
       S.transport = t;
       await t.start();
       S.connected = true;
+      renderScenes();
       status(mode === 'demo' ? 'Demo: virtual panels' : mode === 'usb' ? 'Connected to the hub over USB' : `Wi-Fi: ${arg}`, 'ok');
       log('', mode === 'demo' ? 'Demo started: the hub\'s and the panels\' own code, with no hardware.' : 'Connected to the hub.');
     } catch (e) {
@@ -378,7 +392,7 @@
     if (text[0] !== '{') { log('raw', text); return; }   // the hub's own boot log on the same port
     let m;
     try { m = JSON.parse(text); } catch (_) { log('raw', text); return; }
-    if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
+    if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && m.t !== 'mem' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
     switch (m.t) {
       case 'hello':
         log('', `Hub: protocol ${m.proto}${m.fw ? ', firmware ' + m.fw : ''}${m.ssid ? ', Wi-Fi ' + m.ssid : ''}`);
@@ -400,10 +414,13 @@
         if (r) r.on(m);
         break;
       }
-      case 'scenes': S.scenes = m.u || []; break;   // kept by the hub; this console has no buttons for them
+      case 'scenes': S.scenes = m.u || []; scnLine(m); break;
+      case 'sn': S.scn.k = m.k || []; S.scn.run = m.run || 0; scnFetchStale(); renderScenes(); break;      // the programs the scenes keep
+      case 'scene': case 'scenep': scnContentLine(m); break;                                                  // a scene's content, for this console's copy
       case 'wires': S.wires = m.m || []; renderInspector(); break;
       case 'setup': suLine(m); break;
       case 'midiout': S.midiOut = m; renderStats(); break;
+      case 'mem': S.mem = m; renderStats(); break;
       case 'usb': log('', 'USB: ' + JSON.stringify(m.d)); break;
       case 'hub':
         S.hub = m;
@@ -421,6 +438,7 @@
         }
         S.panels.set(m.i, m);
         recSample(m);
+        if (prev && targetPattern(prev) !== targetPattern(m)) throttled('scnState', renderScenes, 300);      // is the scene still what the panels show?
         // It started or stopped a show: what the side column says of its player is from before.
         if (prev && ((prev.fl ^ m.fl) & RF_SOLO) && shows.has(m.uid)) loadShows(m.uid);
         if (S.page === 'nodes' && (!prev || prev.on !== m.on)) throttled('ngPanels', ngRender, 600);
@@ -432,6 +450,7 @@
           if (m.on) throttled('patCompare', compareAll, 1500);
         }
         if (S.sel === m.i) renderInspector();
+        else if (S.sel != null && (!prev || prev.l !== m.l || prev.id !== m.id || ((prev.fl ^ m.fl) & RF_SOLO))) throttled('setSays', renderSetHow, 200);
         throttled('allPanels', renderAllPanels, 250);
         $('stage-empty').hidden = true;
         break;
@@ -460,6 +479,568 @@
       case 'graph': case 'nv': case 'mi': ngLine(m); break;      // the node page's
       default: break;
     }
+  }
+
+  // ── Scenes ─────────────────────────────────────────────────────────────
+  // The hub keeps eight: every panel's pattern and knobs under a number and
+  // a name and, when "Save the nodes too" is ticked, the node graph's
+  // program and its switch with them. A call brings them back - from here,
+  // or from a DAW by a note (channel 16, C1 upward), which is how a scene
+  // of Live's launches one of these.
+  //
+  // A scene is treated as the thing being worked on: the one called or saved
+  // last is the current one, and when what the panels show (or the graph) is
+  // no longer what it keeps, a button offers to save it - one press, no
+  // question, because Ctrl+Z puts back what a save replaced. For that, and
+  // to tell "no longer what it keeps", this console holds a copy of every
+  // scene's content, which the hub says on request.
+  //
+  // The hub keeps a scene's program; the drawing it was made from is this
+  // browser's (a hub cannot draw one). So a scene's drawing is kept here
+  // under the scene's number, with the mark of the program it compiles to,
+  // and comes back onto the node page when that scene is called and the
+  // hub's mark for it is the same.
+  const SCENE_COUNT = 8;
+  const SCENE_NOTES = ['C1', 'C#1', 'D1', 'D#1', 'E1', 'F1', 'F#1', 'G1'];
+  const scnKey = (slot) => 'pfe-scene-graph-' + slot;
+  const scnFresh = () => ({ u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, touched: false, canGet: false,
+                            data: Array(SCENE_COUNT).fill(undefined), part: Array(SCENE_COUNT).fill(null) });
+  // A program's fingerprint, as the hub works it out (core/pfe_graph.h, programMark).
+  function programMark(bytes) {
+    if (!bytes || !bytes.length) return 0;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
+    return h || 1;
+  }
+  // The same with every controller's starting value left out: the mark of a drawing. A controller node's value
+  // follows the real controller (and its own fader) and is in the program as "where it starts", so the program
+  // the page would compile now and the one the hub was sent a minute ago differ there whenever MIDI is coming
+  // in - and are one drawing. (Comparing whole programs, a scene saved while Live was sending kept no drawing,
+  // and calling it left another scene's graph on the page, 2026-11-22.)
+  function drawingMark(bytes) {
+    if (!bytes || !bytes.length) return 0;
+    const b = Uint8Array.from(bytes);
+    for (let i = 0; i < b[5] && 6 + i * 3 + 2 < b.length; i++) b[6 + i * 3 + 2] = 0;
+    return programMark(b);
+  }
+  // A kept drawing's mark (one kept before there was such a mark is compiled to find it).
+  function scnDrawingMark(saved) {
+    if (saved.nm != null) return saved.nm;
+    const made = PFG.compile({ nodes: saved.nodes.filter((n) => PFG.TYPES[n.type] && n.p), links: Array.isArray(saved.links) ? saved.links : [] });
+    return made.errors.length ? -1 : drawingMark(made.bytes);
+  }
+  // Is the drawing kept here for a scene the drawing of the program the hub keeps for it? Unknown counts as yes.
+  function scnDrawingFits(slot) {
+    const saved = scnDrawing(slot), d = S.scn.data[slot];
+    if (!saved) return false;
+    if (!d || d.prog == null) return true;
+    return scnDrawingMark(saved) === drawingMark(d.prog);
+  }
+  const scnKeeps = (slot) => S.scn.k[slot] != null && S.scn.k[slot] >= 0;
+  const scnUsed = (slot) => (S.scn.u[slot] || 0) > 0;
+  const scnLabel = (slot) => `scene ${slot + 1}${S.scn.n[slot] ? ' · ' + S.scn.n[slot] : ''}`;
+  const targetPattern = (p) => (p.tp >= 0 ? p.tp : p.pat);
+  // The drawings, read once: a copy is taken of them several times a second (undo).
+  const scnDraw = Array(SCENE_COUNT).fill(null);
+  for (let s = 0; s < SCENE_COUNT; s++) { try { scnDraw[s] = localStorage.getItem(scnKey(s)); } catch (_) { /* no storage here */ } }
+  function scnDrawing(slot) {
+    try {
+      const saved = JSON.parse(scnDraw[slot] || 'null');
+      return saved && Array.isArray(saved.nodes) ? saved : null;
+    } catch (_) { return null; }
+  }
+  function scnSetDrawing(slot, text) {
+    scnDraw[slot] = text || null;
+    try { if (text) localStorage.setItem(scnKey(slot), text); else localStorage.removeItem(scnKey(slot)); } catch (_) { /* no storage here */ }
+  }
+
+  // Is what there is now still what the current scene keeps? Its patterns
+  // (as the hub's copy says), its graph (by the marks), and knobs or
+  // controllers' faders set from this console since. Knobs that MIDI or a
+  // hand moves are playing, not a change to save: they do not count.
+  function scnModified() {
+    const sc = S.scn;
+    if (!(sc.cur >= 0) || !scnUsed(sc.cur)) return false;
+    if (scnKeeps(sc.cur) && sc.k[sc.cur] !== sc.run) return true;
+    const d = sc.data[sc.cur];
+    if (d && d.e) {
+      const byUid = new Map([...S.panels.values()].map((p) => [p.uid, p]));
+      for (const e of d.e) { const p = byUid.get(e[0]); if (p && targetPattern(p) !== e[1]) return true; }
+    }
+    return sc.touched;
+  }
+
+  function buildScenes() {
+    const box = $('scn-rows');
+    for (let s = 0; s < SCENE_COUNT; s++) {
+      const row = document.createElement('div');
+      row.className = 'scn';
+      row.id = `scn-${s}`;
+      row.innerHTML = `<span class="scn-num num">${s + 1}</span>` +
+        `<input type="text" id="scn-name-${s}" maxlength="20" aria-label="Name of scene ${s + 1}" placeholder="empty" autocomplete="off" spellcheck="false">` +
+        `<span class="scn-few" id="scn-few-${s}" hidden></span>` +
+        `<span class="scn-n" id="scn-n-${s}" title="This scene keeps the nodes: calling it brings its graph and the Nodes switch back" hidden>N</span>` +
+        `<button type="button" class="btn small" id="scn-go-${s}" title="Call scene ${s + 1}. From a DAW: the note ${SCENE_NOTES[s]} on MIDI channel 16">Go</button>` +
+        `<button type="button" class="btn small" id="scn-save-${s}">Save</button>` +
+        `<button type="button" class="btn small quiet" id="scn-clear-${s}" aria-label="Empty scene ${s + 1}" title="Empty this scene (Ctrl+Z brings it back)" hidden>✕</button>`;
+      box.append(row);
+      $(`scn-name-${s}`).addEventListener('change', (ev) => send({ c: 'scene', op: 'name', slot: s, name: ev.target.value.trim() }));
+      $(`scn-name-${s}`).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
+      $(`scn-go-${s}`).addEventListener('click', () => scnCall(s));
+      $(`scn-save-${s}`).addEventListener('click', () => scnSave(s));
+      $(`scn-clear-${s}`).addEventListener('click', () => { send({ c: 'scene', op: 'clear', slot: s }); scnSetDrawing(s, null); });
+
+      // The same eight, small, on the node page.
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'scn-chip';
+      chip.id = `ng-scn-${s}`;
+      chip.addEventListener('click', () => (scnUsed(s) ? scnCall(s) : scnSave(s)));
+      $('ng-scn-chips').append(chip);
+    }
+    try { $('scn-nodes').checked = localStorage.getItem('pfe-scene-nodes') !== '0'; } catch (_) { /* no storage here */ }
+    $('scn-nodes').addEventListener('change', (ev) => {
+      try { localStorage.setItem('pfe-scene-nodes', ev.target.checked ? '1' : '0'); } catch (_) { /* no storage here */ }
+    });
+    // Folded away until wanted, and as it was left.
+    try { $('scn-more').open = localStorage.getItem('pfe-scn-more') === '1'; } catch (_) { /* no storage here */ }
+    $('scn-more').addEventListener('toggle', () => {
+      try { localStorage.setItem('pfe-scn-more', $('scn-more').open ? '1' : '0'); } catch (_) { /* no storage here */ }
+    });
+    for (const id of ['scn-quick', 'ng-scn-save']) $(id).addEventListener('click', () => { if (S.scn.cur >= 0) scnSave(S.scn.cur); });
+    renderScenes();
+  }
+
+  function renderScenes() {
+    const sc = S.scn;
+    const changed = scnModified();
+    for (let s = 0; s < SCENE_COUNT; s++) {
+      const used = scnUsed(s), cur = sc.cur === s;
+      $(`scn-${s}`).classList.toggle('cur', cur);
+      const name = $(`scn-name-${s}`);
+      if (!busy(name)) name.value = sc.n[s] || '';
+      name.placeholder = used ? `Scene ${s + 1}` : 'empty';
+      name.disabled = !S.connected;
+      $(`scn-n-${s}`).hidden = !(used && scnKeeps(s));
+      // A scene that holds only some of the panels: calling it leaves the others showing what they showed,
+      // which looks like another scene's values having got into this one.
+      const few = $(`scn-few-${s}`), known = S.panels.size;
+      few.hidden = !(used && known && sc.u[s] < known);
+      if (!few.hidden) {
+        few.textContent = `${sc.u[s]}/${known}`;
+        few.title = `This scene holds ${sc.u[s]} of the hub's ${nOf(known, 'panel')}: calling it leaves the others as they are. Switch every panel on, set it and save it again`;
+      }
+      $(`scn-go-${s}`).disabled = !used || !S.connected;
+      const save = $(`scn-save-${s}`);
+      save.disabled = !S.connected;
+      save.classList.toggle('due', cur && changed);
+      save.title = cur && changed ? 'What the panels show (or the graph) is no longer what this scene keeps. Save keeps it as it is now'
+        : used ? `Replace scene ${s + 1} with what the panels show now (Ctrl+Z brings the old one back)` : `Keep what the panels show now as scene ${s + 1}`;
+      $(`scn-clear-${s}`).hidden = !used;
+
+      const chip = $(`ng-scn-${s}`);
+      chip.className = 'scn-chip' + (cur ? ' cur' : '') + (used ? '' : ' empty') + (used && scnKeeps(s) ? ' keeps' : '');
+      chip.disabled = !S.connected;
+      chip.textContent = '';
+      const num = document.createElement('b');
+      num.textContent = String(s + 1);
+      chip.append(num, document.createTextNode(used ? (sc.n[s] || '') : '+'));
+      chip.title = used ? `Call ${scnLabel(s)}${scnKeeps(s) ? ' (it keeps its nodes)' : ''}` : `Keep the present state as scene ${s + 1}`;
+    }
+    const has = sc.cur >= 0 && scnUsed(sc.cur);
+    $('scn-now').textContent = has ? `${sc.cur + 1}${sc.n[sc.cur] ? ' · ' + sc.n[sc.cur] : ''}${changed ? ' · changed' : ''}` : '';
+    for (const id of ['scn-quick', 'ng-scn-save']) {
+      const b = $(id);
+      b.hidden = !(has && changed && S.connected);
+      if (!b.hidden) {
+        b.textContent = `Save to ${scnLabel(sc.cur)}`;
+        b.title = `What there is now is no longer what ${scnLabel(sc.cur)} keeps. One press saves it there (Ctrl+Z undoes it)`;
+      }
+    }
+    const undrawn = has && sc.undrawn === sc.cur;
+    $('ng-scn-now').textContent = has ? `${scnLabel(sc.cur)}${changed ? ' · changed' : ''}${undrawn ? ' · its drawing is not here' : ''}` : 'none called yet';
+    $('ng-scn-now').title = undrawn ? 'The hub runs this scene\'s graph, and the graph on this page is another one: this scene\'s drawing was not kept in this browser. Draw it here and save the scene again' : '';
+  }
+
+  function scnCall(slot) {
+    send({ c: 'scene', op: 'recall', slot });
+  }
+
+  function scnSave(slot) {
+    const nodes = $('scn-nodes').checked;
+    // A change to the graph that has not gone to the hub yet goes first: what the hub keeps is what is on the page.
+    if (nodes && NG.unsent) { clearTimeout(NG.timer); ngApply(); }
+    send({ c: 'scene', op: 'save', slot, nodes });
+    if (!nodes) { scnSetDrawing(slot, null); return; }
+    // The hub keeps what it is running, and the page's drawing is kept here with it. Whether the two belong
+    // together is looked at when the hub's copy of the scene comes back (scnContentLine), by the drawings' marks.
+    const made = PFG.compile(NG.graph);
+    if (made.errors.length) {
+      scnSetDrawing(slot, null);
+      toast(`Scene ${slot + 1} keeps the nodes the hub is running. The graph on the Nodes page has a mistake in it, so its drawing was not kept`);
+      return;
+    }
+    scnSetDrawing(slot, JSON.stringify({ nodes: NG.graph.nodes, links: NG.graph.links, view: NG.view, nm: drawingMark(made.bytes) }));
+    S.scn.justSaved = { slot, at: performance.now() };
+  }
+
+  function scnLine(m) {
+    const sc = S.scn;
+    const called = sc.seq != null && m.seq != null && m.seq !== sc.seq;
+    const was = sc.cur, wasMark = sc.h[sc.cur];
+    sc.u = m.u || [];
+    sc.n = m.n || [];
+    sc.cur = m.cur != null ? m.cur : -1;
+    sc.seq = m.seq != null ? m.seq : null;
+    sc.canGet = Array.isArray(m.h);                  // a hub that says marks says contents too
+    sc.h = m.h || [];
+    // Called, saved, or another scene now: knobs set before that are not a change to this one.
+    if (called || sc.cur !== was || sc.h[sc.cur] !== wasMark) sc.touched = false;
+    if (sc.cur !== was) sc.undrawn = -1;                                               // another scene now
+    scnFetchStale();
+    renderScenes();
+    if (called && sc.cur >= 0) scnCalled(sc.cur);
+  }
+
+  // This console's copies of the scenes: asked for where the hub's mark is not the copy's.
+  function scnFetchStale() {
+    const sc = S.scn;
+    if (!sc.canGet || !S.connected) return;
+    for (let s = 0; s < SCENE_COUNT; s++) {
+      const d = sc.data[s];
+      const mark = sc.k[s] != null ? sc.k[s] : -1;
+      if (d && d.h === (sc.h[s] || 0) && d.mark === mark) continue;
+      if (sc.part[s] && sc.part[s].h === (sc.h[s] || 0) && sc.part[s].mark === mark) continue;      // on its way
+      sc.part[s] = { h: sc.h[s] || 0, mark, e: null, prog: undefined, en: false, bytes: [] };
+      send({ c: 'scene', op: 'get', slot: s });
+    }
+  }
+  function scnContentLine(m) {
+    const part = S.scn.part[m.slot];
+    if (!part) return;
+    if (m.t === 'scene') {
+      if (!m.at) part.list = [];
+      part.list = (part.list || []).concat(m.e || []);
+      if (part.list.length >= (m.of || 0)) part.e = part.list;
+    } else {
+      part.en = !!m.en;
+      if (m.len < 0) part.prog = null;
+      else {
+        if (!m.at) part.bytes = [];
+        if (m.d) part.bytes.push(...unb64(m.d));
+        if (part.bytes.length >= m.len) part.prog = Uint8Array.from(part.bytes);
+      }
+    }
+    if (part.e && part.prog !== undefined) {
+      S.scn.data[m.slot] = { h: part.h, mark: part.mark, e: part.e, prog: part.prog, en: part.en };
+      S.scn.part[m.slot] = null;
+      // Just saved from here with its nodes: is the drawing kept with it the drawing of what the hub kept?
+      const js = S.scn.justSaved;
+      if (js && js.slot === m.slot && performance.now() - js.at < 8000 && part.prog != null) {
+        S.scn.justSaved = null;
+        if (!scnDrawingFits(m.slot))
+          toast(`Scene ${m.slot + 1} keeps the nodes the hub was running, and those are not the graph on the Nodes page (see the line at the top of that page). Its drawing will not come back when it is called`);
+      }
+      scnFetchStale();                               // it may have changed again meanwhile
+      renderScenes();
+    }
+  }
+
+  // A scene was called, here or by a note. If it keeps nodes the hub is
+  // running them already: the node page shows their drawing, and sends
+  // nothing.
+  function scnCalled(slot) {
+    send({ c: 'graph', op: 'get' });                 // the switch and the program may have changed with it
+    if (!scnKeeps(slot)) return;                     // it keeps none: the graph is as it was
+    const saved = scnDrawing(slot);
+    S.scn.undrawn = saved && scnDrawingFits(slot) ? -1 : slot;
+    if (S.scn.undrawn === slot) {
+      if (S.page === 'nodes') toast(`Scene ${slot + 1}'s graph is running on the hub, but its drawing is not in this browser: the page still shows another graph. To have it here, draw scene ${slot + 1}'s graph and save the scene again`);
+      renderScenes();
+      return;
+    }
+    // Called from outside (a note) while the graph on the page is kept in no scene: it is not lost.
+    if (!UNDO.step && NG.graph.nodes.length) {
+      const mine = NG.made && !NG.made.errors.length ? drawingMark(NG.made.bytes) : -1;
+      const keptSomewhere = scnDraw.some((_, s) => { const d = scnDrawing(s); return d && scnDrawingMark(d) === mine; });
+      if (!keptSomewhere) {
+        undoTouch('graph');
+        if (UNDO.step) UNDO.step.what = `the unsaved graph, from before scene ${slot + 1} was called`;
+        toast(`Scene ${slot + 1} was called and its graph is on the page. The graph that was here was in no scene: Ctrl+Z brings it back`);
+      }
+    }
+    NG.graph = { nodes: saved.nodes.filter((n) => PFG.TYPES[n.type] && n.p), links: Array.isArray(saved.links) ? saved.links : [] };
+    // The controllers' faders where the scene has them: the hub's copy of its program says (the drawing was
+    // kept by a page that may not have been hearing the controllers).
+    const kept = S.scn.data[slot] && S.scn.data[slot].prog;
+    for (let i = 0; kept && i < kept[5]; i++) {
+      for (const n of NG.graph.nodes)
+        if (n.type === 'cc' && +n.p.ch === kept[6 + i * 3] && +n.p.cc === kept[6 + i * 3 + 1]) n.p.v = kept[6 + i * 3 + 2];
+    }
+    if (saved.view && saved.view.z > 0) NG.view = saved.view;
+    NG.sel.clear();
+    clearTimeout(NG.timer);
+    NG.made = PFG.compile(NG.graph);
+    NG.said = NG.made.bytes ? b64(NG.made.bytes) : '';
+    NG.pending = 0;
+    ngSave();
+    if (S.page === 'nodes') { ngRender(); ngApplyView(); $('ng-hint').hidden = NG.graph.nodes.length > 0; }
+    renderScenes();
+  }
+
+  // ── Undo ───────────────────────────────────────────────────────────────
+  // Ctrl+Z, and Ctrl+Shift+Z (or Ctrl+Y) to do it again, for what is done
+  // from this console: where the panels are and how they are turned, their
+  // numbers and names, the wires, the rules, values set from here, the node
+  // graph and its switch, and the scenes (saved, replaced, emptied, named,
+  // called).
+  //
+  // It does not record what was done; it keeps how things were. Several
+  // times a second, while nothing is going on, a copy is taken of what this
+  // console knows. The first command of something being done opens a step
+  // that holds the last such copy, and notes which parts the commands touch;
+  // undoing sends whatever brings those parts back to the copy. So a drag of
+  // twelve panels, "Arrange: grid" and a typed number are each one step
+  // without any of them knowing about undo - and what a hand at a panel or
+  // MIDI does meanwhile is nobody's step and is left alone.
+  const UNDO = { past: [], future: [], step: null, lastAt: 0, applying: false, settled: null, holding: false };
+  const UNDO_MAX = 80, UNDO_QUIET = 900;
+
+  // The drawing as text, for telling whether it has changed: without the controllers' values, which follow
+  // the real controllers and are no change of anybody's.
+  const graphKey = () => JSON.stringify({ nodes: NG.graph.nodes.map((n) => (n.type === 'cc' ? { ...n, p: { ...n.p, v: 0 } } : n)), links: NG.graph.links });
+
+  function undoSnap() {
+    const sc = S.scn, cfg = S.cfg;
+    return {
+      panels: [...S.panels.values()].map((p) => ({ uid: p.uid, id: p.id, n: p.n || '', x: p.x, y: p.y, z: p.z || 0, r: (p.r || [0, 0, 0]).slice(),
+        l: !!p.l, tp: targetPattern(p), tk: (p.tk || []).slice(), br: p.br || 0 })),
+      wires: wireList().map(([i, j]) => [S.panels.get(i).uid, S.panels.get(j).uid].sort().join('-')),
+      cfg: cfg ? { link: (cfg.link || []).slice(0, 4), plink: cfg.plink, wired: (cfg.wired || []).slice(0, 4), pwired: !!cfg.pwired, speed: cfg.speed,
+        glide: cfg.glide, k4: !!cfg.k4, lock: !!cfg.lock, pmin: cfg.pmin, pmax: cfg.pmax, k4s: cfg.k4s } : null,
+      graph: JSON.stringify({ nodes: NG.graph.nodes, links: NG.graph.links }),
+      graphKey: graphKey(),
+      power: NG.on,
+      scn: { n: sc.n.slice(), cur: sc.cur, data: sc.data.slice(), draw: scnDraw.slice() },
+    };
+  }
+  function undoTick() {
+    if (UNDO.holding || performance.now() - UNDO.lastAt < UNDO_QUIET) return;
+    UNDO.step = null;
+    if (S.connected) UNDO.settled = undoSnap();
+  }
+  function undoOpen() {
+    if (!UNDO.step) {
+      UNDO.step = { before: UNDO.settled || undoSnap(), after: null, at: performance.now(), aspects: new Set(), what: '',
+                    vals: { all: false, uids: new Set(), ch: new Set() }, scenes: new Set(), names: new Set() };
+      UNDO.past.push(UNDO.step);
+      if (UNDO.past.length > UNDO_MAX) UNDO.past.shift();
+      UNDO.future = [];
+      undoButtons();
+    }
+    UNDO.lastAt = performance.now();
+    return UNDO.step;
+  }
+  function undoTouch(aspect) {
+    if (UNDO.applying || !S.connected || !UNDO.settled) return;
+    undoOpen().aspects.add(aspect);
+    undoButtons();
+  }
+  // The drawing changed without a command for the hub (a node moved): a step, if it did change.
+  function undoGraphMoved() {
+    if (UNDO.applying || !S.connected || !UNDO.settled) return;
+    if (graphKey() !== UNDO.settled.graphKey) undoTouch('graph');
+  }
+  // A command on its way to the hub: which part of things it changes, if it is one to undo.
+  function undoNote(o) {
+    // Nothing is a step before there is a copy to go back to (a connection just made; the demo laying out its panels).
+    if (UNDO.applying || !S.connected || !UNDO.settled) return;
+    if (o.c === 'panel') undoTouch('layout');
+    else if (o.c === 'wire') undoTouch('wires');
+    else if (o.c === 'cfg') undoTouch('cfg');
+    else if (o.c === 'graph' && (o.op === 'begin' || o.op === 'clear')) undoTouch('graph');
+    else if (o.c === 'graph' && (o.op === 'on' || o.op === 'off')) undoTouch('power');
+    else if (o.c === 'set' && (o.pat != null || o.kn != null || o.k || o.br != null)) {
+      const st = undoOpen();
+      st.aspects.add('values');
+      if (o.to === 'all' || o.turn) st.vals.all = true; else st.vals.uids.add(o.to);
+      if (o.pat != null) st.vals.ch.add('pat');
+      if (o.kn != null) st.vals.ch.add('k' + o.kn);
+      if (o.k) o.k.forEach((v, i) => { if (v != null) st.vals.ch.add('k' + i); });
+      if (o.br != null) st.vals.ch.add('br');
+      // A knob set from here is a change to the scene the panels are in.
+      if ((o.kn != null || o.k) && S.scn.cur >= 0 && !S.scn.touched) { S.scn.touched = true; throttled('scnState', renderScenes, 200); }
+    } else if (o.c === 'scene' && (o.op === 'save' || o.op === 'clear' || o.op === 'name' || o.op === 'recall')) {
+      const st = undoOpen();
+      st.aspects.add('scene');
+      if (o.op === 'save' || o.op === 'clear') { st.scenes.add(o.slot); st.aspects.add('cur'); }
+      if (o.op === 'name') st.names.add(o.slot);
+      if (o.op === 'recall') {
+        st.aspects.add('values').add('graph').add('power').add('cur');
+        st.vals.all = true;
+        for (const c of ['pat', 'k0', 'k1', 'k2', 'k3']) st.vals.ch.add(c);
+      }
+      st.what = `scene ${o.slot + 1} ${{ save: 'saved', clear: 'emptied', name: 'named', recall: 'called' }[o.op]}`;
+    }
+    undoButtons();
+  }
+  function undoLabel(st) {
+    if (st.what) return st.what;
+    const names = { layout: 'the layout', wires: 'the wires', cfg: 'the rules', values: 'values set here', graph: 'the node graph', power: 'the Nodes switch' };
+    return [...st.aspects].map((a) => names[a]).filter(Boolean).join(', ') || 'a change';
+  }
+
+  // Send what brings the step's parts back to how the copy `t` has them. True: something was sent.
+  function undoApply(t, st) {
+    let changed = false;
+    // A step just made: its echoes may not be here yet, so everything of it is put back, differing or not.
+    const fresh = performance.now() - st.at < 1500;
+    const byUid = new Map([...S.panels.values()].map((p) => [p.uid, p]));
+    const say = (o) => { send(o); changed = true; };
+
+    if (st.aspects.has('layout')) {
+      for (const q of t.panels) {
+        const p = byUid.get(q.uid);
+        if (!p) continue;
+        const r = p.r || [0, 0, 0], m = { c: 'panel', uid: q.uid };
+        if (fresh || p.x !== q.x || p.y !== q.y || (p.z || 0) !== q.z) { m.x = q.x; m.y = q.y; m.z = q.z; }
+        if (fresh || r[0] !== q.r[0] || r[1] !== q.r[1] || r[2] !== q.r[2]) { m.rx = q.r[0]; m.ry = q.r[1]; m.rz = q.r[2]; }
+        if (fresh || p.id !== q.id) m.id = q.id;
+        if (fresh || (p.n || '') !== q.n) m.name = q.n;
+        if (fresh || !!p.l !== q.l) m.linked = q.l;
+        if (Object.keys(m).length > 2) say(m);
+      }
+    }
+    if (st.aspects.has('wires')) {
+      const want = new Set(t.wires);
+      const have = new Set(wireList().map(([i, j]) => [S.panels.get(i).uid, S.panels.get(j).uid].sort().join('-')));
+      for (const k of want) if (!have.has(k)) say({ c: 'wire', a: k.split('-')[0], b: k.split('-')[1], on: true });
+      for (const k of have) if (!want.has(k)) say({ c: 'wire', a: k.split('-')[0], b: k.split('-')[1], on: false });
+    }
+    if (st.aspects.has('cfg') && t.cfg) {
+      const now = undoSnap().cfg;
+      if (fresh || JSON.stringify(now) !== JSON.stringify(t.cfg)) say({ c: 'cfg', ...t.cfg });
+    }
+    if (st.aspects.has('values')) {
+      for (const q of t.panels) {
+        if (!st.vals.all && !st.vals.uids.has(q.uid)) continue;
+        const p = byUid.get(q.uid);
+        if (!p) continue;
+        const m = { c: 'set', to: q.uid };
+        if (st.vals.ch.has('pat') && q.tp >= 0 && q.tp < 255 && (fresh || targetPattern(p) !== q.tp)) m.pat = q.tp;
+        const k = [null, null, null, null];
+        let any = false;
+        for (let i = 0; i < 4; i++) if (st.vals.ch.has('k' + i) && q.tk[i] != null && (fresh || p.tk[i] !== q.tk[i])) { k[i] = q.tk[i]; any = true; }
+        if (any) m.k = k;
+        if (st.vals.ch.has('br') && q.br && (fresh || p.br !== q.br)) m.br = q.br;
+        if (Object.keys(m).length > 2) say(m);
+      }
+    }
+    for (const slot of st.scenes) {
+      const d = t.scn.data[slot];
+      if (d === undefined) { toast(`Scene ${slot + 1} could not be put back: this hub does not say what a scene holds`); continue; }
+      if (!d || !d.e || !d.e.length) say({ c: 'scene', op: 'clear', slot });
+      else {
+        for (let at = 0; at < d.e.length; at += 8) say({ c: 'scene', op: 'put', slot, at, e: d.e.slice(at, at + 8) });
+        if (d.prog === null) say({ c: 'scene', op: 'nodes', slot, keep: false });
+        else if (!d.prog.length) say({ c: 'scene', op: 'nodes', slot, en: !!d.en });
+        else {
+          say({ c: 'graph', op: 'begin', len: d.prog.length });
+          for (let at = 0; at < d.prog.length; at += 240) say({ c: 'graph', op: 'data', d: b64(d.prog.subarray(at, at + 240)) });
+          say({ c: 'scene', op: 'nodes', slot, staged: true, en: !!d.en });
+        }
+      }
+      scnSetDrawing(slot, t.scn.draw[slot]);
+    }
+    if (st.aspects.has('scene')) {
+      for (let s = 0; s < SCENE_COUNT; s++) {
+        const want = t.scn.n[s] || '';
+        if ((S.scn.n[s] || '') !== want || (fresh && st.names.has(s)) || (st.scenes.has(s) && want)) say({ c: 'scene', op: 'name', slot: s, name: want });
+      }
+    }
+    if (st.aspects.has('graph')) {
+      if (graphKey() !== t.graphKey) {
+        const g = JSON.parse(t.graph);
+        NG.graph = { nodes: g.nodes, links: g.links };
+        NG.sel.clear();
+        NG.open = null;
+        clearTimeout(NG.timer);
+        ngSave();
+        if (S.page === 'nodes') ngRender();
+        ngApply();                                   // compiled and sent now, as part of this
+        changed = true;
+      }
+    }
+    if (st.aspects.has('power') && (fresh || NG.on !== t.power)) {
+      NG.on = t.power;
+      say({ c: 'graph', op: t.power ? 'on' : 'off' });
+      send({ c: 'graph', op: 'get' });
+    }
+    if (st.aspects.has('cur') && (fresh || S.scn.cur !== t.scn.cur)) say({ c: 'scene', op: 'cur', slot: t.scn.cur });
+    return changed;
+  }
+
+  function undoGo(dir) {             // -1: undo, 1: redo
+    if (!S.connected) return;
+    const from = dir < 0 ? UNDO.past : UNDO.future, to = dir < 0 ? UNDO.future : UNDO.past;
+    UNDO.step = null;                // whatever was being gathered is a step of its own
+    while (from.length) {
+      const st = from.pop();
+      const now = undoSnap();
+      UNDO.applying = true;
+      let changed = false;
+      try { changed = undoApply(dir < 0 ? st.before : st.after, st); } finally { UNDO.applying = false; }
+      UNDO.lastAt = performance.now();
+      if (!changed) continue;        // a step that left nothing to put back
+      if (dir < 0) st.after = now;
+      st.at = 0;                     // from here on it is compared, not assumed
+      to.push(st);
+      toast(`${dir < 0 ? 'Undo' : 'Redo'}: ${undoLabel(st)}`);
+      undoButtons();
+      return;
+    }
+    undoButtons();
+    toast(dir < 0 ? 'Nothing to undo' : 'Nothing to redo');
+  }
+  function undoButtons() {
+    $('undo-btn').disabled = !UNDO.past.length || !S.connected;
+    $('redo-btn').disabled = !UNDO.future.length || !S.connected;
+    $('undo-btn').title = UNDO.past.length ? `Undo: ${undoLabel(UNDO.past[UNDO.past.length - 1])} (Ctrl+Z)` : 'Undo (Ctrl+Z)';
+    $('redo-btn').title = UNDO.future.length ? `Redo: ${undoLabel(UNDO.future[UNDO.future.length - 1])} (Ctrl+Shift+Z)` : 'Redo (Ctrl+Shift+Z)';
+  }
+  function undoReset() {
+    UNDO.past = [];
+    UNDO.future = [];
+    UNDO.step = null;
+    UNDO.settled = null;
+    UNDO.lastAt = performance.now() + 1200;      // the first copy once the hub has said how things are
+    undoButtons();
+  }
+  function wireUndo() {
+    setInterval(undoTick, 300);
+    // While a button of the mouse is down something is being done: no copy is taken in the middle of it.
+    window.addEventListener('pointerdown', () => { UNDO.holding = true; }, true);
+    for (const type of ['pointerup', 'pointercancel']) {
+      window.addEventListener(type, () => {
+        UNDO.holding = false;
+        UNDO.lastAt = Math.max(UNDO.lastAt, performance.now() - UNDO_QUIET + 300);      // what the release sends comes first
+      }, true);
+    }
+    document.addEventListener('keydown', (ev) => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+      const key = ev.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const el = document.activeElement;
+      // In a field of text it is the text's own undo.
+      const typing = el && (el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|file)$/.test(el.type)));
+      if (typing || $('help').open) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      undoGo(key === 'y' || ev.shiftKey ? 1 : -1);
+    }, true);
+    $('undo-btn').addEventListener('click', () => undoGo(-1));
+    $('redo-btn').addEventListener('click', () => undoGo(1));
+    undoButtons();
   }
 
   // ── The rules column ───────────────────────────────────────────────────
@@ -610,7 +1191,28 @@
       `<span>In flight <b>${h.fly}</b></span>` +
       `<span>Received <b>${h.rx}</b> · sent <b>${h.tx}</b></span>` +
       `<span>Bad packets <b>${h.bad}</b> · late reports <b>${h.stale}</b></span>` +
-      `<span>Hub up <b>${time}</b></span>` + midiOutNote();
+      `<span>Hub up <b>${time}</b></span>` + midiOutNote() + memNote();
+  }
+
+  // The hub's memory. With too little of it the hub still hears the panels
+  // and can no longer open a connection to one: every request to a panel
+  // then fails with "The panel does not answer", which says nothing of
+  // memory (2026-11-22). So it is in sight, and red before that happens.
+  const MEM_LOW = 24000, MEM_PIECE = 8000;       // at about 18 KB free every connection to a panel timed out; 52 KB is a quiet hub with two panels
+  let memSaid = false;
+  function memNote() {
+    const m = S.mem;
+    if (!m) return '';
+    const kb = (n) => Math.round(n / 1024);
+    const low = m.free < MEM_LOW || m.big < MEM_PIECE;
+    if (low && !memSaid) {
+      memSaid = true;
+      log('err', `The hub is short of memory: ${kb(m.free)} KB free, the largest piece ${kb(m.big)} KB. Requests to panels (patterns, shows, firmware) may fail with "The panel does not answer"`);
+    }
+    if (!low) memSaid = false;
+    const title = `The hub's free memory. The least since it started: ${kb(m.low)} KB. The largest piece: ${kb(m.big)} KB`;
+    return low ? `<span style="color:var(--bad)" title="${title}. Too little: requests to panels may fail">Hub memory <b style="color:var(--bad)">${kb(m.free)} KB</b></span>`
+               : `<span title="${title}">Hub memory <b>${kb(m.free)} KB</b></span>`;
   }
 
   // The hub's MIDI to the computer. A computer that reads the port takes a
@@ -717,11 +1319,80 @@
   function setFromConsole(what) {
     const uid = selUid();
     if (!uid) return;
-    if (S.scope === 'one') for (const p of pickedPanels()) send({ c: 'set', to: p.uid, ...what });
     // As a turn of that panel's own knob: the rules on the left (solo, sync, ripple, only along wires) say who else takes it.
-    else if (S.scope === 'turn') for (const p of pickedPanels()) send({ c: 'set', to: p.uid, turn: true, ...what });
+    if (S.turn) for (const p of pickedPanels()) send({ c: 'set', to: p.uid, turn: true, ...what });
+    else if (S.scope === 'one') for (const p of pickedPanels()) send({ c: 'set', to: p.uid, ...what });
     else if (S.scope === 'wave') send({ c: 'set', to: 'all', mode: 'ripple', from: uid, ...what });
     else send({ c: 'set', to: 'all', ...what });
+  }
+
+  // Who takes a turn of channel `c` (0-3 a knob, 4 the pattern) at the chosen
+  // panels, as things stand - what the hub will do with it (Conductor::hand):
+  // { alone: why } or { link, wired, to: [hub indexes] }.
+  function turnReach(c) {
+    const cfg = S.cfg;
+    const link = c < 4 ? cfg.link[c] : cfg.plink;
+    const wired = c < 4 ? !!(cfg.wired && cfg.wired[c]) : !!cfg.pwired;
+    if (link === 'solo') return { alone: 'Solo on the left' };
+    const from = [...S.picked].filter((i) => S.panels.has(i) && S.panels.get(i).l);
+    if (!from.length) return { alone: 'not linked' };
+    const to = new Set();
+    for (const i of from)
+      for (const j of (wired ? wireGroup(i) : S.panels.keys()))
+        if (!S.picked.has(j) && S.panels.get(j).l) to.add(j);
+    if (to.size) return { link, wired, to: [...to] };
+    if (!wired) return { alone: 'no other linked panel' };
+    return { alone: from.some((i) => wiredTo(i).length) ? 'its wires lead to no linked panel' : 'no wires, and Only along wires is on' };
+  }
+
+  // The side column says who takes what is set in it. The answer is made of
+  // five links, the wires switch, the wires themselves and each panel's own
+  // "linked" and whether it is playing a show - none of which is in sight
+  // beside the sliders, and a slider that moves one panel when three were
+  // meant looks like a fault (2026-11-22).
+  function renderSetHow() {
+    setPressed(['set-turn', 'set-direct'], S.turn ? 'set-turn' : 'set-direct');
+    setPressed(['scope-one', 'scope-wave', 'scope-all'], 'scope-' + S.scope);
+    $('scope-direct').hidden = S.turn;
+    const says = $('set-says'), wait = $('set-wait');
+    const picked = pickedPanels();
+    const cfg = S.cfg;
+    if (!picked.length || !cfg || S.sel == null) { says.textContent = ''; wait.hidden = true; return; }
+    const many = picked.length > 1;
+    const mine = many ? `the ${picked.length} selected panels` : 'this panel';
+    const numbers = (list) => list.map((p) => p.id).sort((a, b) => a - b).join(', ');
+    let takers = picked;
+    if (!S.turn) {
+      says.textContent = S.scope === 'one' ? `Only ${mine}, whatever the rules on the left say.`
+        : S.scope === 'wave' ? 'Every panel, as a wave from this one.' : 'Every panel at once.';
+      if (S.scope !== 'one') takers = [...S.panels.values()];
+    } else {
+      const groups = [];                            // channels that go the same way, said once
+      const all = new Set(picked);
+      for (const c of [0, 1, 2, ...(cfg.k4 ? [] : [3]), 4]) {
+        const r = turnReach(c);
+        let words;
+        if (r.alone) words = `only ${mine} (${r.alone})`;
+        else {
+          const to = r.to.map((j) => S.panels.get(j));
+          to.forEach((p) => all.add(p));
+          words = `${r.link === 'sync' ? 'at once' : 'as a ripple'} to ` +
+            (r.wired ? `${nOf(to.length, 'panel').replace(/^\d+ /, '')} ${numbers(to)} along the wires`
+                     : to.length === 1 ? `panel ${to[0].id}` : `the other ${to.length} panels`);
+        }
+        const g = groups.find((x) => x.words === words);
+        if (g) g.names.push(c < 4 ? `K${c + 1}` : 'Pattern'); else groups.push({ words, names: [c < 4 ? `K${c + 1}` : 'Pattern'] });
+      }
+      says.textContent = groups.length === 1 ? groups[0].words[0].toUpperCase() + groups[0].words.slice(1) + '.'
+        : groups.map((g) => `${g.names.join(', ')}: ${g.words}`).join('\n');
+      takers = [...all];
+    }
+    // A panel playing a show stands outside the ensemble: what is set waits until its show stops.
+    const showing = takers.filter(isSolo);
+    renderSetHow.showing = showing;
+    wait.hidden = !showing.length;
+    if (showing.length)
+      $('set-wait-says').textContent = `Panel ${numbers(showing)} ${showing.length === 1 ? 'is' : 'are'} playing a show: what is set here waits until it stops.`;
   }
 
   function renderInspector() {
@@ -771,6 +1442,7 @@
       if (!busy(input)) { input.value = p.tk[k]; $(`p-k${k}-v`).textContent = p.tk[k]; }
     }
     $('p-k4-pattern').hidden = !k4;
+    renderSetHow();
     // The brightness the panel reports; a panel of the first version says none.
     $('p-bright-row').hidden = !p.br;
     if (p.br && !busy($('p-br'))) { $('p-br').value = p.br; $('p-br-v').textContent = p.br; }
@@ -1100,6 +1772,13 @@
   // The hub keeps them (core/pfe_conductor.h) and says which there are; a
   // channel whose "Wires" switch is on spreads along them only.
   const wiredTo = (i) => [...S.panels.keys()].filter((j) => j !== i && (((S.wires[i] || 0) >>> j) & 1));
+  function wireGroup(i) {          // every panel a way along the wires leads to from panel i (not i itself)
+    const seen = new Set([i]), todo = [i];
+    while (todo.length)
+      for (const j of wiredTo(todo.pop())) if (!seen.has(j)) { seen.add(j); todo.push(j); }
+    seen.delete(i);
+    return [...seen];
+  }
   function wireList() {            // [i, j], i < j, both on the map
     const out = [];
     for (const i of S.panels.keys())
@@ -3696,8 +4375,8 @@
   }
 
   // One order to every chosen panel's player. The answer is the player's state.
-  async function showControl(fields) {
-    const panels = pickedPanels().filter((p) => p.on);
+  async function showControl(fields, these) {
+    const panels = (these || pickedPanels()).filter((p) => p.on);
     const body = new TextEncoder().encode(new URLSearchParams(fields).toString());
     await mapLimit(panels, RELAY_SLOTS, async (p) => {
       try {
@@ -4350,12 +5029,15 @@
     el.style.color = tone === 'bad' ? 'var(--bad)' : tone === 'ok' ? 'var(--ok)' : '';
   }
   function ngChanged(structure) {
+    undoTouch('graph');
+    NG.unsent = true;
     ngSave();
     if (structure) ngRender();
     clearTimeout(NG.timer);
     NG.timer = setTimeout(ngApply, 180);
   }
   function ngApply(force) {
+    NG.unsent = false;
     const made = PFG.compile(NG.graph);
     NG.made = made;
     for (const [id, el] of NG.els) {
@@ -4465,6 +5147,7 @@
     const cv = $('ng-mini');
     const ps = [...S.panels.values()];
     cv.hidden = !ps.length;
+    $('ng-scn').style.top = cv.hidden ? '10px' : '210px';       // the scenes sit under the map, or in its place
     if (!ps.length) return;
     const w = cv.clientWidth || 320, h = cv.clientHeight || 190, r = Math.min(window.devicePixelRatio || 1, 2);
     if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
@@ -4585,6 +5268,8 @@
           node.p.v = +fader.value;
           v.textContent = fader.value;
           send({ c: 'midi', ch: +node.p.ch, cc: +node.p.cc, v: +fader.value });
+          // Where a controller is is kept with a scene: moved from here, it is a change to the one the panels are in.
+          if (S.scn.cur >= 0 && !S.scn.touched) { S.scn.touched = true; throttled('scnState', renderScenes, 200); }
           ngSave();
         });
         const learn = document.createElement('button');
@@ -4849,8 +5534,10 @@
       x1 = Math.max(x1, n.x + (el ? el.offsetWidth : 180)); y1 = Math.max(y1, n.y + (el ? el.offsetHeight : 120));
     }
     const s = $('ng-stage').getBoundingClientRect();
-    const z = clamp(Math.min((s.width - 60) / (x1 - x0), (s.height - 60) / (y1 - y0)), 0.3, 1);
-    NG.view = { z, x: (s.width - (x1 - x0) * z) / 2 - x0 * z, y: (s.height - (y1 - y0) * z) / 2 - y0 * z };
+    // The map and the scenes lie over the right-hand side: the nodes are framed in what is left of it.
+    const wide = Math.max(260, s.width - 345);
+    const z = clamp(Math.min((wide - 60) / (x1 - x0), (s.height - 60) / (y1 - y0)), 0.3, 1);
+    NG.view = { z, x: (wide - (x1 - x0) * z) / 2 - x0 * z, y: (s.height - (y1 - y0) * z) / 2 - y0 * z };
     ngApplyView();
     ngSave();
   }
@@ -4928,7 +5615,9 @@
     stage.addEventListener('pointerleave', () => { NG.mouse.over = false; });
     stage.addEventListener('pointerdown', (ev) => {
       NG.mouse.x = ev.clientX; NG.mouse.y = ev.clientY;
-      if (ev.target.closest('#ng-menu')) return;
+      // The scenes' card lies on the stage and is not of it: a press there is the card's (the stage took it for
+      // the start of a drag and held the pointer, so no button on the card could be clicked, 2026-11-22).
+      if (ev.target.closest('#ng-menu') || ev.target.closest('#ng-scn')) return;
       $('ng-menu').hidden = true;
       if (NG.open && !ev.target.closest('.gn-row.targets')) { NG.open = null; ngRender(); return; }
       if (ev.target.closest('.gn-row.targets')) return;
@@ -4958,6 +5647,7 @@
         ngCapture(ev);
         ev.preventDefault();
         NG.wiresDirty = true;
+        stage.classList.add('dragging');           // a wire can be let go on a node that the scenes' card lies over
         return;
       }
       if (nodeEl) {
@@ -5010,6 +5700,7 @@
       const d = NG.drag;
       NG.drag = null;
       NG.wiresDirty = true;
+      stage.classList.remove('dragging');
       if (!d) return;
       if (d.kind === 'cut') {
         stage.classList.remove('cutting');
@@ -5022,7 +5713,7 @@
       } else if (d.kind === 'pan') {
         if (!d.moved && NG.sel.size) { NG.sel.clear(); for (const el of NG.els.values()) el.classList.remove('sel'); }
         ngSave();
-      } else if (d.kind === 'node') ngSave();
+      } else if (d.kind === 'node') { undoGraphMoved(); ngSave(); }
       else if (d.kind === 'wire' && ev.type === 'pointerup') {
         const hit = document.elementFromPoint(ev.clientX, ev.clientY);
         const sock = hit && hit.closest('.sock');
@@ -5030,11 +5721,28 @@
         if (sock && el) {
           if (d.out && sock.classList.contains('in')) ngLink(d.node, d.n, el.dataset.id, +sock.dataset.i);
           else if (!d.out && sock.classList.contains('out')) ngLink(el.dataset.id, +sock.dataset.o, d.node, d.n);
-        } else if (el && d.out) {
-          // Dropped on a node, not on a socket: its first free input.
-          const T = PFG.TYPES[ngNode(el.dataset.id).type];
-          const free = T.ins.findIndex((_, i) => !ngWired(el.dataset.id, i));
-          if (free >= 0) ngLink(d.node, d.n, el.dataset.id, free);
+        } else if (el) {
+          // Dropped on a node and not on a socket's dot. The socket meant is the one of the row the pointer is
+          // on, or the nearest a little off it - not the node's first, which is where every near miss used to
+          // go (2026-11-22). Only a drop nowhere near a socket (the node's head) takes the first free input.
+          const kind = d.out ? 'in' : 'out';
+          const row = hit.closest('.gn-row.' + kind);
+          let sk = row && row.querySelector('.sock.' + kind);
+          if (!sk) {
+            let far = 18;
+            for (const one of el.querySelectorAll('.sock.' + kind)) {
+              const r = one.getBoundingClientRect();
+              const off = Math.abs((r.top + r.bottom) / 2 - ev.clientY);
+              if (off < far) { far = off; sk = one; }
+            }
+          }
+          if (sk && d.out) ngLink(d.node, d.n, el.dataset.id, +sk.dataset.i);
+          else if (sk) ngLink(el.dataset.id, +sk.dataset.o, d.node, d.n);
+          else if (d.out) {
+            const T = PFG.TYPES[ngNode(el.dataset.id).type];
+            const free = T.ins.findIndex((_, i) => !ngWired(el.dataset.id, i));
+            if (free >= 0) ngLink(d.node, d.n, el.dataset.id, free);
+          }
         }
       }
     };
@@ -5043,9 +5751,9 @@
     stage.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       if (ev.ctrlKey || (NG.drag && NG.drag.kind === 'cut') || performance.now() - (NG.cutAt || 0) < 400) return;      // that was a cut
-      if (!ev.target.closest('.gn')) ngMenu(ev.clientX, ev.clientY);
+      if (!ev.target.closest('.gn') && !ev.target.closest('#ng-scn')) ngMenu(ev.clientX, ev.clientY);
     });
-    stage.addEventListener('dblclick', (ev) => { if (!ev.target.closest('.gn') && !ev.target.closest('#ng-menu')) ngMenu(ev.clientX, ev.clientY); });
+    stage.addEventListener('dblclick', (ev) => { if (!ev.target.closest('.gn') && !ev.target.closest('#ng-menu') && !ev.target.closest('#ng-scn')) ngMenu(ev.clientX, ev.clientY); });
     stage.addEventListener('wheel', (ev) => {
       if (ev.target.closest('#ng-menu')) return;
       ev.preventDefault();
@@ -5170,13 +5878,29 @@
       }
     });
 
-    for (const sc of ['one', 'turn', 'wave', 'all'])
-      $('scope-' + sc).addEventListener('click', () => {
-        S.scope = sc;
-        setPressed(['scope-one', 'scope-turn', 'scope-wave', 'scope-all'], 'scope-' + sc);
-      });
-    // Wires switched on is somebody about to play along them: the side column then acts as a turn.
-    $('wired-on').addEventListener('click', () => $('scope-turn').click());
+    // The side column: as a turn of the panel's own knob, or direct - and then to whom. Kept as it was
+    // left, in this browser. (It used to begin at "Selected" on every load, and changed to a turn only
+    // when "Only along wires" was pressed on: with the wires already on, nothing here said that the
+    // sliders reached one panel, and pressing things until they did was how it was found out.)
+    const setHow = (turn, scope) => {
+      S.turn = turn;
+      if (scope) S.scope = scope;
+      try {
+        localStorage.setItem('pfe-set-turn', S.turn ? '1' : '0');
+        localStorage.setItem('pfe-set-scope', S.scope);
+      } catch (_) { /* no storage here */ }
+      renderSetHow();
+    };
+    try {
+      S.turn = localStorage.getItem('pfe-set-turn') === '1';
+      const sc = localStorage.getItem('pfe-set-scope');
+      if (sc === 'one' || sc === 'wave' || sc === 'all') S.scope = sc;
+    } catch (_) { /* no storage here */ }
+    $('set-turn').addEventListener('click', () => setHow(true));
+    $('set-direct').addEventListener('click', () => setHow(false));
+    for (const sc of ['one', 'wave', 'all']) $('scope-' + sc).addEventListener('click', () => setHow(false, sc));
+    $('set-wait-stop').addEventListener('click', () => showControl({ op: 'stop' }, renderSetHow.showing || []));
+    renderSetHow();
     $('p-pattern').addEventListener('change', (ev) => { stepHeld.delete('p-pattern'); setFromConsole({ pat: +ev.target.value }); });
     $('all-pattern').addEventListener('change', (ev) => { stepHeld.delete('all-pattern'); send({ c: 'set', to: 'all', pat: +ev.target.value }); });
     for (const [id, by] of [['prev', -1], ['next', 1]]) {
@@ -5284,6 +6008,8 @@
   }
 
   // ── Start ──────────────────────────────────────────────────────────────
+  buildScenes();
+  wireUndo();
   buildRules();
   buildInspector();
   wire();

@@ -67,7 +67,8 @@
 namespace {
 
 constexpr size_t HUB_LINE_MAX = 1100;        // the longest line the conductor writes, and then some
-constexpr size_t OUT_BUFFER = 24 * 1024; // lines waiting for a serial port
+constexpr size_t OUT_BUFFER = 24 * 1024; // lines waiting for the USB serial port
+constexpr size_t UART_BUFFER = 12 * 1024; // ... and for the COM jack: a log to read, seldom a console (half of what it was, 2026-11-22: the hub's memory)
 constexpr size_t IN_BUFFER = 12 * 1024;  // lines from WebSocket clients waiting for loop()
 constexpr size_t IN_LINE_MAX = 1600;     // the longest line a console sends: a piece of a file for a panel (pfe_relay.h)
 constexpr int RELAYS = 4;                // panels whose web servers the console can be talking to at once
@@ -99,6 +100,16 @@ Port usbPort, uartPort;
 // a second and the handler only copies it, both under the lock.
 SemaphoreHandle_t panelsLock = nullptr;
 char panelsJson[6144] = "[]";
+
+// One piece of working memory for the hub's own loop: the setup on its way to
+// or from the flash, a scene's program likewise, the list of panels as it is
+// written out, a panel's answer during Setup. Each used to have its own (21 KB
+// between them, held all the time). None is in use while another is: they are
+// all the loop's, and none of them calls another (2026-11-22: the hub's
+// memory, which ran out).
+char scratch[sizeof(panelsJson)];
+static_assert(sizeof(scratch) >= pfe::SAVE_MAX && sizeof(scratch) >= 1 + pfe::GRAPH_MAX_BYTES && sizeof(scratch) >= 4096,
+              "the loop's working memory holds a setup, a program and a panel's answer");
 
 bool wifiUp = false;
 bool udpOpen = false;
@@ -475,9 +486,10 @@ void leave() {
 // the one it starts from, and joined now (tools/panels.py move_to has the
 // reason for the order).
 void talk() {
-  static char reply[4096];
+  char* const reply = scratch;
+  const size_t replyCap = sizeof(scratch);
   char variant[24], variantVersion[20], version[20], host[40];
-  if (ask("GET", "/api/status", nullptr, reply, sizeof(reply)) != 200) {
+  if (ask("GET", "/api/status", nullptr, reply, replyCap) != 200) {
     step("join", "failed", "the panel does not answer on its hotspot");
     return;
   }
@@ -490,7 +502,7 @@ void talk() {
   urlEncode(HUB_AP_SSID, name, sizeof(name));
   urlEncode(HUB_AP_PASS, word, sizeof(word));
   snprintf(form, sizeof(form), "ssid=%s&pass=%s", name, word);
-  int status = ask("POST", "/api/wifi", form, reply, sizeof(reply));
+  int status = ask("POST", "/api/wifi", form, reply, replyCap);
   if (status != 200) {
     char why[80];
     snprintf(why, sizeof(why), "the panel did not take the hub's Wi-Fi (HTTP %d)", status);
@@ -498,7 +510,7 @@ void talk() {
     return;
   }
   int index = -1;
-  if (ask("GET", "/api/wifi", nullptr, reply, sizeof(reply)) == 200) {
+  if (ask("GET", "/api/wifi", nullptr, reply, replyCap) == 200) {
     const char* at = strstr(reply, "\"networks\":[");
     char find[80];
     snprintf(find, sizeof(find), "\"ssid\":\"%s\"", HUB_AP_SSID);
@@ -514,12 +526,12 @@ void talk() {
     return;
   }
   snprintf(form, sizeof(form), "bootIdx=%d", index);
-  if (ask("POST", "/api/wifi/boot", form, reply, sizeof(reply)) != 200) {
+  if (ask("POST", "/api/wifi/boot", form, reply, replyCap) != 200) {
     step("join", "failed", "could not make the hub's network the one the panel starts from");
     return;
   }
   snprintf(form, sizeof(form), "ssid=%s&pass=%s&connect=1", name, word);
-  ask("POST", "/api/wifi", form, reply, sizeof(reply));      // it leaves its hotspot to do so: the answer may not come
+  ask("POST", "/api/wifi", form, reply, replyCap);      // it leaves its hotspot to do so: the answer may not come
   char line[360];
   pfe::Out o(line, sizeof(line));
   o.str("{\"t\":\"setup\",\"op\":\"join\",\"ssid\":").json(ssid).str(",\"step\":\"done\",\"host\":").json(host);
@@ -821,11 +833,14 @@ void startServices() {
     req->send(200, "application/json", body);
   });
   web.on("/api/panels", HTTP_GET, [](AsyncWebServerRequest* req) {
-    static char copy[sizeof(panelsJson) + 16];
+    // Straight into the answer: it used to be copied here first, into 6 KB kept for nothing else.
+    AsyncResponseStream* res = req->beginResponseStream("application/json");
+    res->print("{\"panels\":");
     xSemaphoreTake(panelsLock, portMAX_DELAY);
-    snprintf(copy, sizeof(copy), "{\"panels\":%s}", panelsJson);
+    res->print(panelsJson);
     xSemaphoreGive(panelsLock);
-    req->send(200, "application/json", copy);
+    res->print("}");
+    req->send(res);
   });
   web.onNotFound([](AsyncWebServerRequest* req) { req->send(404, "text/plain", "not here"); });
   web.begin();
@@ -864,9 +879,9 @@ void wifiTick() {
 
 // ── Flash ───────────────────────────────────────────────────────────────
 void loadSetup() {
-  static uint8_t blob[pfe::SAVE_MAX];
+  uint8_t* blob = (uint8_t*)scratch;
   if (!prefs.begin("pfe", true)) return;
-  const size_t n = prefs.getBytes("setup", blob, sizeof(blob));
+  const size_t n = prefs.getBytes("setup", blob, pfe::SAVE_MAX);
   prefs.end();
   if (!n) { Serial.println("[hub] no saved setup: starting empty"); return; }
   const bool ok = conductor.load(blob, n);
@@ -877,37 +892,77 @@ void loadSetup() {
 // The graph's program: its own entry beside the setup, written a moment
 // after it changes (a console that edits a graph sends one at every change).
 void loadGraph() {
-  static uint8_t blob[pfe::GRAPH_MAX_BYTES];
+  uint8_t* blob = (uint8_t*)scratch;
   if (!prefs.begin("pfe", true)) return;
-  const size_t n = prefs.getBytes("graph", blob, sizeof(blob));
+  const size_t n = prefs.getBytes("graph", blob, pfe::GRAPH_MAX_BYTES);
   const bool on = prefs.getBool("graphon", false);
   prefs.end();
   const char* problem = n ? graph.load(blob, n, millis()) : nullptr;
   graph.setEnabled(on, millis());
   graph.takeChanged();                   // it is what the flash holds already
   if (n) Serial.printf("[hub] saved graph: %u bytes, %s, switched %s\n", (unsigned)n, problem ? problem : "understood", on ? "on" : "off");
+
+  // The programs the scenes keep: an entry a scene, its first byte the switch.
+  if (!prefs.begin("pfe", true)) return;
+  uint8_t* kept = (uint8_t*)scratch;
+  for (int s = 0; s < pfe::SCENES; s++) {
+    char key[8];
+    snprintf(key, sizeof(key), "sg%d", s);
+    if (!prefs.isKey(key)) continue;
+    const size_t got = prefs.getBytes(key, kept, 1 + pfe::GRAPH_MAX_BYTES);
+    if (!got) continue;
+    const bool ok = graph.setKept(s, kept + 1, got - 1, (kept[0] & 1) != 0);
+    Serial.printf("[hub] scene %d keeps a program: %u bytes, %s\n", s + 1, (unsigned)(got - 1), ok ? "understood" : "NOT understood (left out)");
+  }
+  prefs.end();
+  graph.takeKeptChanged();
 }
 
 void saveGraphIfDue() {
   static bool due = false;
+  static uint8_t keptDue = 0;            // a bit for every scene whose kept program is to be written
   static uint32_t changedMs = 0;
   if (graph.takeChanged()) { due = true; changedMs = millis(); }
-  if (!due || millis() - changedMs < HUB_SAVE_AFTER_MS) return;
-  due = false;
-  if (!prefs.begin("pfe", false)) { hubLog("graph NOT saved (flash)"); return; }
-  if (graph.active()) {
-    if (prefs.putBytes("graph", graph.bytes(), graph.size()) != graph.size()) hubLog("graph NOT saved");
-  } else {
-    prefs.remove("graph");
+  const uint8_t kept = graph.takeKeptChanged();
+  if (kept) { keptDue |= kept; changedMs = millis(); }
+  if ((!due && !keptDue) || millis() - changedMs < HUB_SAVE_AFTER_MS) return;
+  if (!prefs.begin("pfe", false)) { due = false; keptDue = 0; hubLog("graph NOT saved (flash)"); return; }
+  if (due) {
+    due = false;
+    if (graph.active()) {
+      if (prefs.putBytes("graph", graph.bytes(), graph.size()) != graph.size()) hubLog("graph NOT saved");
+    } else {
+      prefs.remove("graph");
+    }
+    prefs.putBool("graphon", graph.enabled());
   }
-  prefs.putBool("graphon", graph.enabled());
+  // The scenes' programs. The flash this is kept in is small (20 KB for
+  // everything the hub remembers): eight long programs do not fit, and a
+  // scene whose program was not written says so - it would be gone after
+  // the hub's next start.
+  uint8_t* blob = (uint8_t*)scratch;
+  for (int s = 0; s < pfe::SCENES; s++) {
+    if (!(keptDue & (1u << s))) continue;
+    char key[8];
+    snprintf(key, sizeof(key), "sg%d", s);
+    if (!graph.keptAny(s)) {
+      if (prefs.isKey(key)) prefs.remove(key);
+      continue;
+    }
+    const size_t n = graph.keptSize(s);
+    blob[0] = graph.keptEnabled(s) ? 1 : 0;
+    memcpy(blob + 1, graph.keptBytes(s), n);
+    if (prefs.putBytes(key, blob, n + 1) != n + 1)
+      hubLog("scene %d: its nodes did NOT fit in the hub's flash (%u bytes). They work until the hub restarts; save fewer scenes with nodes", s + 1, (unsigned)n);
+  }
+  keptDue = 0;
   prefs.end();
 }
 
 void saveSetupIfDue() {
   if (!conductor.persistDirty() || millis() - conductor.persistChangedMs() < HUB_SAVE_AFTER_MS) return;
-  static uint8_t blob[pfe::SAVE_MAX];
-  const size_t n = conductor.save(blob, sizeof(blob));
+  uint8_t* blob = (uint8_t*)scratch;
+  const size_t n = conductor.save(blob, pfe::SAVE_MAX);
   conductor.clearPersistDirty();
   if (!n || !prefs.begin("pfe", false)) { hubLog("setup NOT saved (flash)"); return; }
   const size_t written = prefs.putBytes("setup", blob, n);
@@ -961,6 +1016,13 @@ void readMidi() {
     const uint8_t cin = packet[0] & 0x0F;
     if (cin < 0x8 || cin > 0xE) continue;            // channel messages only
     const size_t len = (cin == 0xC || cin == 0xD) ? 2 : 3;
+    // A note that calls a scene (channel 16, C1 upward), with the graph's switch on or off.
+    const int scene = pfe::sceneOfNote(packet + 1, len);
+    if (scene >= 0) {
+      if (graph.recallScene(scene, false, -1, -1, millis())) hubLog("MIDI: scene %d", scene + 1);
+      else hubLog("MIDI: scene %d was called and is empty", scene + 1);
+      continue;
+    }
     // The graph's switch on: MIDI goes through the wires only, and none of it the plain way.
     if (graph.onMidi(packet + 1, len, millis())) continue;
     midi.onMessage(packet + 1, len);
@@ -969,11 +1031,19 @@ void readMidi() {
 
 }  // namespace
 
+#ifdef HUB_DIAG_EAT
+// For finding out what the hub's memory can bear: this many bytes held and never used.
+uint8_t diagEat[HUB_DIAG_EAT];
+#endif
+
 void setup() {
   Serial.begin(115200);   // UART0 = the COM jack
+#ifdef HUB_DIAG_EAT
+  memset(diagEat, 0xA5, sizeof(diagEat));
+#endif
 
   toUsb = xMessageBufferCreate(OUT_BUFFER);
-  toUart = xMessageBufferCreate(OUT_BUFFER);
+  toUart = xMessageBufferCreate(UART_BUFFER);
   fromSocket = xMessageBufferCreate(IN_BUFFER);
   panelsLock = xSemaphoreCreateMutex();
 
@@ -986,7 +1056,7 @@ void setup() {
   // for each of the four relays, and loop() reads none of them while it is
   // passing a piece on to a panel: room for all four and then some. 4096
   // overflowed (onUsbRxOverflow).
-  usbConsole.setRxBufferSize(16384);
+  usbConsole.setRxBufferSize(8192);       // the console keeps two 1.5 KB pieces in flight; 16 KB was memory the hub needs elsewhere
   usbConsole.begin();
   usbConsole.enableReboot(false);    // see onUsbLineCoding
 #if HUB_USB_MIDI
@@ -1097,12 +1167,28 @@ void loop() {
   }
 #endif
 
+  // The hub's memory, every two seconds: what is free, the least that has
+  // been free since it started, and the largest piece. With too little the
+  // hub still hears the panels (UDP) and can no longer open a connection to
+  // one (TCP) - "The panel does not answer" - which looks like anything but
+  // memory from the outside.
+  {
+    static uint32_t memSaidMs = 0;
+    if (millis() - memSaidMs >= 2000 && (usbPort.listening || uartPort.listening || socket.count() > 0)) {
+      memSaidMs = millis();
+      char line[96];
+      const int n = snprintf(line, sizeof(line), "{\"t\":\"mem\",\"free\":%lu,\"low\":%lu,\"big\":%lu}",
+                             (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+      if (n > 0 && (size_t)n < sizeof(line)) consoleLine(nullptr, line, (size_t)n);
+    }
+  }
+
   static uint32_t lastCleanup = 0;
   if (millis() - lastCleanup > 1000) {
     lastCleanup = millis();
     socket.cleanupClients();
-    static char fresh[sizeof(panelsJson)];
-    pfe::Out out(fresh, sizeof(fresh));
+    char* fresh = scratch;
+    pfe::Out out(fresh, sizeof(scratch));
     conductor.writePanels(out);
     if (!out.overflow) {
       xSemaphoreTake(panelsLock, portMAX_DELAY);
