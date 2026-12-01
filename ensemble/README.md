@@ -14,6 +14,14 @@ I also mapped the MiniLab's sliders and knobs to basic things like overall brigh
 
 There is more it could do. I did not get to it. Partly it was a bother, and I was busy explaining the work to visitors. For an exhibition it seemed to be enough. A lot about how it is used could be better, and I mean to get to that slowly. The files and my saved set are here, so try it yourself.
 
+## In use
+
+![A laptop with the console open and a MiniLab 3 on the floor of the booth, with the panels on the wall above](media/sdf-first-person.jpg)
+
+Seoul Design Festival, November 2026, seen from where it was played. The console is open on the laptop and the hub is the small board at the bottom left. The MiniLab 3 sends to Live, and Live sends on to the hub. The panels are on the wall above.
+
+A video of the wall on 28 November is [on Instagram](https://www.instagram.com/p/DgTXBUSSGrv/).
+
 ## Try it without any hardware
 
 Open [`console/index.html`](console/index.html) in Chrome or Edge. Dragging the file onto a browser window is enough.
@@ -212,6 +220,7 @@ The Korean notes list, by date, what was checked on hardware and what was only c
 | [`panel/`](panel/) | The panel feature, its bundle, and `install.py` |
 | [`console/`](console/) | The console. `pfe_sim.wasm.js` is the demo, built from `core/` |
 | [`examples/`](examples/) | The Live set from Seoul Design Festival, and the decks |
+| [`media/`](media/) | The photo from the festival |
 | [`tests/`](tests/) | The PC tests |
 | [`tools/`](tools/) | `panels.py` for many panels over Wi-Fi, `build_wasm.py`, `build_console.py` |
 | [`PROTOCOL.md`](PROTOCOL.md) | The bytes between panel and hub, the lines between hub and console |

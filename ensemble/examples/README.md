@@ -1,6 +1,6 @@
 # What ran at Seoul Design Festival
 
-The Live set and the decks from November 2026. Use them as they are or as a place to start.
+The Live set and the decks from November 2026. Use them as they are or as a place to start. A video of the wall on 28 November is [on Instagram](https://www.instagram.com/p/DgTXBUSSGrv/).
 
 ## The Live set
 
