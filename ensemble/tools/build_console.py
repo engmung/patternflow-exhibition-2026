@@ -65,6 +65,15 @@ def header_text() -> str:
     return "\n".join(lines) + "\n"
 
 
+def packed_page(header: str):
+    """The page a header holds, or None when it holds none that can be read."""
+    rows = re.findall(r"^  ([\d,]+),$", header, re.M)
+    try:
+        return gzip.decompress(bytes(int(x) for row in rows for x in row.split(","))).decode("utf-8")
+    except (OSError, EOFError, ValueError):
+        return None
+
+
 def colours_agree() -> bool:
     """The identify marks: the panel draws core/pfe_proto.h's, the map paints
     console/app.js's. One list in two languages; they must not drift."""
@@ -93,7 +102,9 @@ def main() -> int:
         if not colours_agree():
             print("the identify marks (colours, shapes) differ between core/pfe_proto.h and console/app.js", file=sys.stderr)
             return 1
-        if not HEADER.exists() or HEADER.read_text(encoding="utf-8") != text:
+        # The page inside, not the gzip bytes: zlib builds differ in how they
+        # pack the same text, and a header made on another computer is not stale.
+        if not HEADER.exists() or packed_page(HEADER.read_text(encoding="utf-8")) != single_page(hub=True):
             print("hub/src/console_page.h is out of date: run python ensemble/tools/build_console.py", file=sys.stderr)
             return 1
         print("hub/src/console_page.h is up to date, the identify marks agree")
