@@ -336,6 +336,83 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
 }
 @media (max-width: 700px) { .stage-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* This computer's screen: inspector preview + settings studio dialog. */
+#scr-mini, #scrs-preview { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; border: 1px solid var(--rule); }
+#scr-mini { margin: 2px 0 4px; }
+#scr-mini .scr-area, #scrs-preview .scr-area { position: absolute; overflow: hidden; background: #000; }
+#scr-mini .scr-label, #scrs-preview .scr-label { position: absolute; left: 8px; right: 8px; bottom: 6px; color: #bbb; font-size: 11px; text-align: center; pointer-events: none; text-shadow: 0 1px 3px #000; }
+.scr-win-pill { position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 999px; background: rgba(12, 11, 9, 0.78); color: #EDE7DB; border: 1px solid rgba(255, 255, 255, 0.16); font: 10.5px/1.5 var(--mono); pointer-events: none; z-index: 3; }
+#scr-quick-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#scr-cur-pat { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-badge { font: 11px/1.4 var(--mono); color: var(--muted); background: var(--cream); border: 1px solid var(--rule); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+
+dialog.sheet { width: min(96vw, 1080px); max-height: 90vh; }
+dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
+.sheet-title { font-size: 14px; }
+.scrs-head-meta { margin-right: auto; font: 12px/1.3 var(--mono); color: var(--muted); }
+.scrs-top { display: grid; grid-template-columns: minmax(260px, 350px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.scrs-preview-card { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.scrs-preview-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.scrs-preview-bar .btn { padding: 2px 7px; font-size: 12px; }
+#scrs-pat-now { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scrs-meta { font-size: 11.5px; line-height: 1.4; }
+
+.scrs-display { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.scrs-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; }
+.scrs-res-row { display: flex; align-items: center; gap: 6px; }
+.scrs-res-row input[type="number"] { width: 92px; flex: 1; }
+.scrs-res-row .sep { color: var(--faint); font-size: 12px; flex: none; }
+.scrs-scale-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scrs-scale-bar > span { font-size: 11.5px; color: var(--faint); }
+
+.scrs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.scrs-bar h3 { margin-right: 4px; }
+.scrs-bar .grow { flex: 1; min-width: 12px; }
+
+.scrs-editor { border: 1px solid var(--led); border-radius: 9px; background: var(--cream); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.scrs-ed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scrs-ed-head strong { font-size: 13px; margin-right: auto; }
+.scrs-ed-pane { display: flex; flex-direction: column; gap: 8px; }
+.scrs-code { width: 100%; box-sizing: border-box; min-height: 185px; max-height: 360px; resize: vertical; font: 12px/1.45 var(--mono); padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); tab-size: 2; }
+.scrs-code.readonly { min-height: 160px; color: var(--muted); }
+.scrs-status { font-size: 12px; margin: 0; color: var(--muted); }
+.scrs-status.ok { color: var(--ok); }
+.scrs-status.bad { color: var(--bad); }
+.scrs-pm-meta { font: 11.5px/1.45 var(--mono); color: var(--muted); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; }
+
+#scrs-list-wrap { border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; background: var(--panel); }
+#scrs-list-wrap.over { border-color: var(--led); box-shadow: inset 0 0 0 1px var(--led); }
+#scrs-list { width: 100%; border-collapse: collapse; font-size: 13px; }
+#scrs-list th { width: auto; padding: 7px 10px; font-size: 11.5px; color: var(--faint); border-bottom: 1px solid var(--rule); background: var(--cream); }
+#scrs-list td { vertical-align: middle; padding: 6px 10px; border-bottom: 1px solid var(--ghost); }
+#scrs-list tbody tr:last-child td { border-bottom: 0; }
+#scrs-list tbody tr { cursor: pointer; }
+#scrs-list tbody tr:hover td { background: color-mix(in srgb, var(--ghost) 45%, transparent); }
+#scrs-list tr.now td { background: var(--ghost); }
+#scrs-list tr.editing td { box-shadow: inset 0 1px 0 var(--led), inset 0 -1px 0 var(--led); }
+#scrs-list tr.over td { background: color-mix(in srgb, var(--led) 14%, transparent); }
+#scrs-list td.num { width: 44px; white-space: nowrap; font-family: var(--mono); color: var(--muted); }
+#scrs-list tr.now td.num { color: var(--led-ink); font-weight: 700; }
+#scrs-list td.nowrap { white-space: nowrap; }
+#scrs-list td.nowrap .actions { flex-wrap: nowrap; }
+#scrs-list .pat-cell { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
+#scrs-list .pat-name { font-weight: 600; }
+#scrs-list .pat-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.scr-tag { display: inline-block; font: 10.5px/1.35 var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); background: var(--cream); }
+.scr-tag.has { border-color: var(--ok); color: var(--ok); }
+.scr-tag.wall { border-color: var(--warn); color: var(--warn); }
+.scr-mode-seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--cream); }
+.scr-mode-seg button { border: 0; background: transparent; padding: 3px 9px; font-size: 12px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
+.scr-mode-seg button:first-child { border-left: 0; }
+.scr-mode-seg button.missing { color: var(--faint); opacity: 0.65; }
+.scr-mode-seg button.missing:hover { opacity: 1; color: var(--ink); }
+.scr-mode-seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); font-weight: 600; opacity: 1; }
+#scrs-list .says { color: var(--muted); font-size: 12px; max-width: 200px; }
+
+@media (max-width: 780px) {
+  .scrs-top, .scrs-grid2 { grid-template-columns: minmax(0, 1fr); }
+}
 </style>
 </head>
 <body>
@@ -538,6 +615,25 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
       <p class="note" id="p-show-state" role="status"></p>
     </div>
 
+    <div id="insp-screen" class="group" hidden lang="en">
+      <div class="pat-head"><h2>This computer's screen</h2><span class="scr-badge" id="scr-mode-badge">–</span></div>
+      <div id="scr-mini" aria-label="What the screen shows"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scr-win-pill" hidden>Window open</span></div>
+      <div id="scr-quick-row">
+        <span id="scr-cur-pat">–</span>
+        <div class="scr-mode-seg" role="group" aria-label="Render mode for current pattern">
+          <button type="button" id="scr-mode-js" aria-pressed="false" title="Run JavaScript pattern (panel grid)">JS</button>
+          <button type="button" id="scr-mode-glsl" aria-pressed="false" title="Run GLSL fragment shader (full screen resolution)">GLSL</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn small primary" id="scr-open">Open screen</button>
+        <button type="button" class="btn small" id="scr-close-win" hidden>Close window</button>
+        <button type="button" class="btn small" id="scr-setup-open" aria-haspopup="dialog">Settings …</button>
+      </div>
+      <p class="note" id="scr-says" role="status"></p>
+      <p class="note" id="scr-have"></p>
+    </div>
+
     <div id="insp-hand" class="group" hidden>
       <h2>Turn by hand (virtual)</h2>
       <div id="p-hand"></div>
@@ -606,6 +702,20 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
       </details>
       <button type="button" class="btn primary" id="su-go" disabled>Bring them in</button>
       <p class="note" id="su-status" role="status"></p>
+    </div>
+    <div class="group">
+      <div class="pat-head"><h2>This computer as a screen</h2><button type="button" class="btn" id="scr-join">Add this computer</button></div>
+      <p class="note">A large screen on this computer joins the ensemble as one more panel. The hub gives it a number, a place on the map, the same links, scenes and MIDI channel as any panel, and it shows the pattern of its number as a picture drawn in this browser.</p>
+      <p class="note" id="scr-join-says" role="status"></p>
+      <div class="actions" id="scr-join-more" hidden>
+        <button type="button" class="btn small primary" id="scr-open2">Open screen</button>
+        <button type="button" class="btn small" id="scr-setup-open2" aria-haspopup="dialog">Settings …</button>
+        <button type="button" class="btn small quiet" id="scr-goto-stage">Select on Stage</button>
+      </div>
+    </div>
+    <div class="group">
+      <div class="pat-head"><h2>Easing</h2><span class="note" id="ease-v"></span><div class="seg small" role="group" aria-label="Easing into a value from another panel"><button type="button" id="ease-on" aria-pressed="false">On</button><button type="button" id="ease-off" aria-pressed="false">Off</button></div></div>
+      <p class="note">A value that comes from another panel, by Sync as by Ripple, is eased into over the Glide time (Stage page, Ripple). Off: every panel goes there at once, this computer's screen too. It is the hub's setting, kept by the hub; On gives back the Glide it had.</p>
     </div>
     <div class="group">
       <div class="pat-head"><h2>Panels on this computer's Wi-Fi</h2></div>
@@ -848,11 +958,214 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
   </div>
 </dialog>
 
+<dialog class="help sheet" id="scr-setup" aria-label="PC Screen Settings" lang="en">
+  <div class="help-head">
+    <h2 class="sheet-title">PC Screen</h2>
+    <span class="scrs-head-meta" id="scrs-status"></span>
+    <button type="button" class="btn small primary" id="scrs-open">Open screen</button>
+    <button type="button" class="btn small" id="scrs-close-win" hidden>Close window</button>
+    <button type="button" class="btn small" id="scrs-close">Close</button>
+  </div>
+  <div class="help-body">
+    <section class="scrs-top">
+      <div class="scrs-preview-card">
+        <div id="scrs-preview" aria-label="Live screen preview"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scrs-win-pill" hidden>Live mirror</span></div>
+        <div class="scrs-preview-bar">
+          <button type="button" class="btn small" id="scrs-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
+          <span id="scrs-pat-now">–</span>
+          <button type="button" class="btn small" id="scrs-next" aria-label="Next pattern" title="Next pattern">▶</button>
+          <div class="scr-mode-seg" role="group" aria-label="Current pattern render mode">
+            <button type="button" id="scrs-cur-js" aria-pressed="false">JS</button>
+            <button type="button" id="scrs-cur-glsl" aria-pressed="false">GLSL</button>
+          </div>
+        </div>
+        <p class="note mono" id="scrs-meta"></p>
+      </div>
+
+      <div class="scrs-display">
+        <div class="scrs-grid2">
+          <label class="field"><span>Shader resolution</span><select id="scr-res-preset">
+            <option value="auto">Auto (the window's own pixels)</option>
+            <option value="1920x1080">1920 × 1080 (Full HD, about 2 MP)</option>
+            <option value="1280x720">1280 × 720 (HD, about 0.9 MP)</option>
+            <option value="2560x1440">2560 × 1440 (QHD, about 3.7 MP)</option>
+            <option value="3840x2160">3840 × 2160 (4K, about 8.3 MP)</option>
+            <option value="2048x1024">2048 × 1024 (about 2.1 MP)</option>
+            <option value="1024x512">1024 × 512 (about 0.5 MP)</option>
+            <option value="1080x1080">1080 × 1080 (about 1.2 MP)</option>
+            <option value="1080x1920">1080 × 1920 (about 2.1 MP)</option>
+            <option value="custom">Custom (px) …</option>
+          </select></label>
+
+          <div class="field"><span>Rotation</span>
+            <div class="seg small" role="group" aria-label="Screen rotation">
+              <button type="button" id="scr-turn-0" aria-pressed="true">0°</button>
+              <button type="button" id="scr-turn-90" aria-pressed="false">90°</button>
+              <button type="button" id="scr-turn-180" aria-pressed="false">180°</button>
+              <button type="button" id="scr-turn-270" aria-pressed="false">270°</button>
+            </div>
+          </div>
+        </div>
+        <p class="note">The picture always fills the screen, turned or not. A shader's resolution is how many pixels it draws; the shape is the screen's.</p>
+
+        <div class="scrs-scale-bar" id="scr-scale-row">
+          <span>GLSL render scale (Auto)</span>
+          <div class="seg small" role="group" aria-label="GLSL render scale">
+            <button type="button" id="scr-scale-0.5" aria-pressed="false">0.5×</button>
+            <button type="button" id="scr-scale-0.75" aria-pressed="false">0.75×</button>
+            <button type="button" id="scr-scale-1" aria-pressed="false">1×</button>
+            <button type="button" id="scr-scale-dpr" aria-pressed="true">HiDPI</button>
+          </div>
+        </div>
+
+        <div class="scrs-res-row" id="scr-res-custom" hidden>
+          <input type="number" id="scr-res-w" min="64" max="4096" step="1" value="1920" aria-label="Custom width in pixels">
+          <span class="sep">×</span>
+          <input type="number" id="scr-res-h" min="64" max="4096" step="1" value="1080" aria-label="Custom height in pixels">
+          <button type="button" class="btn small" id="scr-res-swap" title="Swap width and height">⇄ Swap</button>
+          <span class="note">px</span>
+        </div>
+
+        <div class="scrs-grid2">
+          <label class="field"><span>JS pattern fit</span><select id="scr-fit">
+            <option value="contain">Pixel-perfect (whole pixels)</option>
+            <option value="fit">Fit to frame</option>
+            <option value="cover">Fill frame (cropped)</option>
+            <option value="stretch">Stretch to fill</option>
+          </select></label>
+          <label class="field"><span>GLSL framing</span><select id="scr-glsl-fit">
+            <option value="full">Fill output resolution</option>
+            <option value="panel">Match panel aspect</option>
+          </select></label>
+        </div>
+
+        <div class="scrs-grid2">
+          <label class="field"><span>Tall patterns (64×128)</span><select id="scr-upright">
+            <option value="1">Standing up</option>
+            <option value="0">On their side (90°)</option>
+          </select></label>
+          <label class="check" style="align-self:end;padding-bottom:4px"><input type="checkbox" id="scr-hud" checked> Show HUD overlay on screen</label>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="scrs-bar">
+        <h3>Patterns</h3>
+        <span class="note" id="scrs-summary"></span>
+        <span class="grow"></span>
+        <button type="button" class="btn small" id="scrs-all-js" title="Switch every pattern that has JS code to JS mode">All → JS</button>
+        <button type="button" class="btn small" id="scrs-all-glsl" title="Switch every pattern that has a GLSL shader to GLSL mode">All → GLSL</button>
+        <button type="button" class="btn small" id="scrs-import" title="Import .js, .glsl, or .deck.json files">Import files…</button>
+        <button type="button" class="btn small" id="scrs-export" title="Export all screen patterns (JS + GLSL) as a .deck.json file">Export deck</button>
+        <button type="button" class="btn small" id="scrs-fetch-all" hidden>Fetch community</button>
+      </div>
+
+      <div class="scrs-editor" id="scrs-editor" hidden>
+        <div class="scrs-ed-head">
+          <strong id="scrs-ed-title">Pattern</strong>
+          <div class="seg small" role="group" aria-label="Pattern editor section">
+            <button type="button" id="scrs-tab-btn-js" aria-pressed="true">JS Code</button>
+            <button type="button" id="scrs-tab-btn-glsl" aria-pressed="false">GLSL Shader</button>
+            <button type="button" id="scrs-tab-btn-prompt" aria-pressed="false">AI Prompt</button>
+            <button type="button" id="scrs-tab-btn-wall" aria-pressed="false">Wall / Replace</button>
+          </div>
+          <button type="button" class="btn small" id="scrs-ed-close">Done</button>
+        </div>
+
+        <div class="scrs-ed-pane" id="scrs-pane-js">
+          <div class="actions">
+            <button type="button" class="btn small" id="scrs-js-paste-btn">Paste clipboard</button>
+            <button type="button" class="btn small" id="scrs-js-file-btn">Load .js file…</button>
+            <button type="button" class="btn small" id="scrs-js-copy-btn">Copy JS</button>
+            <button type="button" class="btn small quiet" id="scrs-js-clear-btn">Remove JS</button>
+          </div>
+          <textarea class="scrs-code" id="scrs-code-js" spellcheck="false" autocomplete="off" aria-label="Pattern JavaScript code" placeholder="Paste Patternflow JavaScript here (export function draw(display, params, time) { ... }), or load a .js file"></textarea>
+          <form class="pat-add" id="scrs-from-js">
+            <input type="text" id="scrs-url-js" placeholder="Or fetch from a community pattern link or .js URL" autocomplete="off" spellcheck="false" aria-label="URL for JS code">
+            <button type="submit" class="btn small">Get</button>
+          </form>
+          <p class="scrs-status" id="scrs-js-says" role="status"></p>
+          <div class="actions">
+            <button type="button" class="btn small primary" id="scrs-js-apply" disabled>Apply &amp; use JS</button>
+            <button type="button" class="btn small" id="scrs-js-save-only" hidden>Save JS only</button>
+          </div>
+        </div>
+
+        <div class="scrs-ed-pane" id="scrs-pane-glsl" hidden>
+          <div class="actions">
+            <button type="button" class="btn small" id="scrs-glsl-paste-btn">Paste clipboard</button>
+            <button type="button" class="btn small" id="scrs-glsl-file-btn">Load .glsl file…</button>
+            <button type="button" class="btn small" id="scrs-glsl-copy-btn">Copy GLSL</button>
+            <button type="button" class="btn small" id="scrs-glsl-clean-btn" hidden title="Strip #version, precision, out vec4, and duplicate built-in uniforms">Clean wrapper</button>
+            <button type="button" class="btn small" id="scrs-glsl-to-prompt">AI Prompt →</button>
+            <button type="button" class="btn small quiet" id="scrs-glsl-clear-btn">Remove GLSL</button>
+          </div>
+          <textarea class="scrs-code" id="scrs-code-glsl" spellcheck="false" autocomplete="off" aria-label="GLSL fragment shader" placeholder="Paste GLSL ES 3.00 shader here (void mainImage(out vec4 fragColor, in vec2 fragCoord) { ... }) — markdown ```glsl fences are stripped automatically"></textarea>
+          <form class="pat-add" id="scrs-from-glsl">
+            <input type="text" id="scrs-url-glsl" placeholder="Or fetch from a .glsl URL" autocomplete="off" spellcheck="false" aria-label="URL for GLSL shader">
+            <button type="submit" class="btn small">Get</button>
+          </form>
+          <p class="scrs-status" id="scrs-glsl-says" role="status"></p>
+          <div class="actions">
+            <button type="button" class="btn small primary" id="scrs-glsl-apply" disabled>Apply &amp; use GLSL</button>
+            <button type="button" class="btn small" id="scrs-glsl-save-only" hidden>Save GLSL only</button>
+          </div>
+        </div>
+
+        <div class="scrs-ed-pane" id="scrs-pane-prompt" hidden>
+          <div class="actions">
+            <div class="seg small" role="group" aria-label="Prompt mode">
+              <button type="button" id="scrs-pm-convert" aria-pressed="true">Convert JS → GLSL</button>
+              <button type="button" id="scrs-pm-new-glsl" aria-pressed="false">New GLSL Shader</button>
+              <button type="button" id="scrs-pm-new-js" aria-pressed="false">New JS Pattern</button>
+            </div>
+            <button type="button" class="btn small primary" id="scrs-pm-copy">Copy prompt</button>
+            <button type="button" class="btn small" id="scrs-pm-paste-reply">Paste AI reply →</button>
+          </div>
+          <div class="scrs-pm-meta" id="scrs-pm-meta"></div>
+          <div id="scrs-pm-convert-fields">
+            <label class="field"><span>Extra instructions for AI (optional)</span><input type="text" id="scrs-pm-notes" placeholder="e.g. softer glow on LED wall, crisp anti-aliased lines, preserve high contrast"></label>
+          </div>
+          <div id="scrs-pm-new-fields" class="scrs-grid2" hidden>
+            <label class="field"><span>Visual idea (optional)</span><input type="text" id="scrs-pm-idea" placeholder="e.g. minimalist monochrome wave interference with breathing pulse"></label>
+            <label class="field"><span>Knobs (optional)</span><input type="text" id="scrs-pm-knobs" placeholder="Hue=0..1, Speed=0..3, Density=1..12, Glow=0..1"></label>
+          </div>
+          <textarea class="scrs-code readonly" id="scrs-pm-out" readonly spellcheck="false" aria-label="Generated AI prompt"></textarea>
+        </div>
+
+        <div class="scrs-ed-pane" id="scrs-pane-wall" hidden>
+          <p class="note">Assign a built-in / spare wall shader to this pattern slot on this PC screen only, or clear the slot to black.</p>
+          <div class="actions" id="scrs-wall-picks"></div>
+          <label class="field"><span>Or paste a standalone wall shader (gl_FragColor / u_res / u_k / u_phase)</span>
+            <textarea class="scrs-code" id="scrs-code-wall" spellcheck="false" autocomplete="off" placeholder="precision highp float;&#10;uniform vec2 u_res; uniform vec4 u_k; uniform float u_phase; uniform float u_time;&#10;void main() { ... gl_FragColor = ...; }"></textarea>
+          </label>
+          <p class="scrs-status" id="scrs-wall-says" role="status"></p>
+          <div class="actions">
+            <button type="button" class="btn small primary" id="scrs-wall-apply" disabled>Apply wall shader</button>
+            <button type="button" class="btn small" id="scrs-wall-black">Set to black (empty)</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="note">Click any row to preview it on the screen. Switch between <b>JS</b> (panel grid) and <b>GLSL</b> (full resolution) directly per row, or drop <span class="mono">.js</span>, <span class="mono">.glsl</span>, or <span class="mono">.deck.json</span> files onto the list.</p>
+      <div id="scrs-list-wrap">
+        <table id="scrs-list"><thead><tr><th class="num">#</th><th>Pattern</th><th>Mode</th><th>Actions</th><th>Status</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+  </div>
+  <input type="file" id="scrs-file-multi" multiple hidden accept=".js,.mjs,.txt,.glsl,.frag,.fs,.json">
+  <input type="file" id="scrs-file-one" hidden accept=".js,.mjs,.txt,.glsl,.frag,.fs">
+</dialog>
+
 <div class="toast" id="toast" hidden role="status"></div>
 
 <script src="pfe_sim.wasm.js"></script>
 <script src="pfs.js"></script>
 <script src="graph.js"></script>
+<script src="../screen/deck.js"></script>
+<script src="../screen/store.js"></script>
+<script src="../screen/stage.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

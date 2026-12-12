@@ -218,6 +218,19 @@ class Console {
     // "ping" only tells the hub that a console is still listening on this
     // port; the hub's own glue notes that. Nothing to do, nothing to say.
     if (textEquals(cmd->p, cmd->n, "ping")) return res;
+    // A datagram from a panel that lives in this console, as it would have
+    // come through the air (Conductor::onLinePacket). No reply of its own,
+    // like a datagram: what the hub has to say comes back as "dg" lines.
+    if (textEquals(cmd->p, cmd->n, "dg")) {
+      int v = 0;
+      const JVal* d = o.get("d");
+      if (o.integer("v", &v) && v >= 1 && v <= 65535 && d && d->type == 's') {
+        uint8_t packet[MAX_PACKET];
+        const long len = base64Decode(d->p, d->n, packet, sizeof(packet));
+        if (len > 0) c_.onLinePacket((uint16_t)v, packet, (size_t)len);
+      }
+      return res;
+    }
     const char* err = run(o, *cmd, &res);
     Out out(line_, sizeof(line_));
     out.str(err ? "{\"t\":\"err\",\"c\":\"" : "{\"t\":\"ack\",\"c\":\"");

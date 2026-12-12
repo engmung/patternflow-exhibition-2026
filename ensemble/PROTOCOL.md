@@ -131,6 +131,7 @@ Every command has `"c"`. An optional `"r"` (integer) comes back in the reply. Pa
 | `mon` | `on`, `panel` | While on: a `mi` line for each controller that comes in (25 a second of each at most) and, five times a second, an `nv` line with the graph's registers as computed for that panel |
 | `http` | `id`, `to` (a panel), `m` (`GET`, `POST`, `PUT`, `DELETE`), `path`, `h` (headers), `len` (bytes of body), `tmo` (ms, 1000 to 120000) | A request to that panel's own web server, passed on by the hub. See below. No `ack` |
 | `hb` | `id`, `d` | The next piece of that request's body: base64 of up to 1080 bytes (720 over the WebSocket, where a line has to fit one packet) |
+| `dg` | `v` (1 to 65535), `d` | A datagram of the panel link, base64, from a panel that lives in this console. See below. No `ack` |
 
 Replies: `{"t":"ack","c":"cfg","r":12}` or `{"t":"err","c":"set","m":"no such panel"}`.
 
@@ -151,6 +152,19 @@ A panel has a web server (its patterns, its status), and a console on the USB ca
 ```
 
 One piece at a time: the next `hb` after its `hk`. A request ends with `he`, with `err` if it failed anywhere (`timeout`, `the panel does not answer`, `busy with another request`, ...). The hub carries four requests at once, so four panels can be worked on together; a request to an offline panel is refused at once. The hub closes the connection as soon as the panel's answer is whole, because a panel serves one connection at a time.
+
+### A panel in a console
+
+A console can be one of the panels itself: a large screen on its computer, which draws the patterns in the browser (`console/app.js`, The screen). It has no radio of its own, so its datagrams ride the console link. The bytes are the panel link's, unchanged, and so are the rules.
+
+```
+-> {"c":"dg","v":16357,"d":"<base64 of a REPORT or an INFO>"}
+<- {"t":"dg","v":16357,"d":"<base64 of a STATE or a CMD>"}
+```
+
+`v` stands where a panel's address would: a number the console picks once and keeps (the last two bytes of its uid), so two consoles on one hub can tell their lines apart. The uid of such a panel begins `02 50 46 53`, which no radio's address does, and a console knows a screen by that. The hub knows such a panel by its uid like any other: it gets a number, a place, links, scenes and a MIDI channel. It is lost after three seconds without a REPORT, as a panel is. Its console sends no `ping` for it and the hub answers a `dg` with nothing. Added 2026-12-12: a hub built before that answers `err` `unknown command`, and the console then says the hub needs its firmware updated.
+
+What it cannot do is what needs a panel's own web server: patterns are not installed on it, it keeps no shows, and firmware is not sent to it.
 
 ### Hub to console
 
@@ -178,6 +192,7 @@ One piece at a time: the next `hb` after its `hk`. A request ends with `he`, wit
 | `http` | the panel answered | `id`, `s` status, `len` its Content-Length (-1: not said) |
 | `hb` | the answer's body, in order | `id`, `d` base64 of up to 360 bytes |
 | `he` | the request is over | `id`, and `n` (bytes of body in all) or `err` |
+| `dg` | the hub has a datagram for a panel that lives in a console | `v` the number that panel's console gave it, `d` base64 of a STATE or a CMD |
 
 A `p` line:
 
@@ -185,7 +200,7 @@ A `p` line:
 |---|---|
 | `i` | the hub's index for this panel; `p`, `w` and `gone` use it |
 | `uid`, `id`, `n`, `x`, `y`, `z`, `r`, `l` | identity, number, name, place, turn, linked. `r` is `[rx, ry, rz]`, how the panel is turned in degrees about the 3D view's X, Y and Z in that order (Blender's XYZ Euler); the hub only keeps it for whoever draws the room, a wave does not care which way a panel faces. The place is in map units, seen from the front of the wall: `x` across, `y` down, `z` depth away from the viewer (0 on a flat wall). A wave travels the straight line between two places. The console's 3D view shows the point as Blender would, (x, z, -y) with Z up |
-| `on`, `age`, `ip` | online, ms since the last report, address |
+| `on`, `age`, `ip` | online, ms since the last report, address (`0.0.0.0`: none, as for a panel not heard since the hub started, or a panel in a console) |
 | `rssi`, `fps`, `up`, `fl` | from the last report: dBm, fps, uptime in seconds, flags |
 | `pat`, `pn`, `pc` | reported pattern, its name, how many patterns the panel has |
 | `k`, `tp`, `tk` | reported knobs, target pattern, target knobs |

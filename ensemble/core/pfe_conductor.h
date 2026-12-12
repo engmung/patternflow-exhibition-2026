@@ -247,6 +247,18 @@ class Conductor {
     stats_.bad++;
   }
 
+  // The same, from a panel that lives in a console (a screen on the computer
+  // the console runs on): its datagrams come down the console's own link, in
+  // "dg" lines. It has no address; `port` is the number its console gave it,
+  // and what the hub has to tell it goes back in "dg" lines with that number.
+  void onLinePacket(uint16_t port, const uint8_t* data, size_t len) {
+    if (!port) return;
+    Endpoint from;
+    from.ip = 0;
+    from.port = port;
+    onPacket(from, data, len, nowMs_);
+  }
+
   void tick(uint32_t nowMs) {
     nowMs_ = nowMs;
     for (int i = 0; i < MAX_PANELS; i++) {
@@ -632,7 +644,7 @@ class Conductor {
     Cmd c;
     c.cmd = CMD_REBOOT;
     const size_t n = encode(c, buf);
-    if (io_.send) io_.send(io_.ctx, panels_[i].ep, buf, n);
+    sendTo(panels_[i].ep, buf, n);
     logPanel(i, "asked to reboot");
     return true;
   }
@@ -1294,11 +1306,28 @@ class Conductor {
       s.hubMs = nowMs_;
       uint8_t out[STATE_LEN];
       const size_t n = encode(s, out);
-      if (io_.send) io_.send(io_.ctx, p.ep, out, n);
+      sendTo(p.ep, out, n);
       p.lastSendMs = nowMs_;
       p.infoReq = false;
       stats_.tx++;
     }
+  }
+
+  // A datagram for a panel. One that lives in a console has no address (ip
+  // 0): it is told in a console line, the bytes as base64.
+  void sendTo(const Endpoint& to, const uint8_t* data, size_t n) {
+    if (to.ip != 0 || to.port == 0) {
+      if (io_.send) io_.send(io_.ctx, to, data, n);
+      return;
+    }
+    if (!io_.line || n > MAX_PACKET) return;
+    char text[48 + (MAX_PACKET + 2) / 3 * 4];
+    Out o(text, sizeof(text));
+    o.str("{\"t\":\"dg\",\"v\":").u32(to.port).str(",\"d\":\"");
+    char b64[(MAX_PACKET + 2) / 3 * 4];
+    o.raw(b64, base64Encode(data, n, b64));
+    o.str("\"}");
+    if (!o.overflow) io_.line(io_.ctx, o.buf, o.len);
   }
 
   // ── Lines for the console ─────────────────────────────────────────────

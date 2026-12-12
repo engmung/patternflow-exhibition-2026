@@ -368,6 +368,8 @@
       S.transport = t;
       await t.start();
       S.connected = true;
+      scrFresh();
+      SCR.named = false;
       renderScenes();
       status(mode === 'demo' ? 'Demo: virtual panels' : mode === 'usb' ? 'Connected to the hub over USB' : `Wi-Fi: ${arg}`, 'ok');
       log('', mode === 'demo' ? 'Demo started: the hub\'s and the panels\' own code, with no hardware.' : 'Connected to the hub.');
@@ -392,7 +394,7 @@
     if (text[0] !== '{') { log('raw', text); return; }   // the hub's own boot log on the same port
     let m;
     try { m = JSON.parse(text); } catch (_) { log('raw', text); return; }
-    if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && m.t !== 'mem' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
+    if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && m.t !== 'mem' && m.t !== 'dg' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
     switch (m.t) {
       case 'hello':
         log('', `Hub: protocol ${m.proto}${m.fw ? ', firmware ' + m.fw : ''}${m.ssid ? ', Wi-Fi ' + m.ssid : ''}`);
@@ -474,7 +476,17 @@
         break;
       }
       case 'log': log('', m.m); break;
-      case 'err': if (m.c === 'graph') ngLine(m); log('err', `${m.c}: ${m.m}`); toast(m.m); break;
+      case 'dg':                                            // for the panel this computer is: what the hub tells it
+        if (SCR.on && m.v === SCR.v && typeof m.d === 'string') {
+          try { scrHear(Uint8Array.from(atob(m.d), (c) => c.charCodeAt(0))); } catch (_) { /* not base64 */ }
+        }
+        break;
+      case 'err':
+        if (m.c === 'dg') { scrRefused(); break; }          // a hub from before a screen: said once, not twice a second
+        if (m.c === 'graph') ngLine(m);
+        log('err', `${m.c}: ${m.m}`);
+        toast(m.m);
+        break;
       case 'ack': if (m.c === 'graph') ngLine(m); break;
       case 'graph': case 'nv': case 'mi': ngLine(m); break;      // the node page's
       default: break;
@@ -1033,7 +1045,7 @@
       const el = document.activeElement;
       // In a field of text it is the text's own undo.
       const typing = el && (el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|file)$/.test(el.type)));
-      if (typing || $('help').open) return;
+      if (typing || $('help').open || $('scr-setup').open) return;
       ev.preventDefault();
       ev.stopPropagation();
       undoGo(key === 'y' || ev.shiftKey ? 1 : -1);
@@ -1046,6 +1058,33 @@
   // ── The rules column ───────────────────────────────────────────────────
   function buildRules() {
     const box = $('links');
+    // All four knobs at once, as they are mostly set (2026-12-12). The
+    // pattern keeps its own row, and so does each knob below.
+    {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.style.marginBottom = '10px';
+      const lab = document.createElement('span');
+      lab.className = 'lab';
+      lab.id = 'rule-lab-all';
+      lab.textContent = 'K1–K4';
+      const seg = document.createElement('div');
+      seg.className = 'seg small';
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', 'How all the knobs are linked');
+      for (const l of LINKS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = `link-all-${l}`;
+        b.textContent = LINK_LABEL[l];
+        b.setAttribute('aria-pressed', 'false');
+        // While K4 steps the patterns it has no value to link.
+        b.addEventListener('click', () => send({ c: 'cfg', link: S.cfg && S.cfg.k4 ? [l, l, l, null] : [l, l, l, l] }));
+        seg.append(b);
+      }
+      row.append(lab, seg);
+      box.append(row);
+    }
     for (let c = 0; c < 5; c++) {
       const row = document.createElement('div');
       row.className = 'row';
@@ -1099,6 +1138,23 @@
 
   function busy(el) { return document.activeElement === el; }
 
+  // Easing, on the Setup page: whether a value from another panel is eased
+  // into over the Glide time, or taken at once. It is the hub's Glide: Off
+  // sets it to 0, and On gives back the time it had, kept in this browser.
+  const GLIDE_KEY = 'pfe-glide-on';
+  function keptGlide() {
+    let v = 0;
+    try { v = +(localStorage.getItem(GLIDE_KEY) || 0); } catch (_) { /* nothing kept */ }
+    return v > 0 && v <= 1500 ? v : 80;
+  }
+  function keepGlide(v) {
+    if (v > 0) try { localStorage.setItem(GLIDE_KEY, String(v)); } catch (_) { /* no storage here */ }
+  }
+  function wireEasing() {
+    $('ease-off').addEventListener('click', () => { if (S.cfg && S.cfg.glide > 0) keepGlide(S.cfg.glide); send({ c: 'cfg', glide: 0 }); });
+    $('ease-on').addEventListener('click', () => send({ c: 'cfg', glide: keptGlide() }));
+  }
+
   // The ◀ ▶ beside a pattern list. The panels report a new pattern a moment
   // after it was asked for; until they do the list shows what was asked,
   // so that pressing three times quickly goes three on and not one.
@@ -1127,6 +1183,12 @@
       const cur = c < 4 ? cfg.link[c] : cfg.plink;
       for (const l of LINKS) $(`link-${c}-${l}`).setAttribute('aria-pressed', String(l === cur));
     }
+    const knobs = cfg.link.slice(0, cfg.k4 ? 3 : 4);
+    const all = knobs.every((l) => l === knobs[0]) ? knobs[0] : null;
+    for (const l of LINKS) $(`link-all-${l}`).setAttribute('aria-pressed', String(l === all));
+    $('rule-lab-all').textContent = cfg.k4 ? 'K1–K3' : 'K1–K4';
+    setPressed(['ease-on', 'ease-off'], cfg.glide > 0 ? 'ease-on' : 'ease-off');
+    $('ease-v').textContent = cfg.glide > 0 ? `Glide ${cfg.glide} ms` : 'At once';
     // On when every one of them keeps to the wires (a hub set knob by knob before shows Off until switched).
     const wired = Array.isArray(cfg.wired) && cfg.wired.every(Boolean) && !!cfg.pwired;
     setPressed(['wired-off', 'wired-on'], wired ? 'wired-on' : 'wired-off');
@@ -1405,7 +1467,8 @@
     $('insp-none').hidden = !!p;
     for (const id of ['insp', 'insp-set', 'insp-act', 'insp-diag']) $(id).hidden = !p;
     renderShow();
-    $('insp-hand').hidden = !p || !demo;
+    scrRender();
+    $('insp-hand').hidden = !p || !demo || isScreen(p);      // a screen is no panel of the simulator's
     if (!p) return;
     const k4 = S.cfg && S.cfg.k4;
     $('insp-id').textContent = p.id;
@@ -1464,7 +1527,9 @@
     if (p.fl & 8) flags.push('choosing a pattern');
     const up = p.up >= 3600 ? `${Math.floor(p.up / 3600)} h ${Math.floor(p.up / 60) % 60} min` : `${Math.floor(p.up / 60)} min ${p.up % 60} s`;
     const rows = [
-      ['Address', p.ip], ['Signal', `${p.rssi} dBm`], ['Display', `${p.fps} fps`], ['Up for', up],
+      ...(isScreen(p) ? [['Where', p.uid === SCR.uid && SCR.on ? 'This computer, on the console\'s own link' : 'A console, on its own link']]
+        : [['Address', p.ip], ['Signal', `${p.rssi} dBm`]]),
+      ['Display', `${p.fps} fps`], ['Up for', up],
       ['Firmware', `${p.fw || '?'}${p.var ? ' · ' + p.var : ''}`],
       ['Pattern', `${patternName(p.pat)}${p.pn && !S.names[p.pat] ? ' · ' + p.pn : ''}`],
       ['Knobs', p.k.join(' / ')], ['Knob targets', p.tk.join(' / ')],
@@ -2619,7 +2684,7 @@
   }
 
   function mapKey(ev) {
-    if (S.page !== 'stage' || $('help').open) return;
+    if (S.page !== 'stage' || $('help').open || $('scr-setup').open) return;
     const el = document.activeElement;
     const key = ev.key.toLowerCase();
     if (grab) {
@@ -3422,7 +3487,7 @@
 
   // ── The panels' side ───────────────────────────────────────────────────
   function patPanels() {
-    return [...S.panels.values()].filter((p) => p.on).sort((a, b) => a.id - b.id);
+    return [...S.panels.values()].filter((p) => p.on && !isScreen(p)).sort((a, b) => a.id - b.id);      // a screen has no web server to put files on
   }
   function panelRow(uid) {
     if (!P.panels.has(uid)) P.panels.set(uid, { checked: true, touched: false, have: null, state: '', text: '', done: 0, total: 0, tone: '' });
@@ -3929,7 +3994,7 @@
   };
   const suHostTail = (host) => { const m = /^patternflow-([0-9a-f]{4})\.local$/.exec(host); return m ? m[1] : ''; };
   function suLanList() {
-    const known = [...S.panels.values()].filter((p) => !p.on).sort((a, b) => a.id - b.id)
+    const known = [...S.panels.values()].filter((p) => !p.on && !isScreen(p)).sort((a, b) => a.id - b.id)
       .map((p) => ({ host: `patternflow-${p.uid.slice(-4).toLowerCase()}.local`, label: `Panel ${p.id} (not here now)` }));
     const extra = SU.lanExtra.filter((h) => !known.some((k) => k.host === h)).map((h) => ({ host: h, label: 'Added here' }));
     return [...known, ...extra];
@@ -4330,7 +4395,7 @@
   function renderShow() {
     const p = S.sel != null ? S.panels.get(S.sel) : null;
     const box = $('insp-show');
-    box.hidden = !p || !p.on;
+    box.hidden = !p || !p.on || isScreen(p);
     if (box.hidden) return;
     const st = shows.get(p.uid);
     if (!st) { loadShows(p.uid); }
@@ -4376,7 +4441,7 @@
 
   // One order to every chosen panel's player. The answer is the player's state.
   async function showControl(fields, these) {
-    const panels = (these || pickedPanels()).filter((p) => p.on);
+    const panels = (these || pickedPanels()).filter((p) => p.on && !isScreen(p));      // a show is a file on a panel: a screen keeps none
     const body = new TextEncoder().encode(new URLSearchParams(fields).toString());
     await mapLimit(panels, RELAY_SLOTS, async (p) => {
       try {
@@ -4432,7 +4497,7 @@
 
   async function startRecording() {
     if (REC.on || REC.busy) return;
-    const panels = pickedPanels().filter((p) => p.on);
+    const panels = pickedPanels().filter((p) => p.on && !isScreen(p));
     if (!panels.length) return;
     REC.busy = true;
     renderShow();
@@ -4524,7 +4589,7 @@
   async function deleteShow() {
     const slug = $('p-show').value;
     if (!slug) return;
-    await mapLimit(pickedPanels().filter((p) => p.on), RELAY_SLOTS, async (p) => {
+    await mapLimit(pickedPanels().filter((p) => p.on && !isScreen(p)), RELAY_SLOTS, async (p) => {
       try {
         const res = await panelHttp(p.uid, 'DELETE', '/api/shows?slug=' + encodeURIComponent(slug), { timeout: 8000 });
         if (res.status !== 200 && res.status !== 404) toast(`Panel ${p.id}: ${(res.json && res.json.error) || 'HTTP ' + res.status}`);
@@ -5822,6 +5887,7 @@
     $('cfg-glide').addEventListener('input', (ev) => {
       const v = +ev.target.value;
       $('cfg-glide-v').textContent = `${v} ms`;
+      keepGlide(v);
       throttled('glide', () => send({ c: 'cfg', glide: v }));
     });
     $('cfg-k4-pattern').addEventListener('click', () => send({ c: 'cfg', k4: true }));
@@ -5866,7 +5932,7 @@
     // Every connected panel's address, one a line, in the order of their
     // numbers: what a loop that pushes firmware to each of them reads.
     $('map-addresses').addEventListener('click', async () => {
-      const list = [...S.panels.values()].filter((p) => p.on).sort((a, b) => a.id - b.id);
+      const list = [...S.panels.values()].filter((p) => p.on && !isScreen(p)).sort((a, b) => a.id - b.id);
       if (!list.length) { toast('No panels are connected.'); return; }
       const text = list.map((p) => p.ip).join('\n');
       for (const p of list) log('', `Panel ${p.id}  ${p.ip}  ${p.uid}  ${p.fw || '?'} ${p.var || ''}`);
@@ -5998,6 +6064,8 @@
   function frame(now) {
     if (S.transport && S.transport.tick) S.transport.tick();
     if (S.page === 'nodes') ngFrame();
+    scrTick();
+    scrFramePreviews(now);
     draw(now);
     // A hub that has gone quiet (unplugged, out of range) should not look alive.
     if (S.connected && S.mode !== 'demo' && S.hub && !S.quiet && now - S.lastHubLineAt > 4000) {
@@ -6007,12 +6075,1820 @@
     requestAnimationFrame(frame);
   }
 
+  // ── The screen: this computer as one of the panels ─────────────────────
+  // A large screen on the computer the console runs on, in the ensemble as
+  // one more panel. It speaks the panel link (PROTOCOL.md) as a panel does,
+  // only down the console's own link: its REPORT and INFO go to the hub in
+  // "dg" lines, and the hub's STATE comes back in them. So the hub numbers
+  // it, places it, links it, keeps it in scenes and gives it a MIDI channel
+  // like any panel, and what it shows is the hub's to say, not this page's.
+  //
+  // For a pattern number it draws a picture in this browser
+  // (../screen/stage.js): the pattern's own JavaScript (JS), its high-res
+  // shader twin (GLSL ES 3.00), or a wall shader. Pictures are kept by the
+  // pattern's name (../screen/store.js), so a set of patterns given to the
+  // panels in another order still finds them.
+  const SCREEN_KEY = 'pfe-screen-panel';
+  const PICS = window.PFScreenStore;
+  // A screen is known by its uid, which begins 02 50 46 53: an address no
+  // radio has. Its `ip` of 0.0.0.0 does not tell it apart, since a panel the
+  // hub has not heard since it started has that too.
+  const SCREEN_UID = '02504653';
+  const isScreen = (p) => !!p && String(p.uid).toLowerCase().startsWith(SCREEN_UID);
+  const SCR_RES_PRESETS = {
+    '1920x1080': [1920, 1080],
+    '1280x720': [1280, 720],
+    '2560x1440': [2560, 1440],
+    '3840x2160': [3840, 2160],
+    '2048x1024': [2048, 1024],
+    '1024x512': [1024, 512],
+    '1080x1080': [1080, 1080],
+    '1080x1920': [1080, 1920],
+  };
+  const SCR_SCALES = ['0.5', '0.75', '1', 'dpr'];
+  const SCR = {
+    on: false,               // this computer is a panel of the ensemble
+    uid: '', uidBytes: null, v: 0,
+    refused: false,          // the hub does not know "dg": its firmware is from before
+    seq: 0, ack: 0, stSeq: -1, stAt: 0, boot: true, heard: false,
+    pat: 0, patTouch: 0, knob: [500, 500, 500, 500], touch: [0, 0, 0, 0],
+    shown: [0.5, 0.5, 0.5, 0.5], easedAt: 0, glide: 80, k4: false,
+    id: 0, mark: false, bright: 0, brTold: 0, slTold: 0, asleep: false,
+    said: 0, sayBy: 0, infoAt: 0, infoDue: true, born: performance.now(),
+    set: {
+      turn: 0, resMode: 'auto', resW: 1920, resH: 1080, scale: 'dpr',
+      fit: 'contain', glslFit: 'full', upright: true, hud: true,
+    },
+    deck: { name: '', slots: [] },
+    win: null, big: null, mini: null, dlg: null,
+    pick: 0,                 // the knob the keys in its window turn
+    named: false, leaving: 0, frames: 0, fpsAt: 0, fps: 60,
+  };
+
+  function scrKeep() {
+    try { localStorage.setItem(SCREEN_KEY, JSON.stringify({ on: SCR.on, uid: SCR.uid, set: SCR.set })); } catch (_) { /* no storage here */ }
+  }
+  function scrLoad() {
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(SCREEN_KEY) || 'null'); } catch (_) { /* nothing kept */ }
+    let uid = kept && /^[0-9a-f]{12}$/.test(kept.uid || '') ? kept.uid : '';
+    if (!uid || !uid.startsWith(SCREEN_UID)) uid = SCREEN_UID + Array.from({ length: 4 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    SCR.uid = uid;
+    SCR.uidBytes = Uint8Array.from(uid.match(/../g), (h) => parseInt(h, 16));
+    SCR.v = parseInt(uid.slice(8), 16) || 1;
+    SCR.on = !!(kept && kept.on);
+    const set = (kept && kept.set) || {};
+    if ([0, 90, 180, 270].includes(set.turn)) SCR.set.turn = set.turn;
+    if (['auto', 'preset', 'custom'].includes(set.resMode)) SCR.set.resMode = set.resMode;
+    if (Number.isFinite(+set.resW) && +set.resW >= 64 && +set.resW <= 4096) SCR.set.resW = Math.round(+set.resW);
+    if (Number.isFinite(+set.resH) && +set.resH >= 64 && +set.resH <= 4096) SCR.set.resH = Math.round(+set.resH);
+    // Migrate earlier aspect-only `shape` setting smoothly into resolution settings.
+    if (!set.resMode && typeof set.shape === 'string' && set.shape) {
+      const map = { '2:1': [2048, 1024], '16:9': [1920, 1080], '4:3': [1440, 1080], '1:1': [1080, 1080], '1:2': [1024, 2048] };
+      if (map[set.shape]) { SCR.set.resMode = SCR_RES_PRESETS[`${map[set.shape][0]}x${map[set.shape][1]}`] ? 'preset' : 'custom'; [SCR.set.resW, SCR.set.resH] = map[set.shape]; }
+      else {
+        const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(set.shape);
+        if (m && +m[1] > 0 && +m[2] > 0) {
+          SCR.set.resMode = 'custom';
+          const rw = +m[1], rh = +m[2];
+          if (rw >= 64 && rh >= 64 && rw <= 4096 && rh <= 4096) { SCR.set.resW = Math.round(rw); SCR.set.resH = Math.round(rh); }
+          else { const s = 1080 / Math.max(rw, rh); SCR.set.resW = clamp(Math.round(rw * s), 64, 4096); SCR.set.resH = clamp(Math.round(rh * s), 64, 4096); }
+        }
+      }
+    }
+    if (SCR_SCALES.includes(String(set.scale))) SCR.set.scale = String(set.scale);
+    if (['contain', 'fit', 'cover', 'stretch'].includes(set.fit)) SCR.set.fit = set.fit;
+    if (['full', 'panel'].includes(set.glslFit)) SCR.set.glslFit = set.glslFit;
+    if (typeof set.upright === 'boolean') SCR.set.upright = set.upright;
+    if (typeof set.hud === 'boolean') SCR.set.hud = set.hud;
+  }
+
+  function scrTargetRes() {
+    if (SCR.set.resMode === 'auto') return [0, 0];
+    return [clamp(Math.round(SCR.set.resW) || 1920, 64, 4096), clamp(Math.round(SCR.set.resH) || 1080, 64, 4096)];
+  }
+  function scrResPresetKey() {
+    if (SCR.set.resMode === 'auto') return 'auto';
+    if (SCR.set.resMode === 'custom') return 'custom';
+    const key = `${SCR.set.resW}x${SCR.set.resH}`;
+    return SCR_RES_PRESETS[key] ? key : 'custom';
+  }
+  function scrResLabel() {
+    if (SCR.set.resMode === 'auto') {
+      const s = SCR.win && !SCR.win.closed ? `${SCR.win.innerWidth}×${SCR.win.innerHeight}` : 'Window size';
+      return SCR.set.scale === 'dpr' ? `Auto (${s}, HiDPI)` : `Auto (${s}, ${SCR.set.scale}×)`;
+    }
+    const [w, h] = scrTargetRes();
+    return `${w}×${h}`;
+  }
+
+  // ── Its side of the panel link ──────────────────────────────────────────
+  const scrB64 = (bytes) => btoa(String.fromCharCode(...bytes));
+  function scrSay(bytes) {
+    if (S.transport && S.connected) S.transport.send(JSON.stringify({ c: 'dg', v: SCR.v, d: scrB64(bytes) }));
+  }
+  function scrText(bytes, at, size, text) {
+    let t = new TextEncoder().encode(String(text || ''));
+    let n = Math.min(t.length, size - 1);
+    while (n > 0 && n < t.length && (t[n] & 0xC0) === 0x80) n--;
+    bytes.set(t.subarray(0, n), at);
+  }
+  const scrPanel = () => [...S.panels.values()].find((p) => p.uid === SCR.uid) || null;
+  const scrPatternCount = () => Math.max(1, S.names.length, ...[...S.panels.values()].filter((p) => !isScreen(p)).map((p) => p.pc || 0));
+
+  function scrFresh() {
+    SCR.seq = 0; SCR.ack = 0; SCR.stSeq = -1; SCR.stAt = 0; SCR.boot = true; SCR.heard = false;
+    SCR.touch = [0, 0, 0, 0]; SCR.patTouch = 0;
+    SCR.born = performance.now();
+    SCR.said = 0; SCR.sayBy = 0; SCR.infoAt = 0; SCR.infoDue = true;
+    SCR.mark = false; SCR.asleep = false; SCR.brTold = 0; SCR.slTold = 0;
+    SCR.refused = false;
+  }
+
+  function scrReport() {
+    const b = new Uint8Array(37), d = new DataView(b.buffer);
+    b.set([0x50, 0x46, 0x45, 1, 0x01]);
+    b[5] = (SCR.boot ? 1 : 0) | (SCR.asleep ? 2 : 0);
+    b.set(SCR.uidBytes, 6);
+    SCR.seq = (SCR.seq + 1) & 0xFFFF;
+    d.setUint16(12, SCR.seq, true);
+    d.setUint16(14, SCR.ack, true);
+    b[16] = SCR.pat;
+    b[17] = SCR.patTouch;
+    for (let k = 0; k < KNOBS; k++) { d.setUint16(18 + 2 * k, SCR.knob[k], true); b[26 + k] = SCR.touch[k]; }
+    b[31] = clamp(Math.round(SCR.fps), 0, 255);
+    d.setUint32(32, ((performance.now() - SCR.born) / 1000) >>> 0, true);
+    b[36] = SCR.bright || 255;
+    scrSay(b);
+    SCR.said = performance.now();
+    SCR.sayBy = Infinity;
+  }
+
+  function scrInfo() {
+    const b = new Uint8Array(72);
+    b.set([0x50, 0x46, 0x45, 1, 0x02]);
+    b.set(SCR.uidBytes, 6);
+    b[12] = SCR.pat;
+    b[13] = clamp(scrPatternCount(), 0, 255);
+    b[14] = 32;
+    b[15] = 3;
+    scrText(b, 16, 16, 'browser');
+    scrText(b, 32, 16, 'screen');
+    scrText(b, 48, 24, S.names[SCR.pat] || '');
+    scrSay(b);
+    SCR.infoAt = performance.now();
+    SCR.infoDue = false;
+  }
+
+  function scrHear(b) {
+    if (b.length < 8 || b[0] !== 0x50 || b[1] !== 0x46 || b[2] !== 0x45 || b[3] !== 1) return;
+    if (b[4] === 0x11) {
+      if (b[5] === 1 && b[6] === 0x50 && b[7] === 0x46) { scrFresh(); for (const st of [SCR.big, SCR.mini, SCR.dlg]) if (st) st.want = undefined; }
+      return;
+    }
+    if (b[4] !== 0x10 || b.length < 32) return;
+    const d = new DataView(b.buffer, b.byteOffset, b.byteLength), now = performance.now();
+    const seq = d.getUint16(6, true);
+    const newer = SCR.stSeq < 0 || (((seq - SCR.stSeq) << 16) >> 16) > 0 || now - SCR.stAt > 1500;
+    SCR.stAt = now;
+    if (!newer) return;
+    if (seq !== SCR.stSeq) SCR.sayBy = Math.min(SCR.sayBy, now + 100);
+    SCR.stSeq = seq;
+    const flags = b[5];
+    SCR.id = b[8];
+    SCR.k4 = !!(flags & 1);
+    SCR.mark = !!(flags & 4);
+    if (flags & 8) SCR.infoDue = true;
+    let patChanged = false;
+    if (b[9] !== 0xFF && b[10] === SCR.patTouch && b[9] !== SCR.pat) { SCR.pat = b[9]; SCR.infoDue = true; patChanged = true; }
+    for (let k = 0; k < KNOBS; k++) {
+      if (b[22 + k] !== SCR.touch[k]) continue;
+      const v = Math.min(1000, d.getUint16(14 + 2 * k, true));
+      if (!SCR.heard) SCR.shown[k] = v / 1000;
+      SCR.knob[k] = v;
+    }
+    SCR.glide = d.getUint16(26, true);
+    const br = b.length > 32 ? b[32] : 0;
+    if (br && br !== SCR.brTold) { SCR.brTold = br; SCR.bright = br; }
+    const sl = b.length > 33 ? b[33] : 0;
+    if (sl && sl !== SCR.slTold) {
+      SCR.slTold = sl;
+      if ((sl & 3) === 2) SCR.asleep = true;
+      else if ((sl & 3) === 1) SCR.asleep = false;
+      SCR.sayBy = Math.min(SCR.sayBy, now);
+    }
+    SCR.ack = seq;
+    SCR.boot = false;
+    SCR.heard = true;
+    if (patChanged) {
+      scrHudPattern();
+      scrRender();
+    }
+  }
+
+  // A hand at the screen itself: keys/wheel in its window.
+  function scrHand(k, value) {
+    SCR.knob[k] = clamp(Math.round(value), 0, 1000);
+    SCR.touch[k] = (SCR.touch[k] + 1) & 255;
+    SCR.asleep = false;
+    SCR.sayBy = Math.min(SCR.sayBy, SCR.said + 33);
+    const active = SCR.big || SCR.dlg || SCR.mini;
+    const labels = active && active.stage ? active.stage.labels() : [];
+    const name = labels[k] || `Knob ${k + 1}`;
+    scrHud(`K${k + 1} ${name}: ${SCR.knob[k]}`);
+  }
+  function scrPickPattern(n) {
+    const count = scrPatternCount();
+    SCR.pat = ((n % count) + count) % count;
+    SCR.patTouch = (SCR.patTouch + 1) & 255;
+    SCR.infoDue = true;
+    SCR.sayBy = Math.min(SCR.sayBy, SCR.said + 33);
+    scrHudPattern();
+    scrRender();
+  }
+  // Preview a pattern on this screen panel directly without turning/rippling other hardware panels.
+  function scrPreviewPat(n) {
+    const count = scrPatternCount();
+    const next = ((n % count) + count) % count;
+    if (SCR.on && S.connected && S.transport && scrPanel()) {
+      send({ c: 'set', to: SCR.uid, pat: next });
+    } else {
+      SCR.pat = next;
+      scrHudPattern();
+      scrRedraw();
+    }
+  }
+
+  function scrRefused() {
+    if (SCR.refused) return;
+    SCR.refused = true;
+    log('err', 'This hub does not take a screen yet: its firmware is from before. Update the hub, or try the screen in the demo.');
+    scrRender();
+  }
+
+  function scrTick() {
+    if (!SCR.on || SCR.refused || !S.connected || !S.transport) return;
+    const now = performance.now();
+    if ((now >= SCR.sayBy && now - SCR.said >= 33) || now - SCR.said >= 500) scrReport();
+    if (SCR.infoDue || now - SCR.infoAt >= 10000) scrInfo();
+    if (!SCR.named) {
+      const p = scrPanel();
+      if (p && p.on) {
+        SCR.named = true;
+        if (!p.n) S.transport.send(JSON.stringify({ c: 'panel', uid: SCR.uid, name: 'Screen' }));
+        scrRender();
+        renderInspector();
+      }
+    }
+  }
+
+  function scrCloseWin() {
+    const w = SCR.win;
+    if (SCR.big && SCR.big.stage) SCR.big.stage.close();
+    SCR.win = null;
+    SCR.big = null;
+    if (w && !w.closed) w.close();
+    for (const pv of [SCR.mini, SCR.dlg]) if (pv && pv.mirror) pv.mirror.hidden = true;
+    scrRedraw();
+  }
+
+  function scrJoin(on) {
+    SCR.on = on;
+    clearTimeout(SCR.leaving);
+    if (on) {
+      scrFresh();
+      SCR.named = false;
+    } else {
+      scrCloseWin();
+      const uid = SCR.uid;
+      SCR.leaving = setTimeout(() => {
+        const p = [...S.panels.values()].find((q) => q.uid === uid);
+        if (!SCR.on && p && !p.on && S.transport) S.transport.send(JSON.stringify({ c: 'forget', uid }));
+      }, 4200);
+    }
+    scrKeep();
+    scrRender();
+    renderInspector();
+  }
+
+  // ── Its pictures ────────────────────────────────────────────────────────
+  const scrKeyOf = (name) => String(name || '').trim().toLowerCase();
+  const scrByteLen = (s) => new TextEncoder().encode(s).length;
+  // Symmetric match accounting for the panel link's 23-byte pattern name truncation.
+  function scrSame(label, name) {
+    const a = scrKeyOf(label), b = scrKeyOf(name);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (scrByteLen(b) >= 20 && a.startsWith(b)) return true;
+    if (scrByteLen(a) >= 20 && b.startsWith(a)) return true;
+    return false;
+  }
+  const scrNamed = (label) => S.names.some((n) => scrSame(label, n));
+  function scrPatTitle(pat) {
+    const slot = scrSlot(pat);
+    return S.names[pat] || (slot && slot.label) || `Pattern ${pat + 1}`;
+  }
+  function scrSlot(pat) {
+    const name = S.names[pat];
+    if (!scrKeyOf(name)) return SCR.deck.slots[pat] || null;
+    const named = SCR.deck.slots.find((s) => scrSame(s.label, name));
+    if (named) return named;
+    const placed = SCR.deck.slots[pat];
+    if (placed && placed.pic && (!scrKeyOf(placed.label) || placed.label === `Pattern ${pat + 1}`)) { placed.label = name; return placed; }
+    return null;
+  }
+  function scrEnsureSlot(pat) {
+    let slot = scrSlot(pat);
+    if (!slot) {
+      slot = { id: PICS.newId(), label: S.names[pat] || `Pattern ${pat + 1}`, pic: null, was: null };
+      const name = scrKeyOf(S.names[pat]);
+      if (name) SCR.deck.slots.push(slot);
+      else { while (SCR.deck.slots.length < pat) SCR.deck.slots.push({ id: PICS.newId(), label: '', pic: null, was: null }); SCR.deck.slots[pat] = slot; }
+    }
+    return slot;
+  }
+  function scrSaveDeck() {
+    PICS.saveDeck(SCR.deck).catch(() => toast('This browser could not keep the pictures. They last until the page is closed.'));
+    scrRender();
+  }
+  // Effective active mode for a picture: 'none' | 'js' | 'glsl' | 'wall'.
+  function scrPicMode(pic) {
+    if (!pic) return 'none';
+    if (pic.kind === 'shader') return 'wall';
+    if (pic.glsl && (pic.use !== 'code' || !pic.code)) return 'glsl';
+    if (pic.code) return 'js';
+    return 'none';
+  }
+  // The underlying panel picture (holding code/glsl), even if a wall shader is temporarily in its place.
+  function scrOwnPanel(slot) {
+    if (!slot) return null;
+    if (slot.pic && slot.pic.kind !== 'shader') return slot.pic;
+    if (slot.was && slot.was.kind !== 'shader') return slot.was;
+    return null;
+  }
+  // Replace a slot's picture with a wall shader or black (saving the panel picture in `was`).
+  function scrReplaceSlot(pat, pic) {
+    const slot = scrEnsureSlot(pat);
+    const prevOwn = scrOwnPanel(slot);
+    if (pic && pic.kind === 'shader') {
+      if (prevOwn) slot.was = prevOwn;
+      slot.pic = PICS.tidyPic(pic);
+    } else if (!pic) {
+      if (slot.pic) slot.was = slot.pic;
+      slot.pic = null;
+    } else {
+      slot.pic = PICS.tidyPic(pic);
+    }
+    scrSaveDeck();
+  }
+  // Update JS code or GLSL shader on a pattern slot without losing the other one or clobbering `was`.
+  function scrPutText(pat, text, got, extra, activate) {
+    const slot = scrEnsureSlot(pat);
+    const clean = (got && got.cleaned != null) ? got.cleaned : text;
+    if (got.what === 'wall') {
+      scrReplaceSlot(pat, got.pic);
+      return;
+    }
+    const own = scrOwnPanel(slot);
+    const name = (own && own.name) || got.name || S.names[pat] || `Pattern ${pat + 1}`;
+    let next;
+    if (got.what === 'code') {
+      next = { ...(own || {}), ...(extra || {}), kind: 'panel', name: got.name || name, code: clean };
+      if (activate === 'js' || !next.glsl) next.use = 'code';
+      else if (activate === 'keep' && own && own.use === 'code') next.use = 'code';
+      else if (activate === 'keep' && own && own.glsl && own.use !== 'code') delete next.use;
+    } else if (got.what === 'glsl') {
+      next = { ...(own || {}), kind: 'panel', name, glsl: clean };
+      if (activate === 'keep' && own && own.code && own.use === 'code') next.use = 'code';
+      else delete next.use;
+    } else {
+      return;
+    }
+    // If a wall shader was currently replacing this slot, keep it in `was` so the user can return to it.
+    if (slot.pic && slot.pic.kind === 'shader') slot.was = slot.pic;
+    else if (slot.was && slot.was.kind !== 'shader') slot.was = null;
+    slot.pic = PICS.tidyPic(next);
+    scrSaveDeck();
+  }
+  function scrRemovePart(pat, part) {
+    const slot = scrSlot(pat);
+    const own = scrOwnPanel(slot);
+    if (!slot || !own) return;
+    const next = { ...own };
+    if (part === 'js') delete next.code;
+    else if (part === 'glsl') delete next.glsl;
+    delete next.use;
+    const tidied = PICS.tidyPic(next);
+    if (slot.pic && slot.pic.kind !== 'shader') slot.pic = tidied;
+    else if (slot.was && slot.was.kind !== 'shader') slot.was = tidied;
+    scrSaveDeck();
+    scrRedraw();
+  }
+  // Switch a pattern directly to 'js' or 'glsl'. Returns true if switched, false if missing (and opens editor).
+  function scrSetMode(pat, mode, openIfMissing) {
+    const slot = scrSlot(pat), pic = slot && slot.pic;
+    const own = scrOwnPanel(slot);
+    if (mode === 'js' && own && own.code) {
+      const next = { ...own, use: 'code' };
+      if (pic && pic.kind === 'shader') slot.was = pic;
+      slot.pic = PICS.tidyPic(next);
+      scrSaveDeck();
+      scrRedraw();
+      if (pat === SCR.pat) scrHudPattern();
+      return true;
+    }
+    if (mode === 'glsl' && own && own.glsl) {
+      const next = { ...own };
+      delete next.use;
+      if (pic && pic.kind === 'shader') slot.was = pic;
+      slot.pic = PICS.tidyPic(next);
+      scrSaveDeck();
+      scrRedraw();
+      if (pat === SCR.pat) scrHudPattern();
+      return true;
+    }
+    if (openIfMissing) {
+      scrSetupOpen();
+      scrEditOpen(pat, mode === 'glsl' ? 'glsl' : 'js');
+    }
+    return false;
+  }
+  function scrAllMode(mode) {
+    let changed = 0;
+    const count = scrPatternCount();
+    for (let i = 0; i < count; i++) {
+      const slot = scrSlot(i), own = scrOwnPanel(slot);
+      if (!slot || !own) continue;
+      if (mode === 'js' && own.code) {
+        const next = { ...own, use: 'code' };
+        if (slot.pic && slot.pic.kind === 'shader') slot.was = slot.pic;
+        slot.pic = PICS.tidyPic(next);
+        changed++;
+      } else if (mode === 'glsl' && own.glsl) {
+        const next = { ...own };
+        delete next.use;
+        if (slot.pic && slot.pic.kind === 'shader') slot.was = slot.pic;
+        slot.pic = PICS.tidyPic(next);
+        changed++;
+      }
+    }
+    if (changed) {
+      scrSaveDeck();
+      scrRedraw();
+      scrHudPattern();
+      toast(`Switched ${nOf(changed, 'pattern')} to ${mode.toUpperCase()} mode.`);
+    } else {
+      toast(mode === 'glsl' ? 'No patterns have a GLSL shader yet. Use AI Prompt to create one.' : 'No patterns have JS code yet.');
+    }
+  }
+  function scrSpare() {
+    const out = [];
+    for (const s of SCR.deck.slots) if (s.pic && s.pic.kind === 'shader' && !scrNamed(s.label)) out.push(s.pic);
+    for (const pic of PICS.builtIn()) if (pic.kind === 'shader' && !out.some((q) => q.name === pic.name)) out.push(pic);
+    return out;
+  }
+
+  // Merge an imported deck: matches by symmetric name and preserves existing GLSL/JS counterparts!
+  function scrTakeDeck(deck) {
+    let took = 0, spare = 0;
+    for (const d of deck.slots) {
+      if (!d.pic || !d.label) continue;
+      let slot = SCR.deck.slots.find((q) => scrSame(q.label, d.label));
+      if (!slot) { slot = { id: PICS.newId(), label: d.label, pic: null, was: null }; SCR.deck.slots.push(slot); }
+      const cur = slot.pic;
+      if (cur && cur.kind !== 'shader' && d.pic.kind !== 'shader') {
+        const merged = {
+          ...cur, ...d.pic,
+          code: d.pic.code || cur.code,
+          glsl: d.pic.glsl || cur.glsl,
+        };
+        if (d.pic.use === 'code' || (!d.pic.glsl && cur.use === 'code')) merged.use = 'code';
+        else if (d.pic.glsl && d.pic.use !== 'code') delete merged.use;
+        slot.pic = PICS.tidyPic(merged);
+      } else {
+        if (cur && JSON.stringify(cur) !== JSON.stringify(d.pic)) slot.was = cur;
+        slot.pic = PICS.tidyPic(d.pic);
+      }
+      took++;
+      if (!scrNamed(d.label)) spare++;
+    }
+    if (took) scrSaveDeck();
+    scrRedraw();
+    toast(!took ? 'No pictures found in that deck.' : `Imported ${nOf(took, 'picture')}${spare ? ` (${spare} not in current panel set, kept for later)` : ''}.`);
+  }
+  function scrExportDeck() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([PICS.deckToFile(SCR.deck)], { type: 'application/json' }));
+    a.download = `patternflow-pc-screen-${new Date().toISOString().slice(0, 10)}.deck.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('Exported screen deck (.deck.json).');
+  }
+  function scrRedraw() {
+    for (const st of [SCR.big, SCR.mini, SCR.dlg]) if (st) st.want = undefined;
+    scrRender();
+  }
+
+  // ── Drawing it: popup window + live mirrored/direct previews ────────────
+  function scrEase() {
+    const now = performance.now(), dt = Math.min(0.25, (now - SCR.easedAt) / 1000);
+    SCR.easedAt = now;
+    const f = SCR.glide > 0 ? 1 - Math.exp(-dt / (SCR.glide / 3000)) : 1;
+    for (let k = 0; k < KNOBS; k++) {
+      const to = SCR.knob[k] / 1000;
+      SCR.shown[k] = Math.abs(to - SCR.shown[k]) < 1e-4 ? to : SCR.shown[k] + (to - SCR.shown[k]) * f;
+    }
+  }
+
+  // The picture always fills the window. A quarter turn swaps its sides
+  // before it is turned, so a turned picture fills the window too. The
+  // chosen resolution says how many pixels a shader draws, not the
+  // picture's shape: that is always the window's, as it stands turned.
+  function scrPlace(st, W, H) {
+    if (!W || !H) return;
+    const quarter = SCR.set.turn % 180 !== 0;
+    const ew = quarter ? H : W, eh = quarter ? W : H;
+    Object.assign(st.host.style, {
+      width: `${ew}px`, height: `${eh}px`,
+      left: `${(W - ew) / 2}px`, top: `${(H - eh) / 2}px`,
+      transform: SCR.set.turn ? `rotate(${SCR.set.turn}deg)` : '',
+    });
+    st.W = W; st.H = H; st.frame = [ew, eh]; st.placed = JSON.stringify(SCR.set);
+    scrLayout(st);
+  }
+  // A chosen resolution, as that many pixels at the shape of the picture.
+  function scrFrameRes(ew, eh) {
+    const [rw, rh] = scrTargetRes();
+    if (!(rw > 0 && rh > 0) || !(ew > 0 && eh > 0)) return [0, 0];
+    const s = Math.sqrt((rw * rh) / (ew * eh));
+    return [clamp(Math.round(ew * s), 64, 4096), clamp(Math.round(eh * s), 64, 4096)];
+  }
+  function scrLayout(st) {
+    const [rw, rh] = st.frame ? scrFrameRes(st.frame[0], st.frame[1]) : [0, 0];
+    st.stage.layout(SCR.set.fit, SCR.set.upright, {
+      resW: rw,
+      resH: rh,
+      scale: SCR.set.scale,
+      glslFit: SCR.set.glslFit,
+      previewCap: st !== SCR.big,
+    });
+  }
+
+  function scrMark(st) {
+    const want = SCR.mark ? SCR.id : 0;
+    if (st.marked === want) return;
+    st.marked = want;
+    if (!st.markEl) {
+      st.markEl = st.host.ownerDocument.createElement('div');
+      st.markEl.style.cssText = 'position:absolute;inset:0;margin:auto;height:62%;aspect-ratio:1;z-index:2';
+      st.host.append(st.markEl);
+    }
+    st.markEl.hidden = !want;
+    if (!want) return;
+    const mark = idMark(want);
+    st.markEl.style.background = mark.colour;
+    st.markEl.style.borderRadius = mark.shape === 'circle' ? '50%' : '0';
+    st.markEl.style.clipPath = mark.shape === 'triangle' ? 'polygon(50% 4%, 100% 96%, 0 96%)' : '';
+  }
+
+  function scrRest(st) {
+    if (!st || st.resting) return;
+    st.resting = true;
+    st.stage.close();
+    st.want = undefined;
+    st.said = undefined;
+  }
+
+  function scrEnsureMirror(pv) {
+    if (pv.mirror) return;
+    const c = document.createElement('canvas');
+    c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';   // no display: it would beat hidden
+    c.hidden = true;
+    pv.host.append(c);
+    pv.mirror = c;
+    pv.mctx = c.getContext('2d');
+  }
+
+  // Zero-cost live mirror from the open screen window onto visible console previews.
+  function scrMirrorFromBig() {
+    if (!SCR.big || !SCR.win || SCR.win.closed) return;
+    const src = SCR.big.stage.canvas;
+    const isPx = SCR.big.stage.way === 'code';
+    const bw = SCR.big.host.clientWidth || 1, bh = SCR.big.host.clientHeight || 1;
+    const targets = [];
+    if ($('scr-setup').open && SCR.dlg) targets.push(SCR.dlg);
+    if (S.page === 'stage' && !$('insp-screen').hidden && SCR.mini) targets.push(SCR.mini);
+    for (const pv of targets) {
+      scrRest(pv);
+      const outer = pv.host.parentElement;
+      const W = outer.clientWidth, H = outer.clientHeight;
+      if (!W || !H) continue;
+      if (pv.W !== W || pv.H !== H || pv.placed !== JSON.stringify(SCR.set)) scrPlace(pv, W, H);
+      scrEnsureMirror(pv);
+      pv.host.style.opacity = SCR.big.host.style.opacity || '1';
+      scrMark(pv);
+      if (pv.label) { pv.label.textContent = SCR.big.said || ''; pv.label.hidden = !SCR.big.said; }
+      if (!src || !src.width || !src.height || SCR.asleep || !SCR.on) {
+        pv.mirror.hidden = true;
+        continue;
+      }
+      const cw = pv.host.clientWidth || 1;
+      const sl = parseFloat(src.style.left) || 0, stp = parseFloat(src.style.top) || 0;
+      const sw = src.clientWidth || bw, sh = src.clientHeight || bh;
+      const mw = isPx ? src.width : Math.min(src.width, Math.max(64, Math.round(cw * 1.5)));
+      const mh = isPx ? src.height : Math.max(1, Math.round(mw * src.height / src.width));
+      if (pv.mirror.width !== mw || pv.mirror.height !== mh) { pv.mirror.width = mw; pv.mirror.height = mh; }
+      pv.mirror.style.cssText = `position:absolute;left:${(sl / bw) * 100}%;top:${(stp / bh) * 100}%;width:${(sw / bw) * 100}%;height:${(sh / bh) * 100}%`
+        + (src.style.transform ? `;transform:${src.style.transform}` : '')
+        + (isPx ? ';image-rendering:pixelated' : '');
+      pv.mirror.hidden = false;
+      try {
+        pv.mctx.imageSmoothingEnabled = !isPx;
+        pv.mctx.clearRect(0, 0, mw, mh);
+        pv.mctx.drawImage(src, 0, 0, mw, mh);
+      } catch (_) { /* window mid-close */ }
+    }
+  }
+
+  function scrDraw(st, ms) {
+    if (!st) return;
+    if (st.mirror) st.mirror.hidden = true;
+    st.resting = false;
+    const outer = st.host.parentElement;
+    const W = outer.clientWidth, H = outer.clientHeight;
+    if (!W || !H) return;
+    const dt = st.last ? Math.min(0.1, (ms - st.last) / 1000) : 0;
+    st.last = ms;
+    if (st.W !== W || st.H !== H || st.placed !== JSON.stringify(SCR.set)) scrPlace(st, W, H);
+    scrEase();
+    const slot = scrSlot(SCR.pat);
+    const pic = SCR.asleep || !SCR.on ? null : (slot && slot.pic) || null;
+    if (st.want !== pic) {
+      st.want = pic;
+      st.err = pic ? st.stage.open(pic) : (st.stage.close(), '');
+      st.began = ms;
+      scrLayout(st);
+      st.said = undefined;
+    }
+    const known = [SCR.heard, SCR.heard, SCR.heard, SCR.heard && !SCR.k4];
+    const wrong = st.stage.frame(dt, (ms - (st.began || ms)) / 1000, SCR.shown, known);
+    if (wrong) { st.err = wrong; st.said = undefined; }
+    if (st === SCR.big) scrMirrorFromBig();
+    scrMark(st);
+    const light = SCR.bright ? SCR.bright / 255 : 1;
+    if (st.light !== light) { st.light = light; st.host.style.opacity = String(light); }
+    const text = !SCR.on ? '' : SCR.asleep ? 'Asleep.' : st.err ? st.err.replace(/[.\s]*$/, '.')
+      : pic ? '' : `No picture for ${scrPatTitle(SCR.pat)}.`;
+    if (st.said !== text) {
+      st.said = text;
+      if (st.label) { st.label.textContent = text; st.label.hidden = !text; }
+      if (st === SCR.big && text) {
+        st.label.style.opacity = '1';
+        clearTimeout(st.fade);
+        st.fade = setTimeout(() => { st.label.style.opacity = '0'; }, 6000);
+      }
+      scrSays();
+    }
+  }
+
+  function scrFramePreviews(now) {
+    const winOpen = !!(SCR.win && !SCR.win.closed);
+    if (winOpen) {
+      scrRest(SCR.mini);
+      scrRest(SCR.dlg);
+      return;
+    }
+    const dlgOpen = $('scr-setup').open;
+    const miniVis = S.page === 'stage' && !$('insp-screen').hidden;
+    if (dlgOpen && SCR.dlg) {
+      scrRest(SCR.mini);
+      scrDraw(SCR.dlg, now);
+    } else if (miniVis && SCR.mini) {
+      scrRest(SCR.dlg);
+      scrDraw(SCR.mini, now);
+    } else {
+      scrRest(SCR.mini);
+      scrRest(SCR.dlg);
+    }
+  }
+
+  // Brief unobtrusive HUD inside the popup screen window.
+  let scrHudTimer = 0;
+  function scrHud(text) {
+    if (!SCR.set.hud || !SCR.big || !SCR.big.hudEl) return;
+    SCR.big.hudEl.textContent = text;
+    SCR.big.hudEl.style.opacity = '0.92';
+    clearTimeout(scrHudTimer);
+    scrHudTimer = setTimeout(() => { if (SCR.big && SCR.big.hudEl) SCR.big.hudEl.style.opacity = '0'; }, 1800);
+  }
+  function scrHudPattern() {
+    const slot = scrSlot(SCR.pat), pic = slot && slot.pic;
+    const mode = scrPicMode(pic);
+    const tag = mode === 'glsl' ? 'GLSL' : mode === 'js' ? 'JS' : mode === 'wall' ? 'Wall' : 'Empty';
+    scrHud(`${SCR.pat + 1} · ${scrPatTitle(SCR.pat)}  [${tag}]`);
+  }
+
+  function scrOpen() {
+    if (SCR.win && !SCR.win.closed) { SCR.win.focus(); return; }
+    const [rw, rh] = scrTargetRes();
+    let pw = 1280, ph = 720;
+    if (rw > 0 && rh > 0) {
+      const s = Math.min(1280 / rw, 760 / rh, 1);
+      pw = Math.max(420, Math.round(rw * s));
+      ph = Math.max(300, Math.round(rh * s));
+    }
+    const w = window.open('', 'pfe-console-screen', `popup,width=${pw},height=${ph}`);
+    if (!w) { toast('Pop-up blocked by the browser. Allow pop-ups for this page and click Open screen again.'); return; }
+    const doc = w.document;
+    doc.open();
+    doc.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Patternflow Ensemble · Screen</title><style>'
+      + 'html,body{margin:0;height:100%;background:#000;overflow:hidden}'
+      + '#area{position:absolute;overflow:hidden;background:#000}'
+      + '#label{position:fixed;left:0;right:0;bottom:28px;text-align:center;color:#8a8478;font:15px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .8s}'
+      + '#hud{position:fixed;left:20px;bottom:16px;padding:5px 10px;border-radius:6px;background:rgba(12,11,9,.72);color:#EDE7DB;font:13px/1.35 ui-monospace,Consolas,monospace;pointer-events:none;opacity:0;transition:opacity .45s;text-shadow:0 1px 2px #000}'
+      + '#hint{position:fixed;right:18px;bottom:14px;color:#8a8478;font:12px/1.3 ui-monospace,Consolas,monospace;pointer-events:none;transition:opacity .6s}'
+      + 'body.idle{cursor:none}'
+      + '</style></head><body><div id="area"></div><div id="label" hidden></div><div id="hud"></div><div id="hint">F fullscreen · ←→ pattern · 1-4 ↑↓ knobs · M JS/GLSL · S settings</div></body></html>');
+    doc.close();
+    const area = doc.getElementById('area');
+    SCR.win = w;
+    SCR.big = { stage: window.PFStage(area), host: area, label: doc.getElementById('label'), hudEl: doc.getElementById('hud'), want: undefined, err: '' };
+    setTimeout(() => { const hint = doc.getElementById('hint'); if (hint) hint.style.opacity = '0'; }, 6000);
+    const full = () => {
+      if (doc.fullscreenElement) doc.exitFullscreen();
+      else doc.documentElement.requestFullscreen().catch(() => {});
+    };
+    w.addEventListener('dblclick', full);
+    w.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === 'f') full();
+      else if (key === 'ArrowRight') scrPickPattern(SCR.pat + 1);
+      else if (key === 'ArrowLeft') scrPickPattern(SCR.pat - 1);
+      else if (/^[1-4]$/.test(key)) {
+        SCR.pick = +key - 1;
+        const labels = SCR.big && SCR.big.stage ? SCR.big.stage.labels() : [];
+        scrHud(`K${SCR.pick + 1} ${labels[SCR.pick] || `Knob ${SCR.pick + 1}`}: ${SCR.knob[SCR.pick]}`);
+      } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+        scrHand(SCR.pick, SCR.knob[SCR.pick] + (key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 6 : 1) * 1000 / 32);
+      } else if (key === 'm') {
+        const slot = scrSlot(SCR.pat), own = scrOwnPanel(slot);
+        if (own && own.code && own.glsl) {
+          const cur = scrPicMode(slot && slot.pic);
+          scrSetMode(SCR.pat, cur === 'glsl' ? 'js' : 'glsl', false);
+        } else {
+          scrHud('Add both JS and GLSL to toggle modes (press S for settings)');
+        }
+      } else if (key === 's') {
+        window.focus();
+        scrSetupOpen();
+      } else return;
+      e.preventDefault();
+    });
+    w.addEventListener('wheel', (e) => {
+      scrHand(SCR.pick, SCR.knob[SCR.pick] + (e.deltaY < 0 ? 1 : -1) * 1000 / 32);
+    }, { passive: true });
+    let idle = 0;
+    w.addEventListener('pointermove', () => {
+      doc.body.classList.remove('idle');
+      clearTimeout(idle);
+      idle = setTimeout(() => doc.body.classList.add('idle'), 2500);
+    });
+    w.addEventListener('pagehide', () => {
+      if (SCR.win === w) {
+        if (SCR.big && SCR.big.stage) SCR.big.stage.close();
+        SCR.win = null;
+        SCR.big = null;
+        for (const pv of [SCR.mini, SCR.dlg]) if (pv && pv.mirror) pv.mirror.hidden = true;
+        scrRender();
+      }
+    });
+    const loop = (ms) => {
+      if (SCR.win !== w || w.closed) return;
+      scrTick();
+      scrDraw(SCR.big, ms);
+      SCR.frames++;
+      w.requestAnimationFrame(loop);
+    };
+    w.requestAnimationFrame(loop);
+    scrHudPattern();
+    scrRender();
+  }
+
+  // ── What the console says of it ─────────────────────────────────────────
+  function scrActiveStage() {
+    if (SCR.win && !SCR.win.closed && SCR.big) return SCR.big;
+    if ($('scr-setup').open && SCR.dlg && !SCR.dlg.resting) return SCR.dlg;
+    if (SCR.mini && !SCR.mini.resting) return SCR.mini;
+    return SCR.big || SCR.dlg || SCR.mini;
+  }
+
+  function scrMetaUpdate() {
+    const winOpen = !!(SCR.win && !SCR.win.closed);
+    const st = scrActiveStage();
+    const slot = scrSlot(SCR.pat), pic = slot && slot.pic;
+    const mode = scrPicMode(pic);
+    const modeTag = mode === 'glsl' ? 'GLSL' : mode === 'js' ? 'JS' : mode === 'wall' ? 'Wall' : 'Empty';
+    const [rw, rh] = scrTargetRes();
+    const sz = st && st.stage ? st.stage.size : [0, 0];
+    let resText;
+    if (mode === 'js') resText = sz[0] ? `${sz[0]}×${sz[1]} grid` : '128×64 grid';
+    else if (mode === 'glsl' || mode === 'wall') resText = sz[0] ? `${sz[0]}×${sz[1]}` : (rw > 0 ? `${rw}×${rh}` : scrResLabel());
+    else resText = rw > 0 ? `${rw}×${rh}` : 'Auto';
+
+    const badge = `${modeTag} · ${resText}`;
+    if ($('scr-mode-badge').textContent !== badge) $('scr-mode-badge').textContent = badge;
+
+    if ($('scr-setup').open) {
+      const p = scrPanel();
+      const headMeta = [
+        p && p.on ? `Panel ${p.id}` : (SCR.on ? 'Joining…' : 'Not added'),
+        `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`,
+        winOpen ? `${Math.round(SCR.fps)} fps` : 'Window closed',
+      ].join(' · ');
+      if ($('scrs-status').textContent !== headMeta) $('scrs-status').textContent = headMeta;
+
+      const winSize = winOpen ? `${SCR.win.innerWidth}×${SCR.win.innerHeight}` : 'closed';
+      const parts = [
+        `Mode: ${modeTag}`,
+        mode === 'js' ? `Matrix: ${sz[0] || 128}×${sz[1] || 64}` : `Render: ${resText}`,
+        `Output: ${scrResLabel()}`,
+        `Window: ${winSize}`,
+      ];
+      if (winOpen) parts.push(`${Math.round(SCR.fps)} fps`);
+      const line = parts.join(' · ');
+      if ($('scrs-meta').textContent !== line) $('scrs-meta').textContent = line;
+    }
+  }
+
+  function scrSays() {
+    const st = scrActiveStage();
+    const p = scrPanel();
+    const lines = [];
+    if (SCR.refused) lines.push('This hub does not take a screen yet. Update the hub\'s firmware.');
+    else if (!S.connected) lines.push('Not connected to a hub.');
+    else if (!p || !p.on) lines.push('Joining …');
+    if (st && st.said) lines.push(st.said);
+    lines.push(SCR.win && !SCR.win.closed ? 'Output window open (F or double-click for fullscreen).' : 'Output window closed.');
+    $('scr-says').textContent = lines.join(' ');
+  }
+
+  function scrApplyModeButtons(jsBtn, glslBtn, pat) {
+    const slot = scrSlot(pat), pic = slot && slot.pic, own = scrOwnPanel(slot);
+    const mode = scrPicMode(pic);
+    const hasJs = !!(own && own.code);
+    const hasGlsl = !!(own && own.glsl);
+    jsBtn.setAttribute('aria-pressed', String(mode === 'js'));
+    glslBtn.setAttribute('aria-pressed', String(mode === 'glsl'));
+    jsBtn.classList.toggle('missing', !hasJs);
+    glslBtn.classList.toggle('missing', !hasGlsl);
+    jsBtn.textContent = hasJs ? 'JS' : '+ JS';
+    glslBtn.textContent = hasGlsl ? 'GLSL' : '+ GLSL';
+    jsBtn.title = hasJs ? 'Use JavaScript pattern (panel grid)' : 'No JS code yet — click to add or generate JS';
+    glslBtn.title = hasGlsl ? 'Use GLSL shader (full screen resolution)' : 'No GLSL shader yet — click to add or generate GLSL';
+  }
+
+  function scrRender() {
+    const p = scrPanel();
+    const winOpen = !!(SCR.win && !SCR.win.closed);
+    $('scr-join').textContent = SCR.on ? 'Remove this computer' : 'Add this computer';
+    $('scr-join').disabled = !S.connected;
+    $('scr-join-more').hidden = !SCR.on;
+    $('scr-open2').textContent = winOpen ? 'Focus window' : 'Open screen';
+    $('scr-goto-stage').hidden = !(p && p.on);
+    $('scr-join-says').textContent = !SCR.on ? ''
+      : SCR.refused ? 'This hub does not take a screen yet: its firmware is from before. Update the hub, or try it in the demo.'
+        : p && p.on ? `Active as Panel ${p.id}${p.n ? ` ("${p.n}")` : ''}.` : 'Joining …';
+
+    scrSetupRender();
+    const mine = SCR.on && S.sel != null && S.panels.get(S.sel) && S.panels.get(S.sel).uid === SCR.uid;
+    $('insp-screen').hidden = !mine;
+    if (!mine) return;
+
+    $('scr-win-pill').hidden = !winOpen;
+    $('scr-open').textContent = winOpen ? 'Focus window' : 'Open screen';
+    $('scr-close-win').hidden = !winOpen;
+    $('scr-cur-pat').textContent = `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`;
+    scrApplyModeButtons($('scr-mode-js'), $('scr-mode-glsl'), SCR.pat);
+
+    const named = S.names.filter(Boolean);
+    const without = named.filter((n) => { const q = SCR.deck.slots.find((d) => scrSame(d.label, n)); return !q || !q.pic; });
+    $('scr-have').textContent = !named.length ? ''
+      : without.length ? `Missing pictures for ${without.length} of ${named.length} patterns: ${without.slice(0, 5).join(', ')}${without.length > 5 ? ' …' : ''}`
+        : `All ${named.length} patterns have pictures ready.`;
+    scrSays();
+    scrMetaUpdate();
+  }
+
+  // ── PC Screen Settings & Pattern Studio Dialog ──────────────────────────
+  const SCRS = {
+    pat: -1,
+    tab: 'js',            // 'js' | 'glsl' | 'prompt' | 'wall'
+    pmMode: 'convert',    // 'convert' | 'new-glsl' | 'new-js'
+    busy: new Set(),
+    says: new Map(),
+    glslCheck: 0,
+    wallCheck: 0,
+    fileTarget: null,
+  };
+
+  function scrSetupOpen() {
+    const dlg = $('scr-setup');
+    if (!dlg.open) dlg.showModal();
+    scrSetupRender();
+    scrMetaUpdate();
+  }
+
+  function scrCommunity(pat) {
+    const name = S.names[pat];
+    if (!scrKeyOf(name)) return null;
+    return P.set.find((e) => e.from && e.slug && scrSame(e.name || e.slug, name)) || null;
+  }
+
+  function scrSetupRender() {
+    if (!$('scr-setup').open) return;
+    const winOpen = !!(SCR.win && !SCR.win.closed);
+    $('scrs-open').textContent = winOpen ? 'Focus window' : 'Open screen';
+    $('scrs-open').disabled = !SCR.on;
+    $('scrs-close-win').hidden = !winOpen;
+    $('scrs-win-pill').hidden = !winOpen;
+
+    // Preview bar
+    $('scrs-pat-now').textContent = `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`;
+    scrApplyModeButtons($('scrs-cur-js'), $('scrs-cur-glsl'), SCR.pat);
+
+    // Display settings — never snap custom inputs back while editing!
+    const presetSel = $('scr-res-preset');
+    const presetKey = scrResPresetKey();
+    if (!busy(presetSel)) presetSel.value = presetKey;
+    $('scr-scale-row').hidden = SCR.set.resMode !== 'auto';
+    $('scr-res-custom').hidden = SCR.set.resMode !== 'custom';
+    if (!busy($('scr-res-w'))) $('scr-res-w').value = String(SCR.set.resW);
+    if (!busy($('scr-res-h'))) $('scr-res-h').value = String(SCR.set.resH);
+    setPressed(['scr-turn-0', 'scr-turn-90', 'scr-turn-180', 'scr-turn-270'], `scr-turn-${SCR.set.turn}`);
+    setPressed(SCR_SCALES.map((s) => `scr-scale-${s}`), `scr-scale-${SCR.set.scale}`);
+    for (const [id, v] of [['scr-fit', SCR.set.fit], ['scr-glsl-fit', SCR.set.glslFit], ['scr-upright', SCR.set.upright ? '1' : '0']]) {
+      if (!busy($(id))) $(id).value = v;
+    }
+    $('scr-hud').checked = !!SCR.set.hud;
+
+    // Pattern rows
+    const count = scrPatternCount();
+    const rows = [];
+    let jsCount = 0, glslCount = 0, anyCommunity = false;
+    for (let i = 0; i < count; i++) {
+      const slot = scrSlot(i), pic = slot && slot.pic, own = scrOwnPanel(slot);
+      const hasJs = !!(own && own.code), hasGlsl = !!(own && own.glsl), isWall = !!(pic && pic.kind === 'shader');
+      if (hasJs) jsCount++;
+      if (hasGlsl) glslCount++;
+      const from = !!scrCommunity(i);
+      if (from) anyCommunity = true;
+      rows.push({
+        i, name: scrPatTitle(i), hasJs, hasGlsl, isWall, wallName: isWall ? pic.name : '',
+        mode: scrPicMode(pic), from, busy: SCRS.busy.has(i), says: SCRS.says.get(i) || '',
+        now: i === SCR.pat, editing: i === SCRS.pat,
+      });
+    }
+    $('scrs-summary').textContent = `${count} patterns · ${jsCount} JS · ${glslCount} GLSL`;
+    $('scrs-all-js').textContent = `All → JS (${jsCount})`;
+    $('scrs-all-js').disabled = jsCount === 0;
+    $('scrs-all-glsl').textContent = `All → GLSL (${glslCount})`;
+    $('scrs-all-glsl').disabled = glslCount === 0;
+    $('scrs-fetch-all').hidden = !anyCommunity;
+    $('scrs-fetch-all').disabled = !anyCommunity || SCRS.busy.size > 0;
+
+    const body = $('scrs-list').tBodies[0];
+    while (body.rows.length > rows.length) body.deleteRow(-1);
+    while (body.rows.length < rows.length) body.append(scrRow());
+    const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+    rows.forEach((r, k) => {
+      const tr = body.rows[k], part = tr.parts;
+      tr.dataset.pat = String(r.i);
+      tr.classList.toggle('now', r.now);
+      tr.classList.toggle('editing', r.editing);
+      put(part.num, `${r.now ? '● ' : ''}${r.i + 1}`);
+      put(part.name, r.name);
+
+      // Tags showing what assets exist for this slot
+      const tagKey = `${r.hasJs}|${r.hasGlsl}|${r.isWall}|${r.wallName}`;
+      if (part.tags.dataset.sig !== tagKey) {
+        part.tags.dataset.sig = tagKey;
+        part.tags.textContent = '';
+        const addTag = (txt, cls) => {
+          const s = document.createElement('span');
+          s.className = 'scr-tag' + (cls ? ' ' + cls : '');
+          s.textContent = txt;
+          part.tags.append(s);
+        };
+        if (r.hasJs) addTag('JS', 'has');
+        if (r.hasGlsl) addTag('GLSL', 'has');
+        if (r.isWall) addTag(`Wall: ${r.wallName}`, 'wall');
+        if (!r.hasJs && !r.hasGlsl && !r.isWall) addTag('Empty', '');
+      }
+
+      scrApplyModeButtons(part.jsBtn, part.glslBtn, r.i);
+      part.fetch.hidden = !r.from;
+      part.fetch.disabled = r.busy;
+      put(part.fetch, r.busy ? 'Getting…' : 'Fetch');
+      put(part.says, r.says);
+    });
+
+    if (SCRS.pat >= 0 && SCRS.pat < count && SCRS.tab === 'prompt') scrPromptRefresh();
+    scrMetaUpdate();
+  }
+
+  function scrRow() {
+    const tr = document.createElement('tr');
+    const td = (cls) => { const c = document.createElement('td'); if (cls) c.className = cls; tr.append(c); return c; };
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+    const num = td('num'), who = td(''), modeTd = td('nowrap'), acts = td('nowrap'), says = td('says');
+    const patCell = el('div', 'pat-cell');
+    const name = el('div', 'pat-name'), tags = el('div', 'pat-tags');
+    patCell.append(name, tags);
+    who.append(patCell);
+
+    const seg = el('div', 'scr-mode-seg');
+    const jsBtn = el('button', '', 'JS'), glslBtn = el('button', '', 'GLSL');
+    jsBtn.type = glslBtn.type = 'button';
+    jsBtn.dataset.act = 'mode-js';
+    glslBtn.dataset.act = 'mode-glsl';
+    seg.append(jsBtn, glslBtn);
+    modeTd.append(seg);
+
+    const box = el('div', 'actions');
+    const edit = el('button', 'btn small', 'Edit');
+    const prompt = el('button', 'btn small', 'AI Prompt');
+    const fetch = el('button', 'btn small', 'Fetch');
+    edit.type = prompt.type = fetch.type = 'button';
+    edit.dataset.act = 'edit';
+    prompt.dataset.act = 'prompt';
+    fetch.dataset.act = 'fetch';
+    box.append(edit, prompt, fetch);
+    acts.append(box);
+
+    tr.parts = { num, name, tags, jsBtn, glslBtn, fetch, says };
+    return tr;
+  }
+
+  // ── Inline Pattern Editor & AI Prompt Studio ────────────────────────────
+  function scrCodeWrong(text) {
+    const code = text.replace(/^\s*import\s+.*?;?\s*$/gm, '').replace(/\bexport\s+(async\s+)?function\b/g, '$1function').replace(/\bexport\s+(const|let|var)\b/g, '$1');
+    try { new Function(`"use strict";\n${code}\nreturn typeof draw;`); } catch (e) { return `Syntax error: ${e.message}`; }
+    return '';
+  }
+
+  function scrEditTab(tab) {
+    SCRS.tab = tab;
+    const tabs = ['js', 'glsl', 'prompt', 'wall'];
+    for (const t of tabs) {
+      $(`scrs-tab-btn-${t}`).setAttribute('aria-pressed', String(t === tab));
+      $(`scrs-pane-${t}`).hidden = t !== tab;
+    }
+    if (tab === 'js') scrCheckJs();
+    else if (tab === 'glsl') scrCheckGlsl();
+    else if (tab === 'prompt') scrPromptRefresh();
+    else if (tab === 'wall') { scrRenderWallPicks(); scrCheckWall(); }
+  }
+
+  function scrEditOpen(pat, tab) {
+    if (pat < 0 || pat >= scrPatternCount()) return;
+    SCRS.pat = pat;
+    const slot = scrSlot(pat), own = scrOwnPanel(slot), pic = slot && slot.pic;
+    $('scrs-editor').hidden = false;
+    $('scrs-ed-title').textContent = `Pattern #${pat + 1} · ${scrPatTitle(pat)}`;
+    $('scrs-code-js').value = (own && own.code) || '';
+    $('scrs-code-glsl').value = (own && own.glsl) || '';
+    $('scrs-code-wall').value = (pic && pic.kind === 'shader' && pic.frag) ? pic.frag : '';
+    $('scrs-url-js').value = '';
+    $('scrs-url-glsl').value = '';
+    $('scrs-js-clear-btn').disabled = !(own && own.code);
+    $('scrs-glsl-clear-btn').disabled = !(own && own.glsl);
+
+    // Pick sensible default prompt mode: convert if JS exists, else new GLSL.
+    SCRS.pmMode = (own && own.code) ? 'convert' : 'new-glsl';
+    const defaultTab = tab || (scrPicMode(pic) === 'glsl' ? 'glsl' : scrPicMode(pic) === 'wall' ? 'wall' : 'js');
+    scrEditTab(defaultTab);
+    scrSetupRender();
+    $('scrs-editor').scrollIntoView({ block: 'nearest' });
+  }
+
+  function scrEditClose() {
+    SCRS.pat = -1;
+    clearTimeout(SCRS.glslCheck);
+    clearTimeout(SCRS.wallCheck);
+    $('scrs-editor').hidden = true;
+    scrSetupRender();
+  }
+
+  function scrSetStatus(id, text, tone) {
+    const el = $(id);
+    el.textContent = text;
+    el.className = 'scrs-status' + (tone ? ' ' + tone : '');
+  }
+
+  function scrCheckJs() {
+    const pat = SCRS.pat;
+    const raw = $('scrs-code-js').value;
+    const slot = pat >= 0 ? scrSlot(pat) : null, own = scrOwnPanel(slot);
+    const hasGlsl = !!(own && own.glsl);
+    $('scrs-js-save-only').hidden = !hasGlsl;
+    if (!raw.trim()) {
+      scrSetStatus('scrs-js-says', 'Paste Patternflow JavaScript (export function draw...) or load a .js file.', '');
+      $('scrs-js-apply').disabled = true;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    const got = PICS.readText(raw);
+    if (!got) {
+      scrSetStatus('scrs-js-says', 'No draw(display, params, time) function found.', 'bad');
+      $('scrs-js-apply').disabled = true;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    if (got.what === 'deck') {
+      scrSetStatus('scrs-js-says', `Detected a .deck.json (${nOf(got.deck.slots.filter((s) => s.pic).length, 'picture')}) — Apply will import the whole deck.`, 'ok');
+      $('scrs-js-apply').disabled = false;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    if (got.what === 'glsl') {
+      scrSetStatus('scrs-js-says', 'This looks like a GLSL shader (mainImage). Paste it in the GLSL Shader tab instead.', 'bad');
+      $('scrs-js-apply').disabled = true;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    if (got.what === 'wall') {
+      scrSetStatus('scrs-js-says', 'This looks like a standalone wall shader (gl_FragColor). Paste it in the Wall / Replace tab.', 'bad');
+      $('scrs-js-apply').disabled = true;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    const wrong = scrCodeWrong(got.cleaned);
+    if (wrong) {
+      scrSetStatus('scrs-js-says', wrong, 'bad');
+      $('scrs-js-apply').disabled = true;
+      $('scrs-js-save-only').disabled = true;
+      return;
+    }
+    const [w, h] = window.PFStage.matrixOf(got.cleaned);
+    const note = `Valid JS pattern${got.name ? ` ("${got.name}")` : ''} · ${w}×${h} grid${got.unwrapped ? ' · markdown fences unwrapped' : ''}.`;
+    scrSetStatus('scrs-js-says', note, 'ok');
+    $('scrs-js-apply').disabled = false;
+    $('scrs-js-save-only').disabled = false;
+  }
+
+  function scrApplyJs(activate) {
+    const pat = SCRS.pat;
+    if (pat < 0) return;
+    const raw = $('scrs-code-js').value;
+    const got = PICS.readText(raw);
+    if (!got) return;
+    if (got.what === 'deck') {
+      scrTakeDeck(got.deck);
+      scrEditOpen(pat, 'js');
+      return;
+    }
+    if (got.what !== 'code' || scrCodeWrong(got.cleaned)) return;
+    if (got.unwrapped) $('scrs-code-js').value = got.cleaned;
+    scrPutText(pat, got.cleaned, got, null, activate);
+    SCRS.says.set(pat, activate === 'js' ? 'JS active.' : 'JS saved.');
+    $('scrs-js-clear-btn').disabled = false;
+    scrRedraw();
+    scrCheckJs();
+    if (pat === SCR.pat) scrHudPattern();
+  }
+
+  function scrNeedsWrapperClean(s) {
+    return /^[ \t]*#version/m.test(s)
+      || /\bout\s+vec4\s+\w+\s*;/.test(s)
+      || /^[ \t]*uniform\s+(?:vec2|float|int|vec4|sampler2D)\s+(?:uResolution|uTime|uFrame|uKnob|uKnobNorm|uBtnPressed|uBtnHeld|uState|uRamp)\s*;/m.test(s);
+  }
+
+  function scrCheckGlsl() {
+    clearTimeout(SCRS.glslCheck);
+    const pat = SCRS.pat;
+    const raw = $('scrs-code-glsl').value;
+    const slot = pat >= 0 ? scrSlot(pat) : null, own = scrOwnPanel(slot);
+    const hasJs = !!(own && own.code);
+    $('scrs-glsl-save-only').hidden = !hasJs;
+    const setOk = (ok) => { $('scrs-glsl-apply').disabled = !ok; $('scrs-glsl-save-only').disabled = !ok; };
+
+    if (!raw.trim()) {
+      $('scrs-glsl-clean-btn').hidden = true;
+      scrSetStatus('scrs-glsl-says', hasJs
+        ? 'No GLSL shader yet — paste one below, or click AI Prompt → to convert this pattern\'s JS.'
+        : 'Paste a GLSL ES 3.00 shader (void mainImage), or click AI Prompt → to create one.', '');
+      setOk(false);
+      return;
+    }
+    const { text: cleaned, unwrapped } = PICS.unwrapText(raw);
+    const hasWrapper = scrNeedsWrapperClean(cleaned);
+    $('scrs-glsl-clean-btn').hidden = !hasWrapper;
+
+    const got = PICS.readText(raw);
+    if (got && got.what === 'wall') {
+      scrSetStatus('scrs-glsl-says', 'This is a standalone wall shader (void main / gl_FragColor). Paste it in the Wall / Replace tab.', 'bad');
+      setOk(false);
+      return;
+    }
+    if (got && got.what === 'code') {
+      scrSetStatus('scrs-glsl-says', 'This looks like JavaScript pattern code. Paste it in the JS Code tab instead.', 'bad');
+      setOk(false);
+      return;
+    }
+    if (!got || got.what !== 'glsl') {
+      scrSetStatus('scrs-glsl-says', 'Missing `void mainImage(out vec4 fragColor, in vec2 fragCoord)` entry point.', 'bad');
+      setOk(false);
+      return;
+    }
+    const pre = window.PFStage.twinCheck(cleaned);
+    if (pre) {
+      scrSetStatus('scrs-glsl-says', pre + (hasWrapper ? ' (Click "Clean wrapper" to fix automatically.)' : ''), 'bad');
+      setOk(false);
+      return;
+    }
+    scrSetStatus('scrs-glsl-says', 'Checking WebGL2 compilation…', '');
+    setOk(false);
+    SCRS.glslCheck = setTimeout(() => {
+      if ($('scrs-code-glsl').value !== raw) return;
+      const wrong = window.PFStage.twinCompiles(cleaned);
+      if (wrong) {
+        scrSetStatus('scrs-glsl-says', `Compile error — ${wrong}` + (hasWrapper ? ' (Try "Clean wrapper".)' : ''), 'bad');
+        setOk(false);
+      } else {
+        const stateful = /\bvoid\s+mainState\s*\(/.test(cleaned);
+        scrSetStatus('scrs-glsl-says', `Compiles OK (GLSL ES 3.00${stateful ? ', with mainState feedback' : ''}${unwrapped ? ', markdown fences unwrapped' : ''}).`, 'ok');
+        setOk(true);
+      }
+    }, 200);
+  }
+
+  function scrApplyGlsl(activate) {
+    const pat = SCRS.pat;
+    if (pat < 0) return;
+    const raw = $('scrs-code-glsl').value;
+    const got = PICS.readText(raw);
+    if (!got || got.what !== 'glsl') return;
+    if (window.PFStage.twinCompiles(got.cleaned)) return;
+    if (got.unwrapped) $('scrs-code-glsl').value = got.cleaned;
+    scrPutText(pat, got.cleaned, got, null, activate);
+    SCRS.says.set(pat, activate === 'glsl' ? 'GLSL active.' : 'GLSL saved.');
+    $('scrs-glsl-clear-btn').disabled = false;
+    scrRedraw();
+    scrCheckGlsl();
+    if (pat === SCR.pat) scrHudPattern();
+  }
+
+  function scrRenderWallPicks() {
+    const box = $('scrs-wall-picks');
+    box.textContent = '';
+    const pat = SCRS.pat;
+    if (pat < 0) return;
+    const slot = scrSlot(pat), pic = slot && slot.pic;
+    if (slot && slot.was) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small';
+      b.textContent = `Back to ${slot.was.name}`;
+      b.addEventListener('click', () => {
+        const back = slot.was;
+        slot.was = slot.pic;
+        slot.pic = back;
+        scrSaveDeck();
+        scrRedraw();
+        scrEditOpen(pat, scrPicMode(slot.pic) === 'wall' ? 'wall' : 'js');
+      });
+      box.append(b);
+    }
+    for (const q of scrSpare()) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small' + (pic && pic.kind === 'shader' && pic.name === q.name ? ' primary' : '');
+      b.textContent = `Use: ${q.name}`;
+      b.addEventListener('click', () => {
+        scrReplaceSlot(pat, PICS.clone(q));
+        SCRS.says.set(pat, `Wall: ${q.name}`);
+        scrRedraw();
+        scrEditOpen(pat, 'wall');
+      });
+      box.append(b);
+    }
+  }
+
+  function scrCheckWall() {
+    clearTimeout(SCRS.wallCheck);
+    const raw = $('scrs-code-wall').value;
+    if (!raw.trim()) {
+      scrSetStatus('scrs-wall-says', 'Paste a standalone wall shader (void main() + gl_FragColor), or pick one above.', '');
+      $('scrs-wall-apply').disabled = true;
+      return;
+    }
+    const { text: cleaned, unwrapped } = PICS.unwrapText(raw);
+    const got = PICS.readText(raw);
+    if (got && got.what === 'glsl') {
+      scrSetStatus('scrs-wall-says', 'This is a Pattern Lab shader (mainImage). Paste it in the GLSL Shader tab instead.', 'bad');
+      $('scrs-wall-apply').disabled = true;
+      return;
+    }
+    if (!got || got.what !== 'wall') {
+      scrSetStatus('scrs-wall-says', 'Needs void main() and gl_FragColor.', 'bad');
+      $('scrs-wall-apply').disabled = true;
+      return;
+    }
+    scrSetStatus('scrs-wall-says', 'Checking WebGL compilation…', '');
+    $('scrs-wall-apply').disabled = true;
+    SCRS.wallCheck = setTimeout(() => {
+      if ($('scrs-code-wall').value !== raw) return;
+      const wrong = window.PFStage.wallCompiles(cleaned);
+      if (wrong) {
+        scrSetStatus('scrs-wall-says', `Compile error — ${wrong}`, 'bad');
+        $('scrs-wall-apply').disabled = true;
+      } else {
+        scrSetStatus('scrs-wall-says', `Compiles OK ("${got.pic.name}"${unwrapped ? ', markdown fences unwrapped' : ''}).`, 'ok');
+        $('scrs-wall-apply').disabled = false;
+      }
+    }, 200);
+  }
+
+  function scrApplyWall() {
+    const pat = SCRS.pat;
+    if (pat < 0) return;
+    const raw = $('scrs-code-wall').value;
+    const got = PICS.readText(raw);
+    if (!got || got.what !== 'wall') return;
+    if (window.PFStage.wallCompiles(got.cleaned)) return;
+    if (got.unwrapped) $('scrs-code-wall').value = got.cleaned;
+    scrReplaceSlot(pat, got.pic);
+    SCRS.says.set(pat, `Wall: ${got.pic.name}`);
+    scrRedraw();
+    scrRenderWallPicks();
+    scrCheckWall();
+    if (pat === SCR.pat) scrHudPattern();
+  }
+
+  // ── AI Prompt Builder ───────────────────────────────────────────────────
+  function scrPromptRefresh() {
+    if (SCRS.pat < 0) return;
+    const pat = SCRS.pat;
+    const slot = scrSlot(pat), own = scrOwnPanel(slot);
+    const hasJs = !!(own && own.code);
+    $('scrs-pm-convert').disabled = !hasJs;
+    if (SCRS.pmMode === 'convert' && !hasJs) SCRS.pmMode = 'new-glsl';
+    setPressed(['scrs-pm-convert', 'scrs-pm-new-glsl', 'scrs-pm-new-js'], `scrs-pm-${SCRS.pmMode}`);
+    $('scrs-pm-convert-fields').hidden = SCRS.pmMode !== 'convert';
+    $('scrs-pm-new-fields').hidden = SCRS.pmMode === 'convert';
+    $('scrs-pm-paste-reply').textContent = SCRS.pmMode === 'new-js' ? 'Paste reply into JS →' : 'Paste reply into GLSL →';
+
+    const title = scrPatTitle(pat);
+    const resLabel = scrResLabel();
+    let promptText = '', metaText = '';
+    if (SCRS.pmMode === 'convert' && hasJs) {
+      const [mw, mh] = window.PFStage.matrixOf(own.code);
+      const ranges = window.PFStage.rangesOf(own);
+      const ramp = window.PFStage.rampOf(own);
+      const usesVal = window.PFStage.codeUsesValueField(own.code);
+      const colourKind = usesVal ? 'setValue() + ramp()' : (ramp && ramp.recolor) ? 'setPixel() + Recolor ramp()' : 'direct RGB';
+      metaText = `Source: ${title} (${mw}×${mh}) · Knobs: ${ranges.map((r) => `${r.name}(${r.lo}..${r.hi})`).join(', ')} · Colour: ${colourKind} · Screen: ${resLabel}`;
+      promptText = window.PFStage.buildJsToGlslPrompt(own, { resLabel, notes: $('scrs-pm-notes').value });
+    } else if (SCRS.pmMode === 'new-glsl') {
+      const knobHint = $('scrs-pm-knobs').value.trim() || (own && own.labels ? own.labels.map((l) => `${l}=0..1`).join(', ') : '');
+      metaText = `Target: GLSL ES 3.00 (mainImage + optional mainState) · Screen: ${resLabel} · Paste AI reply into the GLSL Shader tab`;
+      promptText = window.PFStage.buildNewGlslPrompt({ name: title, idea: $('scrs-pm-idea').value, knobs: knobHint, resLabel });
+    } else {
+      const knobHint = $('scrs-pm-knobs').value.trim() || (own && own.labels ? own.labels.map((l) => `${l}=0..1`).join(', ') : '');
+      metaText = `Target: Patternflow JS (setup / update / draw · 128×64) · Paste AI reply into the JS Code tab`;
+      promptText = window.PFStage.buildNewJsPrompt({ name: title, idea: $('scrs-pm-idea').value, knobs: knobHint, matrix: '128x64' });
+    }
+    if ($('scrs-pm-meta').textContent !== metaText) $('scrs-pm-meta').textContent = metaText;
+    if ($('scrs-pm-out').value !== promptText) $('scrs-pm-out').value = promptText;
+  }
+
+  async function scrCopyText(text, btn, label) {
+    if (!text) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px';
+      document.body.append(ta);
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch (__) { ok = false; }
+      ta.remove();
+    }
+    if (ok) {
+      if (btn) {
+        const orig = btn.dataset.orig || btn.textContent;
+        btn.dataset.orig = orig;
+        btn.textContent = 'Copied!';
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => { btn.textContent = orig; }, 1500);
+      }
+      if (label) toast(label);
+    } else {
+      toast('Clipboard access blocked — select the text box and press Ctrl+C.');
+    }
+  }
+
+  async function scrPasteFromClipboard(textarea, checkFn) {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) { toast('Clipboard is empty.'); return; }
+      textarea.value = text;
+      checkFn();
+    } catch (_) {
+      textarea.focus();
+      toast('Browser blocked direct clipboard read — press Ctrl+V in the box.');
+    }
+  }
+
+  // ── Community & URL / File fetching ─────────────────────────────────────
+  async function scrCommunityCode(from, slug) {
+    if (!slug) {
+      const { status, data } = await communityJson(from, 'list=1');
+      if (status === 404) throw new Error('The community has no such pattern.');
+      const pfm = Array.isArray(data.files) ? data.files.find((f) => f.endsWith('.pfm')) : null;
+      if (!pfm) throw new Error(data.error || 'The community has no files for this pattern yet. Try again in a moment.');
+      slug = pfm.slice(0, -4);
+    }
+    let res;
+    try { res = await fetch(communityUrl(from, 'file=' + encodeURIComponent(`${slug}.js`)), { cache: 'no-store' }); }
+    catch (_) { throw new Error('Cannot reach the community (check internet connection).'); }
+    if (res.status === 404) throw new Error('Community does not serve .js for this pattern yet.');
+    if (res.status === 503) throw new Error('Community is still building this pattern.');
+    if (!res.ok) throw new Error(`Community answered ${res.status}.`);
+    return res.text();
+  }
+  async function scrFetch(pat) {
+    const e = scrCommunity(pat);
+    if (!e || SCRS.busy.has(pat)) return;
+    SCRS.busy.add(pat);
+    SCRS.says.set(pat, 'Fetching…');
+    scrSetupRender();
+    try {
+      const text = await scrCommunityCode(e.from, e.slug);
+      const got = PICS.readText(text);
+      if (!got || got.what !== 'code') throw new Error('Not valid pattern JS.');
+      scrPutText(pat, got.cleaned, got, e.author ? { author: e.author } : null, 'keep');
+      SCRS.says.set(pat, 'JS loaded.');
+    } catch (err) {
+      SCRS.says.set(pat, err.message);
+    }
+    SCRS.busy.delete(pat);
+    scrRedraw();
+    if (SCRS.pat === pat) scrEditOpen(pat, SCRS.tab);
+  }
+  async function scrFetchAll() {
+    for (let i = 0; i < scrPatternCount(); i++) if (scrCommunity(i)) await scrFetch(i);
+  }
+
+  async function scrFromAddress(urlText, targetTab) {
+    const sayId = targetTab === 'glsl' ? 'scrs-glsl-says' : 'scrs-js-says';
+    const text = urlText.trim();
+    if (!text) return;
+    try {
+      const link = linksIn(text)[0];
+      let body;
+      if (link && link.kind === 'd') throw new Error('That is a deck link — paste a single pattern link.');
+      if (link) {
+        scrSetStatus(sayId, 'Fetching from community…', '');
+        body = await scrCommunityCode({ kind: 'p', id: link.id }, null);
+      } else if (/^https?:\/\//i.test(text)) {
+        scrSetStatus(sayId, 'Fetching URL…', '');
+        let res;
+        try { res = await fetch(text, { cache: 'no-store' }); } catch (_) { throw new Error('URL unreachable or blocked by CORS.'); }
+        if (!res.ok) throw new Error(`URL answered HTTP ${res.status}.`);
+        body = await res.text();
+      } else throw new Error('Enter a valid https:// URL or community pattern link.');
+      if (targetTab === 'glsl') { $('scrs-code-glsl').value = body; scrCheckGlsl(); }
+      else { $('scrs-code-js').value = body; scrCheckJs(); }
+    } catch (e) {
+      scrSetStatus(sayId, e.message, 'bad');
+    }
+  }
+
+  async function scrTakeFiles(files, targetPat) {
+    let applied = 0, decks = 0;
+    const strange = [];
+    for (const file of files) {
+      let text = '';
+      try { text = await file.text(); } catch (_) { strange.push(file.name); continue; }
+      const got = PICS.readText(text);
+      if (!got) { strange.push(file.name); continue; }
+      if (got.what === 'deck') {
+        scrTakeDeck(got.deck);
+        decks++;
+        continue;
+      }
+      let pat = targetPat;
+      if (pat == null || pat < 0) {
+        const stem = file.name.replace(/\.[^.]+$/, '').replace(/^patternflow_/, '').replace(/[_-]+/g, ' ').trim();
+        const hint = got.name || stem;
+        const idx = S.names.findIndex((n) => scrSame(hint, n));
+        pat = idx >= 0 ? idx : SCR.pat;
+      }
+      if (got.what === 'code') {
+        const wrong = scrCodeWrong(got.cleaned);
+        if (wrong) { strange.push(`${file.name} (${wrong})`); continue; }
+        scrPutText(pat, got.cleaned, got, null, 'keep');
+        SCRS.says.set(pat, `Loaded ${file.name}`);
+        applied++;
+      } else if (got.what === 'glsl') {
+        const wrong = window.PFStage.twinCompiles(got.cleaned);
+        if (wrong) { strange.push(`${file.name} (${wrong})`); continue; }
+        scrPutText(pat, got.cleaned, got, null, 'glsl');
+        SCRS.says.set(pat, `GLSL: ${file.name}`);
+        applied++;
+      } else if (got.what === 'wall') {
+        const wrong = window.PFStage.wallCompiles(got.cleaned);
+        if (wrong) { strange.push(`${file.name} (${wrong})`); continue; }
+        scrReplaceSlot(pat, got.pic);
+        SCRS.says.set(pat, `Wall: ${file.name}`);
+        applied++;
+      }
+    }
+    if (applied) {
+      scrRedraw();
+      if (SCRS.pat >= 0) scrEditOpen(SCRS.pat, SCRS.tab);
+      toast(`Loaded ${nOf(applied, 'file')}.`);
+    }
+    if (strange.length && !decks) toast(`Could not load: ${strange.join(', ')}`);
+  }
+
+  function scrWire() {
+    scrLoad();
+    PICS.loadDeck().then((deck) => {
+      SCR.deck = deck;
+      // Upgrade built-in Origin slot if it came from an older saved starter deck without the built-in GLSL twin.
+      const builtOrigin = PICS.builtIn().find((p) => p.name === 'Origin' && p.glsl);
+      if (builtOrigin) {
+        const origSlot = SCR.deck.slots.find((s) => s.pic && s.pic.kind === 'panel' && scrSame(s.label, 'Origin') && !s.pic.glsl);
+        if (origSlot) {
+          origSlot.pic = PICS.tidyPic({ ...origSlot.pic, glsl: builtOrigin.glsl, use: 'code' });
+        }
+      }
+      for (const st of [SCR.big, SCR.mini, SCR.dlg]) if (st) st.want = undefined;
+      scrRender();
+    });
+
+    const mini = $('scr-mini');
+    SCR.mini = { stage: window.PFStage(mini.querySelector('.scr-area')), host: mini.querySelector('.scr-area'), label: mini.querySelector('.scr-label'), want: undefined, err: '' };
+    const dlgPv = $('scrs-preview');
+    SCR.dlg = { stage: window.PFStage(dlgPv.querySelector('.scr-area')), host: dlgPv.querySelector('.scr-area'), label: dlgPv.querySelector('.scr-label'), want: undefined, err: '' };
+
+    // Joining, opening, closing, navigating
+    $('scr-join').addEventListener('click', () => scrJoin(!SCR.on));
+    $('scr-open').addEventListener('click', scrOpen);
+    $('scr-open2').addEventListener('click', scrOpen);
+    $('scrs-open').addEventListener('click', scrOpen);
+    $('scr-close-win').addEventListener('click', scrCloseWin);
+    $('scrs-close-win').addEventListener('click', scrCloseWin);
+    $('scr-setup-open').addEventListener('click', scrSetupOpen);
+    $('scr-setup-open2').addEventListener('click', scrSetupOpen);
+    $('scr-goto-stage').addEventListener('click', () => {
+      const p = scrPanel();
+      setPage('stage');
+      if (p) { S.sel = p.i; S.picked.clear(); S.picked.add(p.i); renderInspector(); }
+    });
+
+    // Inspector & dialog quick JS / GLSL switches
+    $('scr-mode-js').addEventListener('click', () => scrSetMode(SCR.pat, 'js', true));
+    $('scr-mode-glsl').addEventListener('click', () => scrSetMode(SCR.pat, 'glsl', true));
+    $('scrs-cur-js').addEventListener('click', () => scrSetMode(SCR.pat, 'js', true));
+    $('scrs-cur-glsl').addEventListener('click', () => scrSetMode(SCR.pat, 'glsl', true));
+    $('scrs-prev').addEventListener('click', () => scrPreviewPat(SCR.pat - 1));
+    $('scrs-next').addEventListener('click', () => scrPreviewPat(SCR.pat + 1));
+
+    // Dialog open/close (safe backdrop click: dragging out of textareas won't close it!)
+    const dlg = $('scr-setup');
+    $('scrs-close').addEventListener('click', () => dlg.close());
+    let dlgDownBackdrop = false;
+    dlg.addEventListener('pointerdown', (e) => { dlgDownBackdrop = e.target === dlg; });
+    dlg.addEventListener('click', (e) => { if (dlgDownBackdrop && e.target === dlg) dlg.close(); dlgDownBackdrop = false; });
+    dlg.addEventListener('close', () => { scrRest(SCR.dlg); scrEditClose(); });
+
+    // Display settings
+    const setOpt = (patch) => { Object.assign(SCR.set, patch); scrKeep(); scrRender(); };
+    $('scr-res-preset').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (v === 'auto') setOpt({ resMode: 'auto' });
+      else if (v === 'custom') {
+        const w = clamp(Math.round(+$('scr-res-w').value) || SCR.set.resW || 1920, 64, 4096);
+        const h = clamp(Math.round(+$('scr-res-h').value) || SCR.set.resH || 1080, 64, 4096);
+        setOpt({ resMode: 'custom', resW: w, resH: h });
+        $('scr-res-w').focus();
+      } else if (SCR_RES_PRESETS[v]) {
+        const [w, h] = SCR_RES_PRESETS[v];
+        setOpt({ resMode: 'preset', resW: w, resH: h });
+      }
+    });
+    const onCustomRes = () => {
+      const w = Math.round(+$('scr-res-w').value), h = Math.round(+$('scr-res-h').value);
+      if (w >= 64 && w <= 4096 && h >= 64 && h <= 4096) setOpt({ resMode: 'custom', resW: w, resH: h });
+    };
+    $('scr-res-w').addEventListener('input', onCustomRes);
+    $('scr-res-h').addEventListener('input', onCustomRes);
+    $('scr-res-w').addEventListener('change', () => {
+      const w = clamp(Math.round(+$('scr-res-w').value) || 1920, 64, 4096);
+      $('scr-res-w').value = String(w);
+      onCustomRes();
+    });
+    $('scr-res-h').addEventListener('change', () => {
+      const h = clamp(Math.round(+$('scr-res-h').value) || 1080, 64, 4096);
+      $('scr-res-h').value = String(h);
+      onCustomRes();
+    });
+    $('scr-res-swap').addEventListener('click', () => {
+      const w = SCR.set.resH, h = SCR.set.resW;
+      $('scr-res-w').value = String(w);
+      $('scr-res-h').value = String(h);
+      setOpt({ resMode: 'custom', resW: w, resH: h });
+    });
+    for (const deg of [0, 90, 180, 270]) {
+      $(`scr-turn-${deg}`).addEventListener('click', () => setOpt({ turn: deg }));
+    }
+    for (const sc of SCR_SCALES) {
+      $(`scr-scale-${sc}`).addEventListener('click', () => setOpt({ scale: sc }));
+    }
+    $('scr-fit').addEventListener('change', (e) => setOpt({ fit: e.target.value }));
+    $('scr-glsl-fit').addEventListener('change', (e) => setOpt({ glslFit: e.target.value }));
+    $('scr-upright').addEventListener('change', (e) => setOpt({ upright: e.target.value === '1' }));
+    $('scr-hud').addEventListener('change', (e) => setOpt({ hud: e.target.checked }));
+
+    // Batch mode & deck actions
+    $('scrs-all-js').addEventListener('click', () => scrAllMode('js'));
+    $('scrs-all-glsl').addEventListener('click', () => scrAllMode('glsl'));
+    $('scrs-import').addEventListener('click', () => $('scrs-file-multi').click());
+    $('scrs-export').addEventListener('click', scrExportDeck);
+    $('scrs-fetch-all').addEventListener('click', scrFetchAll);
+    $('scrs-file-multi').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length) scrTakeFiles([...e.target.files], null);
+      e.target.value = '';
+    });
+    $('scrs-file-one').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        if (SCRS.fileTarget === 'glsl') { $('scrs-code-glsl').value = text; scrCheckGlsl(); }
+        else { $('scrs-code-js').value = text; scrCheckJs(); }
+      } catch (_) { toast(`Could not read ${file.name}.`); }
+    });
+
+    // Pattern table clicks + drag-and-drop
+    const rows = $('scrs-list').tBodies[0];
+    rows.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr');
+      if (!tr) return;
+      const pat = +tr.dataset.pat;
+      const b = e.target.closest('button');
+      if (b) {
+        if (b.disabled) return;
+        const act = b.dataset.act;
+        if (act === 'mode-js') { scrPreviewPat(pat); scrSetMode(pat, 'js', true); }
+        else if (act === 'mode-glsl') { scrPreviewPat(pat); scrSetMode(pat, 'glsl', true); }
+        else if (act === 'edit') { scrPreviewPat(pat); scrEditOpen(pat); }
+        else if (act === 'prompt') { scrPreviewPat(pat); scrEditOpen(pat, 'prompt'); }
+        else if (act === 'fetch') scrFetch(pat);
+        return;
+      }
+      // Clicking the row previews that pattern immediately!
+      scrPreviewPat(pat);
+    });
+
+    const wrap = $('scrs-list-wrap');
+    const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const clearDrop = () => { wrap.classList.remove('over'); for (const tr of rows.rows) tr.classList.remove('over'); };
+    wrap.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      clearDrop();
+      const tr = e.target instanceof Element ? e.target.closest('tr[data-pat]') : null;
+      (tr || wrap).classList.add('over');
+    });
+    wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) clearDrop(); });
+    wrap.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const tr = e.target instanceof Element ? e.target.closest('tr[data-pat]') : null;
+      clearDrop();
+      scrTakeFiles([...e.dataTransfer.files], tr ? +tr.dataset.pat : null);
+    });
+
+    // Inline editor tabs & controls
+    $('scrs-ed-close').addEventListener('click', scrEditClose);
+    for (const t of ['js', 'glsl', 'prompt', 'wall']) {
+      $(`scrs-tab-btn-${t}`).addEventListener('click', () => scrEditTab(t));
+    }
+
+    // JS tab
+    $('scrs-code-js').addEventListener('input', scrCheckJs);
+    $('scrs-js-paste-btn').addEventListener('click', () => scrPasteFromClipboard($('scrs-code-js'), scrCheckJs));
+    $('scrs-js-file-btn').addEventListener('click', () => { SCRS.fileTarget = 'js'; $('scrs-file-one').click(); });
+    $('scrs-js-copy-btn').addEventListener('click', () => scrCopyText($('scrs-code-js').value, $('scrs-js-copy-btn'), 'JS code copied.'));
+    $('scrs-js-clear-btn').addEventListener('click', () => {
+      if (SCRS.pat < 0) return;
+      scrRemovePart(SCRS.pat, 'js');
+      $('scrs-code-js').value = '';
+      $('scrs-js-clear-btn').disabled = true;
+      scrCheckJs();
+    });
+    $('scrs-from-js').addEventListener('submit', (e) => { e.preventDefault(); scrFromAddress($('scrs-url-js').value, 'js'); });
+    $('scrs-js-apply').addEventListener('click', () => scrApplyJs('js'));
+    $('scrs-js-save-only').addEventListener('click', () => scrApplyJs('keep'));
+
+    // GLSL tab
+    $('scrs-code-glsl').addEventListener('input', scrCheckGlsl);
+    $('scrs-glsl-paste-btn').addEventListener('click', () => scrPasteFromClipboard($('scrs-code-glsl'), scrCheckGlsl));
+    $('scrs-glsl-file-btn').addEventListener('click', () => { SCRS.fileTarget = 'glsl'; $('scrs-file-one').click(); });
+    $('scrs-glsl-copy-btn').addEventListener('click', () => scrCopyText($('scrs-code-glsl').value, $('scrs-glsl-copy-btn'), 'GLSL shader copied.'));
+    $('scrs-glsl-clean-btn').addEventListener('click', () => {
+      const { text } = PICS.unwrapText($('scrs-code-glsl').value);
+      $('scrs-code-glsl').value = window.PFStage.cleanGlslWrapper(text);
+      scrCheckGlsl();
+    });
+    $('scrs-glsl-to-prompt').addEventListener('click', () => scrEditTab('prompt'));
+    $('scrs-glsl-clear-btn').addEventListener('click', () => {
+      if (SCRS.pat < 0) return;
+      scrRemovePart(SCRS.pat, 'glsl');
+      $('scrs-code-glsl').value = '';
+      $('scrs-glsl-clear-btn').disabled = true;
+      scrCheckGlsl();
+    });
+    $('scrs-from-glsl').addEventListener('submit', (e) => { e.preventDefault(); scrFromAddress($('scrs-url-glsl').value, 'glsl'); });
+    $('scrs-glsl-apply').addEventListener('click', () => scrApplyGlsl('glsl'));
+    $('scrs-glsl-save-only').addEventListener('click', () => scrApplyGlsl('keep'));
+
+    // AI Prompt tab
+    $('scrs-pm-convert').addEventListener('click', () => { SCRS.pmMode = 'convert'; scrPromptRefresh(); });
+    $('scrs-pm-new-glsl').addEventListener('click', () => { SCRS.pmMode = 'new-glsl'; scrPromptRefresh(); });
+    $('scrs-pm-new-js').addEventListener('click', () => { SCRS.pmMode = 'new-js'; scrPromptRefresh(); });
+    $('scrs-pm-notes').addEventListener('input', scrPromptRefresh);
+    $('scrs-pm-idea').addEventListener('input', scrPromptRefresh);
+    $('scrs-pm-knobs').addEventListener('input', scrPromptRefresh);
+    $('scrs-pm-copy').addEventListener('click', () => scrCopyText($('scrs-pm-out').value, $('scrs-pm-copy'), 'AI prompt copied — paste it into Claude, ChatGPT, or Gemini.'));
+    $('scrs-pm-paste-reply').addEventListener('click', () => {
+      const dest = SCRS.pmMode === 'new-js' ? 'js' : 'glsl';
+      scrEditTab(dest);
+      $(dest === 'js' ? 'scrs-code-js' : 'scrs-code-glsl').focus();
+    });
+
+    // Wall / Replace tab
+    $('scrs-code-wall').addEventListener('input', scrCheckWall);
+    $('scrs-wall-apply').addEventListener('click', scrApplyWall);
+    $('scrs-wall-black').addEventListener('click', () => {
+      if (SCRS.pat < 0) return;
+      scrReplaceSlot(SCRS.pat, null);
+      SCRS.says.set(SCRS.pat, 'Black');
+      scrRedraw();
+      scrRenderWallPicks();
+    });
+
+    // Background heartbeat + popup close watchdog + FPS readout
+    setInterval(() => {
+      if (SCR.win && SCR.win.closed) {
+        if (SCR.big && SCR.big.stage) SCR.big.stage.close();
+        SCR.win = null; SCR.big = null;
+        for (const pv of [SCR.mini, SCR.dlg]) if (pv && pv.mirror) pv.mirror.hidden = true;
+        scrRender();
+      }
+      scrTick();
+      const now = performance.now();
+      if (now - SCR.fpsAt >= 1000) {
+        SCR.fps = SCR.win && !SCR.win.closed ? SCR.frames * 1000 / (now - SCR.fpsAt) : 60;
+        SCR.frames = 0; SCR.fpsAt = now;
+        scrMetaUpdate();
+      }
+    }, 250);
+    window.addEventListener('pagehide', () => { if (SCR.win && !SCR.win.closed) SCR.win.close(); });
+
+    const paste = (text, pat) => {
+      const got = PICS.readText(text);
+      if (!got) return '';
+      if (got.what === 'deck') scrTakeDeck(got.deck);
+      else { scrPutText(pat == null ? SCR.pat : pat, got.cleaned, got, null, got.what === 'glsl' ? 'glsl' : 'js'); scrRedraw(); }
+      return got.what;
+    };
+    window.pfScreenPanel = {
+      paste, setup: scrSetupOpen, open: scrOpen, setMode: scrSetMode,
+      state: () => ({ on: SCR.on, uid: SCR.uid, id: SCR.id, pat: SCR.pat, knob: SCR.knob.slice(), heard: SCR.heard, refused: SCR.refused, set: { ...SCR.set } }),
+    };
+    scrRender();
+  }
+
   // ── Start ──────────────────────────────────────────────────────────────
   buildScenes();
   wireUndo();
   buildRules();
   buildInspector();
   wire();
+  wireEasing();
+  scrWire();
   resize();
   let lastView = '2d';
   try { lastView = localStorage.getItem('pfe-view') || '2d'; } catch (_) { /* no storage here */ }

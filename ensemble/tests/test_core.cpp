@@ -2435,6 +2435,125 @@ static void testWires() {
 }
 
 // Scenes that keep the node graph's program, their names, and a scene called by a MIDI note.
+// ── A panel on the console link ─────────────────────────────────────────
+// A panel with no address: a screen on the computer the console runs on.
+// Its datagrams come in "dg" lines and the hub's go back the same way.
+static void lineReport(int v, const Report& r) {
+  uint8_t b[REPORT_LEN];
+  char text[64];
+  const size_t n = base64Encode(b, encode(r, b), text);
+  cmd("{\"c\":\"dg\",\"v\":" + std::to_string(v) + ",\"d\":\"" + std::string(text, n) + "\"}");
+}
+// The last STATE the hub wrote for console panel `v`.
+static bool lineState(int v, State* s) {
+  const std::string head = "{\"t\":\"dg\",\"v\":" + std::to_string(v) + ",\"d\":\"";
+  bool got = false;
+  for (const auto& l : lines()) {
+    if (l.compare(0, head.size(), head) != 0) continue;
+    const size_t end = l.find('"', head.size());
+    if (end == std::string::npos) continue;
+    uint8_t b[MAX_PACKET];
+    const long n = base64Decode(l.c_str() + head.size(), end - head.size(), b, sizeof(b));
+    if (n > 0 && decode(b, (size_t)n, s)) got = true;
+  }
+  return got;
+}
+
+static void testLinePanel() {
+  g_test = "a panel on the console link";
+  fresh(2);
+  links("sync", "sync");
+  run(1500);
+  sim->hand(0, 0, 4);
+  run(300);
+  const uint16_t shown = val(0, 0);
+  CHECK(shown != 500);
+  CHECK_EQ(val(1, 0), shown);
+
+  // It joins like any panel: a number, the next place in the row, and what
+  // the ensemble is showing.
+  Report r;
+  const uint8_t uid[6] = {0x02, 0x50, 0x46, 0xC0, 0x00, 0x01};
+  std::memcpy(r.uid, uid, 6);
+  r.flags = RF_BOOT;
+  r.pattern = 0;
+  r.seq = 1;
+  sim->outClear();
+  lineReport(9, r);
+  run(200);
+  CHECK_EQ(sim->conductor().panelCount(), 3);
+  CHECK_EQ(sim->conductor().onlineCount(), 3);
+  const int li = sim->conductor().findPanel(uid);
+  CHECK(li >= 0);
+  CHECK_EQ(sim->conductor().panel(li).id, 3);
+  CHECK(!anyLine("\"c\":\"dg\""));                      // a datagram is not answered as a command is
+  CHECK(anyLine("\"t\":\"p\"", "\"ip\":\"0.0.0.0\""));
+  State s;
+  CHECK(lineState(9, &s));
+  CHECK_EQ(s.panelId, 3);
+  CHECK_EQ(s.knob[0], shown);
+  CHECK(!lineState(8, &s));                             // told by its own number only
+
+  // It follows: a hand at another panel reaches it.
+  r.flags = 0;
+  auto report = [&]() {
+    CHECK(lineState(9, &s));
+    r.seq++;
+    r.ack = s.seq;
+    for (int k = 0; k < KNOBS; k++) r.knob[k] = s.knob[k];
+    if (s.pattern != NO_PATTERN) r.pattern = s.pattern;
+    lineReport(9, r);
+  };
+  report();
+  sim->outClear();
+  sim->hand(0, 0, -6);
+  run(300);
+  CHECK(val(0, 0) != shown);
+  CHECK(lineState(9, &s));
+  CHECK_EQ(s.knob[0], val(0, 0));
+  sim->hand(1, 3, 3);                                   // K4: the pattern
+  run(300);
+  CHECK(lineState(9, &s));
+  CHECK_EQ(s.pattern, 1);
+
+  // And it leads: its own knob, turned, moves the others.
+  report();
+  r.seq++;
+  r.knob[1] = 777;
+  r.touch[1]++;
+  lineReport(9, r);
+  run(300);
+  CHECK_EQ(val(0, 1), 777);
+  CHECK_EQ(val(1, 1), 777);
+  CHECK_EQ(sim->conductor().panel(li).hands, 1);
+
+  // The console can set it, as any panel.
+  sim->outClear();
+  cmd("{\"c\":\"set\",\"to\":\"#3\",\"kn\":2,\"v\":123}");
+  run(200);
+  CHECK(lineState(9, &s));
+  CHECK_EQ(s.knob[2], 123);
+  CHECK_EQ(val(0, 2), 500);                             // to one panel it stays on that panel
+
+  // Lines that are not a datagram do nothing.
+  const uint32_t bad = sim->conductor().stats().bad;
+  cmd("{\"c\":\"dg\",\"v\":0,\"d\":\"AAAA\"}");
+  cmd("{\"c\":\"dg\",\"v\":9,\"d\":\"not base64\"}");
+  cmd("{\"c\":\"dg\",\"v\":9}");
+  cmd("{\"c\":\"dg\",\"v\":70000,\"d\":\"AAAA\"}");
+  CHECK_EQ(sim->conductor().panelCount(), 3);
+  cmd("{\"c\":\"dg\",\"v\":9,\"d\":\"AAAA\"}");         // base64, but not PFE/1
+  CHECK_EQ(sim->conductor().stats().bad, bad + 1);
+
+  // Silent, it is lost like any panel, and the others carry on.
+  run(PANEL_TIMEOUT_MS + 1500);
+  CHECK_EQ(sim->conductor().onlineCount(), 2);
+  CHECK(!sim->conductor().panel(li).online);
+  sim->outClear();
+  run(2000);
+  CHECK(!lineState(9, &s));                             // nothing is said to a panel that is away
+}
+
 static void testSceneNodes() {
   g_test = "scene nodes";
   fresh(4);
@@ -2789,6 +2908,7 @@ int main() {
   testSolo();
   testGraph();
   testWires();
+  testLinePanel();
   testSceneNodes();
   std::printf("%s  %d checks, %d failed\n", g_failed ? "FAIL" : "PASS", g_checks, g_failed);
   return g_failed ? 1 : 0;

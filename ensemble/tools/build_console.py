@@ -2,8 +2,10 @@
 """Pack the console into one file, for the places that need it that way.
 
 The console is five files in ensemble/console/ (index.html, app.js, pfs.js,
-graph.js and the generated pfe_sim.wasm.js) and opens straight from disk. Two readers want a
-single file instead:
+graph.js and the generated pfe_sim.wasm.js) and three it shares with
+ensemble/screen/ (deck.js, store.js, stage.js: the pictures a screen on this
+computer draws). It opens straight from disk. Two readers want a single file
+instead:
 
   the hub      serves the page from its own flash at http://192.168.66.1/ :
                ensemble/hub/src/console_page.h, the page gzipped as a C array.
@@ -36,8 +38,8 @@ def single_page(hub: bool) -> str:
         return "<script>\n" + code.replace("</script", "<\\/script") + "</script>"
 
     html, count = SCRIPT.subn(inline, html)
-    if count != 4:
-        raise SystemExit(f"expected four <script src> tags in index.html, found {count}")
+    if count != 7:
+        raise SystemExit(f"expected seven <script src> tags in index.html, found {count}")
     if hub:
         # The page looks for this to know the hub itself is serving it, and
         # then opens the hub's WebSocket instead of starting the demo.

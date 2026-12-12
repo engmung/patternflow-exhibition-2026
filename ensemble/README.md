@@ -123,7 +123,7 @@ On the **Patterns** page, paste the link of a deck or of single patterns from th
 On the **Stage** page:
 
 1. **Show all marks** puts a coloured shape on every panel and on its tile on the map. Drag each tile to where its panel hangs.
-2. Under **When a knob turns**, pick Solo, Sync or Ripple for each knob and for the pattern. **Ripple** below sets how fast a wave travels and how softly a value arrives.
+2. Under **When a knob turns**, pick Solo, Sync or Ripple for all four knobs at once in the top row, or for each knob and for the pattern. **Ripple** below sets how fast a wave travels and how softly a value arrives.
 3. **K4** is either a fourth knob or the knob that steps through patterns, three clicks a pattern.
 4. To join panels, drag from one to another with the right button, or select some and press F. **Only along wires** then keeps a turn to the panels its wires reach.
 
@@ -161,6 +161,27 @@ The **Nodes** page wires MIDI to the panels, in the manner of Blender's geometry
 ### Shows
 
 Select panels, press **● Record**, play, and stop. Each selected panel gets what it did as a show of its own and loops it. A panel playing a show stands outside the ensemble until the show is stopped. The **Shows** page keeps recordings and edits them: cut a stretch, change its length, swap or invert knobs.
+
+### This computer as a screen
+
+A large screen on the console's computer can be one of the panels. On the **Setup** page, press **Add this computer**. The hub gives it a number and a place on the map, and from then on it is a panel like the others: it follows a knob turned on any panel by the same rules, it is in scenes, the node graph reaches it, and it has a MIDI channel of its own. Select it on the Stage page and press **Open the screen** for its window, then drag that window to the large display and press F.
+
+It draws the pattern of its number in the browser and finds what to draw by the pattern's name. **Set it up** opens the screen's own window in the console, which also opens with the screen's window. There each pattern has a row:
+
+- **Paste** takes the pattern's JavaScript, which the screen runs as a panel runs it and shows enlarged, or the shader that Pattern Lab's Graphic Export runs for the pattern. A shader is drawn at the screen's own resolution: it is written to the same contract as in Pattern Lab (GLSL ES 3.00, `mainImage`, an optional `mainState`, the knobs as `uKnob`, the colour ramp as `ramp()`), so one made there runs here unchanged. A pattern can have both, and its row says which one is drawn. The field also takes a community pattern's link or the address of a file on the web, and a deck file from [`tools/screen_deck.py`](tools/screen_deck.py) pasted whole.
+- **From the community** gets the code of a pattern that came from the community into the console's set. It needs the community site to give out a pattern's JavaScript, which it does not yet: until then it says so.
+- **Drawn with** chooses between the pattern's shader and its code, or puts another picture in its place on this screen only, a shader made for a wall for instance, and offers the way back.
+
+Above the rows, how the picture sits on the display. The picture always fills the window, turned or not:
+
+- **Rotation** turns the whole picture by 90, 180 or 270 degrees, for a display that is mounted on its side. A quarter turn swaps the picture's sides first, so it still fills the display.
+- **Shader resolution** is how many pixels a shader draws: the window's own (Auto, with a render scale) or a chosen count such as Full HD's. The shape is always the display's.
+- **JS pattern fit** shows a pattern's code in whole pixels, as large as fits, cropped to fill, or stretched to fill. A pattern of 2 : 1 turned a quarter on a wide display fills its height only, unless it is cropped or stretched.
+- **GLSL framing** lets a shader fill the whole picture or keep the panel's shape.
+
+A pattern that writes values with `setValue()` is coloured by its `// @ramp` line, as in Pattern Lab, and grey without one. A value from another panel is eased into over the Glide time, as on a panel; **Easing** on the Setup page switches that off for every panel and the screen.
+
+In its window, ← → step the pattern and 1 to 4 then ↑ ↓ turn a knob, as a hand on a panel would. This was tried in the demo on 12 December 2026 and not yet on a hub or an LED wall. The hub needs firmware built on or after that day. The two pages in [`screen/`](screen/) are the earlier way, which hears the hub's MIDI and needs no change to the hub.
 
 ## With Ableton Live
 
@@ -206,6 +227,8 @@ A panel's number is its MIDI channel. [`core/pfe_midi.h`](core/pfe_midi.h) is th
 - **A node graph's drawing lives in one browser.** Another browser can run the hub's graph and cannot show it. Export the drawing to move it.
 - **Installing patterns is slow.** Each file is one request, sent in pieces over USB serial and on over Wi-Fi. It gets there, and it takes a while.
 - **Only Chrome and Edge.** The USB console needs Web Serial.
+- **A screen shows only the patterns it has pictures for.** Until the community site gives out a pattern's JavaScript, a pattern's code is pasted in, or fetched into a deck file by `tools/screen_deck.py`. Without a picture the screen is black for that pattern.
+- **One console is the screen.** Two tabs on one hub, both with this computer added, would speak as the same panel.
 - **Windows is what it was run on.** The USB jack on macOS has not been tried, and `tools/panels.py --hub-wifi` moves the computer's Wi-Fi with Windows commands.
 - **A computer that goes to sleep can lose the hub's USB port.** Plug the cable in again or restart the hub. Keep the exhibition computer awake.
 
@@ -219,10 +242,11 @@ The Korean notes list, by date, what was checked on hardware and what was only c
 | [`hub/`](hub/) | The hub firmware. `src/main.cpp` joins Wi-Fi, UDP, serial, the web page and flash to `core/` |
 | [`panel/`](panel/) | The panel feature, its bundle, and `install.py` |
 | [`console/`](console/) | The console. `pfe_sim.wasm.js` is the demo, built from `core/` |
+| [`screen/`](screen/) | What draws a pattern on a large screen (`stage.js`, `store.js`, `deck.js`, which the console uses for this computer as a screen), and two pages that do it from the hub's MIDI alone. Not yet on an LED wall |
 | [`examples/`](examples/) | The Live set from Seoul Design Festival, and the decks |
 | [`media/`](media/) | The photo from the festival |
 | [`tests/`](tests/) | The PC tests |
-| [`tools/`](tools/) | `panels.py` for many panels over Wi-Fi, `build_wasm.py`, `build_console.py` |
+| [`tools/`](tools/) | `panels.py` for many panels over Wi-Fi, `screen_deck.py` for the screen's deck, `build_wasm.py`, `build_console.py` |
 | [`PROTOCOL.md`](PROTOCOL.md) | The bytes between panel and hub, the lines between hub and console |
 
 ## Tests

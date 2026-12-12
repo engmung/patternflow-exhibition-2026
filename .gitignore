@@ -20,6 +20,9 @@
 /pack-*/
 /pattern-backup/
 /panels.txt
+# Decks for the screen (ensemble/tools/screen_deck.py, or saved from its control
+# page). They hold other people's patterns and one panel's own list.
+*.deck.json
 
 # ── everywhere ──────────────────────────────────────────────────────────
 # Temporary secret handed between steps - never commit.

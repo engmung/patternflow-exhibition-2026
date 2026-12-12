@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patternflow Ensemble · Screen control</title>
+<!--
+  Patternflow Ensemble - the control page of the large screen.
+  The deck the screen shows, and its settings. The picture itself is
+  index.html, another page of this browser, which this one reaches through
+  store.js. Open both from the same folder, in Chrome or Edge.
+  License: MIT
+-->
+<style>
+:root {
+  --ink: #EDE7DB; --muted: #A39B8A; --faint: #7A7364; --rule: #2B2721; --bg: #0C0B0A; --panel: #131110; --raise: #1C1916;
+  --led: #FF5C2E; --bad: #FF7A55; --ok: #57B87F;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); }
+[hidden] { display: none !important; }
+button, select { font: inherit; color: var(--ink); background: var(--raise); border: 1px solid var(--rule); border-radius: 6px; padding: 5px 10px; min-width: 0; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--faint); }
+button:disabled { color: var(--faint); cursor: default; }
+button.go { background: var(--led); border-color: var(--led); color: #1A1814; font-weight: 600; }
+h1, h2 { margin: 0; font-size: 14px; font-weight: 600; }
+h2 { color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+p { margin: 0; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.grow { flex: 1; }
+
+header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--bg); z-index: 2; }
+header h1 { display: flex; align-items: center; gap: 8px; }
+header h1 i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+header h1 i.on { background: var(--ok); }
+header h1 i.beat { background: var(--led); }
+#link { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; padding: 20px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } aside { order: -1; position: static !important; } }
+
+#deck .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+#deck-name { color: var(--muted); }
+.lead { color: var(--muted); margin: 0 0 12px; max-width: 70ch; }
+#ask, #toast { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
+#ask { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-color: var(--led); }
+#ask-text { flex: 1; min-width: 200px; }
+#ask-buttons { display: flex; gap: 8px; }
+#toast { color: var(--bad); }
+
+#slots { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); min-height: 96px; }
+#slots.over { border-color: var(--led); }
+#slots .none { padding: 28px 16px; color: var(--faint); text-align: center; }
+.slot { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(120px, 230px) auto; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; border-top: 1px solid var(--rule); }
+.slot:first-child { border-top: 0; }
+.slot.over { background: color-mix(in srgb, var(--led) 14%, transparent); }
+.slot .num { font-family: var(--mono); font-weight: 600; padding: 6px 0; text-align: center; color: var(--muted); }
+.slot.now .num { background: var(--led); border-color: var(--led); color: #1A1814; }
+.slot .what { min-width: 0; }
+.slot .what b, .slot .what small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .what b { font-weight: 600; }
+.slot .what small { color: var(--faint); font-size: 12px; }
+.slot.empty .what b { color: var(--faint); font-weight: 400; }
+.slot select { width: 100%; }
+.slot .acts { display: flex; gap: 4px; }
+.slot .acts button { padding: 5px 8px; font-family: var(--mono); }
+
+aside { position: sticky; top: 62px; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); }
+#preview { position: relative; overflow: hidden; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+#err { color: var(--bad); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+aside h2 { margin: 8px 0 0; padding-top: 12px; border-top: 1px solid var(--rule); }
+aside p { color: var(--muted); }
+aside label { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 8px; color: var(--muted); }
+aside label.check { display: flex; gap: 8px; }
+.row { display: flex; align-items: center; gap: 8px; }
+.row b { font-family: var(--mono); font-weight: 600; }
+.row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.knob { display: grid; grid-template-columns: 22px 1fr 34px; align-items: center; gap: 8px; }
+.knob b { font-family: var(--mono); font-weight: 600; color: var(--faint); }
+.knob.pick b { color: var(--led); }
+.knob output { font-family: var(--mono); font-size: 12px; text-align: right; }
+.knob small { grid-column: 2 / 4; color: var(--faint); font-size: 12px; margin: -4px 0 4px; }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--led); }
+.ease { display: grid; grid-template-columns: 1fr 54px; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1><i id="led"></i>Patternflow Ensemble · Screen</h1>
+  <span id="link">Looking for the screen.</span>
+  <button id="open" class="go">Open the screen</button>
+</header>
+
+<main>
+  <section id="deck">
+    <div class="bar">
+      <h2>Deck</h2><span id="deck-name"></span><span class="grow"></span>
+      <button id="add">Add pictures…</button>
+      <button id="load">Load a deck…</button>
+      <button id="savefile">Save the deck…</button>
+      <button id="starter">Starter deck</button>
+      <button id="undo" disabled>Undo</button>
+    </div>
+    <p class="lead">Slot 1 is on the screen while the panel is on its first pattern, slot 2 on its second. Drop a pattern (.js) or a shader (.glsl) on the list to add it, or on a slot to put it there.</p>
+    <div id="ask" hidden><span id="ask-text"></span><span id="ask-buttons"></span></div>
+    <p id="toast" hidden></p>
+    <ol id="slots"></ol>
+  </section>
+
+  <aside>
+    <div id="preview"></div>
+    <p id="err" hidden></p>
+    <div class="row"><b id="pat-n">1</b><span id="pat-name"></span><button id="prev" aria-label="Previous pattern">‹</button><button id="next" aria-label="Next pattern">›</button></div>
+    <div id="knobs"></div>
+
+    <h2>Remote</h2>
+    <p id="midi-state">Open the screen to hear the panels.</p>
+    <label>MIDI input <select id="in"></select></label>
+    <label>Follow <select id="listen"></select></label>
+    <p id="heard" class="mono">Nothing heard yet.</p>
+
+    <h2>Picture</h2>
+    <label>Easing <span class="ease"><input id="smooth" type="range" min="0" max="400" step="10"><output id="smooth-v" class="mono"></output></span></label>
+    <label>Panel patterns <select id="fit"><option value="contain">Whole, in whole pixels</option><option value="cover">Fill, cropped</option><option value="stretch">Stretch</option></select></label>
+    <label>Tall patterns <select id="upright"><option value="1">Standing up</option><option value="0">On their side, to fill a wide screen</option></select></label>
+    <label class="check"><input id="names" type="checkbox"> Show a pattern's name when it changes</label>
+  </aside>
+</main>
+
+<input id="files" type="file" multiple hidden accept=".js,.mjs,.txt,.glsl,.frag,.fs,.json">
+<input id="one" type="file" hidden accept=".js,.mjs,.txt,.glsl,.frag,.fs">
+<input id="deckfile" type="file" hidden accept=".json">
+
+<script src="deck.js"></script>
+<script src="store.js"></script>
+<script src="stage.js"></script>
+<script src="control.js"></script>
+</body>
+</html>

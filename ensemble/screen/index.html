@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patternflow Ensemble · Screen</title>
+<!--
+  Patternflow Ensemble - a large screen that follows the panels.
+  This page is the picture. Put it on the large screen and press F.
+  The deck and the settings are on control.html (press C).
+  Open it in Chrome or Edge on the computer the hub is plugged into.
+  License: MIT
+-->
+<style>
+:root {
+  --ink: #EDE7DB; --muted: #A39B8A; --rule: #2B2721; --led: #FF5C2E; --bad: #FF7A55;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
+}
+html, body { margin: 0; height: 100%; background: #000; color: var(--ink); font: 14px/1.45 var(--sans); overflow: hidden; }
+body.idle { cursor: none; }
+[hidden] { display: none !important; }
+#stage { position: fixed; inset: 0; overflow: hidden; }
+
+#name, #hint, #err { position: fixed; pointer-events: none; font-family: var(--mono); }
+#name { left: 24px; bottom: 20px; font-size: 15px; letter-spacing: .02em; text-shadow: 0 0 6px #000, 0 0 2px #000; opacity: 0; transition: opacity .6s; }
+#name.on { opacity: .92; transition: opacity .12s; }
+#hint { right: 24px; bottom: 20px; font-size: 13px; color: var(--muted); text-shadow: 0 0 6px #000; opacity: 0; transition: opacity .8s; }
+#hint.on { opacity: 1; }
+#err { left: 24px; top: 20px; max-width: 70vw; white-space: pre-wrap; color: var(--bad); font-size: 13px; text-shadow: 0 0 6px #000; }
+
+#gate { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px 10px 16px; background: #131110; border: 1px solid var(--rule); border-radius: 10px; color: var(--muted); }
+#gate button { font: inherit; font-weight: 600; color: #1A1814; background: var(--led); border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="name"></div>
+<div id="hint">F full screen · C control page</div>
+<div id="err" hidden></div>
+<div id="gate" hidden>The screen follows the panels through MIDI. <button id="allow">Allow MIDI</button></div>
+
+<script src="deck.js"></script>
+<script src="store.js"></script>
+<script src="stage.js"></script>
+<script src="screen.js"></script>
+</body>
+</html>
