@@ -1,5 +1,15 @@
 # Patternflow Ensemble · performance kit
 
+## Project editor
+
+[Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [Open After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain)
+
+For an offline computer, download **[Ensemble-Portable.zip](Ensemble-Portable.zip)**, extract the entire folder and open **Ensemble/Open Ensemble.html**. The files in [examples](app/public/examples) are portable and editable. Choose **Share → Export** to carry your own work to another computer. The browser library stays on the current device.
+
+For a first rehearsal, start in Demo. Select Christmas Eve and press Play. The footer begins on Local only. To use the actual panel, connect its hub in Panels and choose the panel in that footer menu. Visit **Nodes → Connections** to learn inputs and **Create → Create with AI** to test a generated response privately. Save to keep the results. See the [operator guide](app/public/START%20HERE.txt), [development notes](app/README.md), [AI workshop](app/docs/visual-workshop.md) and [interchange example](app/public/authoring/example.json).
+
+## Frozen Christmas performance kit
+
 **For the Christmas performance, download [Christmas-Live.zip](Christmas-Live.zip).** Use the download button on the file page. Extract the entire archive to a local folder. Open **Ensemble Studio/index.html** in desktop Chrome. Keep the Audio, Studio, Sound and Core folders together. No account, development tools, Ableton or internet connection are needed to play the music.
 
 1. Keep the room output low for your sound check. Close other consoles using the same serial port. Choose **USB** and select your existing Ensemble hub. For a rehearsal without hardware choose **Demo**.

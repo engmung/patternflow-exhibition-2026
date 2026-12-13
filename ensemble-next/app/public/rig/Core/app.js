@@ -7431,7 +7431,7 @@
   function initWorkspaces() {
     const shared={state:()=>S,go:setPage,toast,isScreen,send,panels:patPanels,
       connected:()=>!!(S.connected&&!LINK.lost&&!S.quiet)};
-    midi=window.PFMidiDesk($('midi-page'),{...shared,graph:()=>NG.hub,power:ngPower});
+    midi=window.PFMidiDesk($('midi-page'),{...shared,graph:()=>NG.hub});
     overview=window.PFEnsemble({...shared,solo:isSolo,graph:()=>NG.hub,issues:()=>S.hub?hubTrouble():[],
       control:(p,kn,v)=>send({c:'set',to:p.uid,kn,v}),
       identify:p=>send({c:'identify',uid:p.uid,on:!p.idf}),

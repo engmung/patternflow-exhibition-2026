@@ -37,6 +37,10 @@ Use short loops with literal integer bounds and positive increments. Test at the
 
 ## AI workshop
 
+Start with [Glass Harbor, a complete JSON example](../public/authoring/example.json). Use **Open JSON** to load it. The three scenes last 8, 10 and 8 bars. K2 changes the size of the rings and the room reverb. K3 warms the colors and softens the tone. K4 brings up the bells and brightens the glints.
+
+For tools that support structured output, use the [Draft 2020-12 JSON Schema](../public/authoring/ai.schema.json). The schema checks field names, ranges, the number of slots in each scene and the number of scene snapshots. Ensemble also checks track references and unique IDs against the project, renders the loops and compiles the shader on your GPU. Run **Validate & preview** before applying a draft.
+
 The workshop communicates with an external assistant through text that you choose to copy. It never sends the request automatically. **Review request and schema** shows the exact text, including any source code you opted to share. The generated request includes track and scene names and routing information. Audio samples stay local.
 
 1. Start with **Try Lantern Ferry** for three connected scenes and a moonlit lake, or **Try Lumen Weave** for a visual-only change.

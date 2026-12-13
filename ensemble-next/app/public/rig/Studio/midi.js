@@ -5,10 +5,10 @@ window.PFMidiDesk = function PFMidiDesk(host, io) {
   // claim Nodes' monitor, forward MIDI, or request port access on startup.
   host.innerHTML = `
     <section class="md-head">
-      <h2>MIDI</h2><span id="md-link"></span>
+      <h2>MIDI monitor</h2><span id="md-link"></span>
       <div class="md-flex"></div>
       <button type="button" id="md-stage" class="bare">Map ↗</button>
-      <button type="button" id="md-nodes" class="outline">Open Nodes ↗</button>
+      <button type="button" id="md-nodes" class="outline">Edit hub graph ↗</button>
     </section>
     <div class="md-layout">
       <div class="md-left">

@@ -27,6 +27,35 @@ const {getVisuals,validateVisual,examples,readResponse,buildCandidate,cleanProje
 const original=sandbox.PFLibrary.clean(sandbox.PFVoices.after())
 const project={sound:original,visual:getVisuals()[0],bindings:[]}
 
+test('published Glass Harbor example builds a playable project with the documented mappings',async()=>{
+  const authoring=file=>readFileSync(new URL('../public/authoring/'+file,import.meta.url),'utf8')
+  const schema=JSON.parse(authoring('ai.schema.json'))
+  assert.equal(schema.$schema,'https://json-schema.org/draft/2020-12/schema')
+  const raw=readResponse(authoring('example.json'))
+  const draft=await buildCandidate(raw,project)
+  const assembled=cleanProject({...project,...draft})
+  assert.equal(assembled.name,'Glass Harbor')
+  assert.equal(assembled.visual.glsl,raw.visual.glsl)
+  assert.equal(assembled.sound.tracks.length,4)
+  assert.deepEqual(Array.from(assembled.sound.scenes,s=>s.bars),[8,10,8])
+  assert.equal(assembled.sound.scenes[0].clips[3],null)
+  for(const [i,scene] of assembled.sound.scenes.entries()) {
+    for(const [j,clip] of scene.clips.entries()) if(clip) {
+      const pcm=Buffer.from(clip.src.split(',')[1],'base64')
+      assert.equal(pcm.toString('ascii',0,4),'RIFF')
+      assert.equal(pcm.toString('ascii',8,12),'WAVE')
+      assert.ok(pcm.subarray(44).some(byte=>byte!==0))
+      assert.deepEqual(Array.from(clip.seq.steps),Array.from(raw.sound.scenes[i].clips[j].steps))
+    }
+  }
+  const destinations=new Map(assembled.bindings.map(b=>[b.target,b]))
+  assert.equal(destinations.size,11)
+  assert.equal(destinations.get('room').source,'k2')
+  assert.ok(destinations.get('tone').min>destinations.get('tone').max)
+  assert.equal(destinations.get('track:chime').source,'k4')
+  assert.equal(project.sound,original)
+})
+
 test('gallery preserves Aurora, single-pass works and existing art is deduplicated',()=>{
   const all=getVisuals()
   assert.equal(all.length,3)

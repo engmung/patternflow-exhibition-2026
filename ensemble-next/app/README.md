@@ -1,0 +1,25 @@
+# Patternflow Ensemble
+
+[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain) · [Operator guide](public/START%20HERE.txt)
+
+Ensemble is a browser-based performance workspace for connected LED panels, MIDI, generative visuals and live loops. Chrome or Edge on a desktop is the primary target. The separate device console starts in simulation. Each project can run without a serial device or an external DAW.
+
+### Working locally
+
+Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. For the served production build, run `npm run preview`. The production build creates the offline web cache, icons, audio test helpers and the self-contained launcher. `npm run dev` starts the editor without the production service worker or Soundcheck bundle. Rebuild example projects with `node scripts/examples.mjs` using the adjacent frozen concert kit.
+
+The portable distribution is the entire dist folder, including the runtime and both example files. Open **Open Ensemble.html** in the extracted folder. For web hosting, publish dist under HTTPS. Only the portable edition needs kits.js, portable.js and Open Ensemble.html. Serve all files with their original names. Keep the trailing slash in the site URL. A new service worker activates after windows using the previous version close.
+
+### App boundaries
+
+- Project state is validated independently of the active rig. The archive format and browser persistence are described in [Project format](docs/project-format.md).
+- Physical commands use the existing hub protocol. The console runs in an embedded document. Its parent communicates through a dedicated MessageChannel. Presets, imports and external links cannot grant a device permission or install a firmware image.
+- Hub graphs compile to existing device instructions. Computer mappings use the same data as Learn. The source clock is Web Audio or the existing Live beat CC. The mixer, sequencer and graphics do not require network services.
+- The public [AI interchange schema](public/authoring/ai.schema.json), [example](public/authoring/example.json) and [workshop guide](docs/visual-workshop.md) support external generators. The app does not send a prompt to a model.
+- Share creates a link to a public direct HTTPS asset you host. The host must allow cross-origin reads. Keep a downloaded file as the fallback. Browser storage, installation and offline caches are per origin, profile and device.
+
+### Release checks
+
+Run the Node suite and TypeScript build. Run [Soundcheck](https://engmung.github.io/patternflow-exhibition-2026/Soundcheck.html) in the target browser, then test a local export and reopen. Test the intended physical USB device, network, screen and speakers before a show. Automated 8-hour transport and 24-panel checks use simulated time and hardware. They do not measure device latency or thermal behavior.
+
+Code MIT. Documentation and original media CC BY-SA 4.0. Preserve the original project credit and asset-specific terms when sharing remixes.

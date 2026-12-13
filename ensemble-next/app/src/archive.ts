@@ -138,8 +138,9 @@ export async function decode({head,assets}:Snapshot){
    clip.src=sources.get(key);delete clip.path;delete clip.mime
   }
  }
- const files=Object.keys(index).filter(k=>/^panels\/(patterns|shows)\//.test(k)).map(k=>({name:k.split('/')[2],bytes:get(k)}))
- const cover=index['artwork/cover.webp']?get('artwork/cover.webp'):undefined
+ // Own small assets independently so a single sidecar cannot retain the whole ZIP buffer.
+ const files=Object.keys(index).filter(k=>/^panels\/(patterns|shows)\//.test(k)).map(k=>({name:k.split('/')[2],bytes:new Uint8Array(get(k))}))
+ const cover=index['artwork/cover.webp']?new Uint8Array(get('artwork/cover.webp')):undefined
  return {...p,visual,sound,graph,bindings,layout,scenes,files,cover}
 }
 

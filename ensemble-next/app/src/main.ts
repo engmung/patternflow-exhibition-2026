@@ -53,7 +53,7 @@ async function busy(title:string,fn:any){
 let current='home',lastCreate='visual',lastPanel='panels',lastNode='nodes'
 let p:any=blank(),localId='',rev=0,dirty=false,untitled=true,statusText='Save',saveTimer=0
 let past:any[]=[],future:any[]=[],snapshot=copy(p),lastEdit=-Infinity
-let generation=0,cleanup:any,update:any,screen:any,win:Window,screenRaf=0
+let cleanup:any,update:any,screen:any,win:Window
 let playingScene=0,locked=false
 let port:MessagePort,ready=false
 const send=(data:any)=>port?.postMessage(data)
@@ -235,10 +235,11 @@ function share(){
   try{await navigator.clipboard.writeText(app.href)}catch{out.focus();out.select()}
  })
  const hosted=location.protocol==='https:'&&!['localhost','127.0.0.1'].includes(location.hostname)
+ const exampleLink=['Christmas Eve','After Rain'].includes(p.name)?new URL(p.name==='Christmas Eve'?'#christmas':'#rain',hosted?new URL('./',location.href):'https://engmung.github.io/patternflow-exhibition-2026/'):null
  modal('Share '+p.name,note('The portable file includes sound, visuals, mappings and attached panel assets. Your device assignments stay here.'),
-  button('Export .pfensemble ↓',exportProject,'mint'),el('hr'),...(hosted?[el('h3','','Link to your hosted file'),
+  button('Export .pfensemble ↓',exportProject,'mint'),...(exampleLink?[button('Copy original example link',async()=>{try{await navigator.clipboard.writeText(exampleLink.href);close();notify('Example link copied. Your edits are only in the exported file.')}catch{out.hidden=false;out.value=exampleLink.href;body.append(out);out.select()}})]:[]),el('hr'),...(hosted?[el('h3','','Link to your hosted file'),
   note('Upload the file to a public HTTPS host that allows cross-origin downloads, then paste the direct address here. No upload is made by Ensemble.'),url,link,out]:
-  [el('h3','','Portable edition'),note('Send the exported file. In Ensemble, choose Open file or drop the file on Home. Open links and app installation require an HTTPS deployment.')]))
+  [el('h3','','Portable edition'),note('Send the exported file. In Ensemble, choose Open file or drop the file on Home. Open the web edition to install the app or create a link.')]))
 }
 $('share').onclick=share
 function exportProject(){
@@ -457,7 +458,7 @@ function openScreen(){
   const now=performance.now()
   if(document.hidden)ctrl.tick(now)
   try{screen?.frame(now,ctrl.visual,ctrl.pulses(now))}catch(e){notify(msg(e));screen?.destroy();screen=null}
-  screenRaf=win.requestAnimationFrame(render)
+  win.requestAnimationFrame(render)
  }
  render();notify('Screen open · F full screen · V journey · T scene link · X stop')
 }
@@ -531,7 +532,7 @@ function go(name:string,fromRig=false){
  if(locked)return notify('Unlock Perform to switch workspaces.')
  if(!name)return
  if(untitled&&['visual','sound','assets','perform','links','ai'].includes(name)){untitled=false;statusText='Save'}
- generation++;cleanup?.();cleanup=null;update=null;page.replaceChildren();page.scrollTop=0
+ cleanup?.();cleanup=null;update=null;page.replaceChildren();page.scrollTop=0
  current=name
  const top=group(name)
  if(top==='visual')lastCreate=name;if(top==='panels')lastPanel=name;if(top==='nodes')lastNode=name
@@ -629,6 +630,12 @@ function tick(now:number){
  if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
+ if(location.hash==='#christmas'||location.hash==='#rain'){
+  const name=location.hash==='#christmas'?'Christmas Eve':'After Rain'
+  if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))
+  else example(name)
+  return
+ }
  const addr=new URLSearchParams(location.hash.slice(1)).get('open')
  if(!addr)return
  attempt(()=>{
