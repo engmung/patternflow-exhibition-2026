@@ -51,6 +51,9 @@
   ];
   const carolColor = [890,530,410,0,745,0,0,0,0,880,630];
   const pulseDepth = [.47,.28,.44,0,.36,0,0,0,0,.35,0];
+  // For neutral strips the macro field selects a section. The fixed pedal
+  // has no macro. A value of 0.5 always recovers the printed balance.
+  const orbitRanges = [[-18,6.5],[-6,1.7],[-24,7],[-17,6.5]];
 
   function bend(k, i, below, above) {
     const h = HOME[i], x = k[i];
@@ -114,9 +117,10 @@
       this.nodes = [];
       this.osc = [];
       this.carol = profile === 'carol';
+      this.orbit = profile === 'orbit';
       this.pulses = [];
       this.targets = new WeakMap();
-      this.knobs = HOME.slice();
+      this.knobs = this.orbit ? [.5,.5,.5,.5] : HOME.slice();
       this.mix = { master:-3, mono:true, room:.35, echo:.25, tone:.5, drive:.2 };
       this.initial = true;
       this.dead = false;
@@ -216,6 +220,10 @@
         input:this.gain(), fader:this.gain(), room:this.gain(), echo:this.gain()
       };
       let n = eq[role] ? this.contour(s.input,...eq[role]) : s.input;
+      if(this.orbit && role<0 && (s.macro===0 || s.macro===1)){
+        s.stopColor=n=this.filter(n,'highshelf',s.macro===0?1000:530);
+        s.stopFilter=n=this.filter(n,'lowpass',6000);
+      }
       // Soften the pitched overtones in the long mallet sustain. Keep the
       // attack on the unpitched percussion and the base note intact.
       if(this.carol && role===0)n=this.filter(n,'peaking',1476,-4.6,6);
@@ -261,7 +269,7 @@
           s.amount=dance||bells;
           s.fader.connect(s.accent).connect(dance?this.danceIn:this.bellsIn);
         }
-      } else if (role === 8) {
+      } else if (role === 8 && !this.orbit) {
         const tick = this.delay(s.echo, this.beat / 4);
         const band = this.filter(this.filter(tick,'highpass',460),'lowpass',4600);
         s.reply = this.gain();
@@ -297,6 +305,13 @@
         tap(bells,1.25,.54,3800,this.bellsWet);
         tap(bells,1.5,.26,2900,this.bellsWet);
         tap(m,.75,.32,3250,this.echoWet);
+      }else if(this.orbit){
+        // One dotted eighth and two softer replies, with a progressively
+        // darker spectrum. No recirculation even at maximum travel.
+        for(const [beats,cutoff,level] of [[.75,3100,.51],[1.5,2050,.28]]){
+          const d=this.delay(m,beats*this.beat);
+          this.filter(d,'lowpass',cutoff).connect(this.gain(level)).connect(this.echoWet);
+        }
       }else m.connect(this.feedback).connect(echo);
       this.shape(m.connect(this.gain(.25)),kit).connect(this.echoWet).connect(this.sum);
 
@@ -401,11 +416,20 @@
       const k = this.knobs, m = this.mix, anySolo = this.strips.some(s => s.solo);
       for (const s of this.strips) {
         const r = s.role, map = (this.carol?carolRanges:ranges)[r];
-        const delta = map ? bend(k,...map) : r < 0 && s.macro>=0 ? bend(k,s.macro,-6,2.5) : 0;
+        let delta = map ? bend(k,...map) : r < 0 && s.macro>=0 ? bend(k,s.macro,-6,2.5) : 0;
+        if(this.orbit && r<0 && s.macro>=0){
+          const u=2*k[s.macro]-1;
+          delta=Math.abs(u)*orbitRanges[s.macro][u>0?1:0];
+          if(s.stopColor){
+            const strings=s.macro===0;
+            this.write(s.stopColor.gain,u*(strings?3.7:5.2),.072);
+            this.write(s.stopFilter.frequency,(strings?760:420)*(strings?13:26)**k[s.macro],.044);
+          }
+        }
         const open = !(s.mute || (anySolo && !s.solo));
         this.write(s.fader.gain,open && s.gain > -60 ? db(Math.min(15,s.gain+delta)) : 0,.013);
         this.write(s.room.gain, s.send*(spaces[r] ?? .72));
-        this.write(s.echo.gain, s.send*(repeats[r] ?? .52));
+        this.write(s.echo.gain, s.send*(repeats[r] ?? (this.orbit?([.10,1,.32,.19][s.macro]??0):.52)));
         if (s.accent)this.write(s.accent.gain,s.send*s.amount);
         if (this.carol && s.depth) {
           this.write(s.depth.gain,pulseDepth[r]*k[0]**1.45,.026);
@@ -431,10 +455,10 @@
         }
       }
       const bloom=bend(k,1,0,1);
-      const space=Math.PI*.5*(this.carol?.04+.92*k[1]:.07+.8*k[1]);
+      const space=Math.PI*.5*(this.orbit?k[3]:this.carol?.04+.92*k[1]:.07+.8*k[1]);
       this.write(this.nearRoom.gain,Math.cos(space),.05);
       this.write(this.farRoom.gain,Math.sin(space),.05);
-      this.write(this.roomColor.frequency,Math.min(this.ctx.sampleRate*.42,3000+3150*k[2]),.05);
+      this.write(this.roomColor.frequency,Math.min(this.ctx.sampleRate*.42,3000+3150*k[this.orbit?1:2]),.05);
       if(this.carol){
         const echo=m.echo/(.67+.72*m.echo);
         const bright=bend(k,2,0,1);
@@ -445,6 +469,9 @@
         this.write(this.bellsWet.gain,echo*1.85*k[3]**1.42,.019);
         this.write(this.echoWet.gain,echo*(.07+1.13*k[1]+.27*k[0]),.028);
         this.write(this.roomWet.gain,m.room/(.52+.86*m.room)*(.12+1.56*k[1]**.91),.04);
+      }else if(this.orbit){
+        this.write(this.echoWet.gain,m.echo*(.09+1.87*k[3]**1.7),.061);
+        this.write(this.roomWet.gain,m.room*(.12+1.58*k[3]),.082);
       }else{
         this.write(this.feedback.gain,.06+.355*k[0],.041);
         this.write(this.echoWet.gain,m.echo*(.64+.73*k[0]),.025);
@@ -458,7 +485,8 @@
       this.write(this.fold.gain,m.mono ? 1 : 0,.014);
       this.write(this.wide.gain,m.mono ? 0 : 1,.014);
       const extra = .35*bend(k,0,0,1)+.4*bloom+.25*bend(k,3,0,1);
-      const trim=this.carol?
+      const trim=this.orbit?
+        [1.32,1.06,1.26,1.14].reduce((a,d,i)=>a+d*Math.max(0,2*k[i]-1),0):this.carol?
         1.05*bend(k,0,0,1)+1.02*bloom+.41*bend(k,2,0,1)+.52*bend(k,3,0,1):.6*extra*extra;
       this.write(this.master.gain,m.master<=-60 ? 0 : db(m.master+3-trim));
     }

@@ -4,6 +4,7 @@ import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from
 import {Control} from './control'
 import {ScreenLink} from './display'
 import {nextStep,liveStatus} from './show'
+import {performances,performanceControls} from './performances'
 import {createVisual,mountVisual,validateVisual,presets} from './visual'
 import {mountAI} from './ai'
 import {mountSound} from './sound'
@@ -273,7 +274,8 @@ function share(){
   try{await navigator.clipboard.writeText(app.href)}catch{out.focus();out.select()}
  })
  const hosted=location.protocol==='https:'&&!['localhost','127.0.0.1'].includes(location.hostname)
- const exampleLink=['Christmas Eve','After Rain'].includes(p.name)?new URL(p.name==='Christmas Eve'?'#christmas':'#rain',hosted?new URL('./',location.href):'https://engmung.github.io/patternflow-exhibition-2026/'):null
+ const original=performances.find(item=>item.name===p.name)
+ const exampleLink=original?new URL(original.hash,hosted?new URL('./',location.href):'https://engmung.github.io/patternflow-exhibition-2026/'):null
  modal('Share '+p.name,note('The portable file includes sound, visuals, mappings and attached panel assets. Your device assignments stay here.'),
   button('Export .pfensemble ↓',exportProject,'mint'),...(exampleLink?[button('Copy original example link',async()=>{try{await navigator.clipboard.writeText(exampleLink.href);close();notify('Example link copied. Your edits are only in the exported file.')}catch{out.hidden=false;out.value=exampleLink.href;body.append(out);out.select()}})]:[]),el('hr'),...(hosted?[el('h3','','Link to your hosted file'),
   note('Upload the file to a public HTTPS host that allows cross-origin downloads, then paste the direct address here. No upload is made by Ensemble.'),url,link,out]:
@@ -296,7 +298,7 @@ async function openFiles(files:File[]){
   if(files.length===1&&ext==='pfensemble')return openBytes(new Uint8Array(await f.arrayBuffer()))
   if(files.length===1&&ext==='pfsound'){const sound=await W.PFLibrary.importPack(f);apply({name:sound.name,sound,bindings:defaultBindings()});go('sound');return}
   if(files.length===1&&ext==='glsl'){
-   const glsl=await f.text();apply({visual:{name:f.name.slice(0,-5),glsl,kind:glsl.includes('mainState')?'panel':'shader',labels:['K1','K2','K3','K4']}});go('visual');return
+   const glsl=await f.text();apply({visual:{name:f.name.slice(0,-5),glsl,kind:glsl.includes('mainState')?'panel':'shader',labels:W.PFStage.rangesOf({glsl}).map(r=>r.name)}});go('visual');return
   }
   if(files.length===1&&ext==='json'){
    const data=JSON.parse(await f.text())
@@ -375,10 +377,7 @@ function home(){
  <div class="row" id="starts"></div></div>
  <div class="homegrid">
  <div><div class="sectionhead"><h2>Performances</h2><span>Open a playable example</span></div>
- <div class="gallery">
- <button class="art winter"><img alt="" src="./art/winter.webp"><div class="over"><small>01   /   WINTER SWING</small><h2>Christmas Eve</h2><span>120 BPM   ·   8 scenes   ·   11 tracks</span></div><i>↗</i></button>
- <button class="art rain"><img alt="" src="./art/rain.webp"><div class="over"><small>02   /   ELECTRONIC</small><h2>After Rain</h2><span>96 BPM   ·   4 scenes   ·   7 tracks</span></div><i>↗</i></button>
- </div>
+ <div class="gallery" id="performances"></div>
  <div class="sectionhead"><h2>Your projects</h2><span>On this device</span></div>
  <div id="recents" class="card"></div>
  </div>
@@ -389,14 +388,21 @@ function home(){
  </aside></div></div>`
  $('starts').append(button('Open file…',chooseFiles),button('+ New project',newDoc,'mint'))
  if(!untitled)$('starts').prepend(button('Continue  →',()=>go('perform')))
- page.querySelector('.winter').onclick=()=>example('Christmas Eve')
- page.querySelector('.rain').onclick=()=>example('After Rain')
+ performances.forEach(({name,art,genre,bpm,scenes,tracks},i)=>{
+  const tile=button('',()=>example(name),'art '+art)
+  const image=el('img'),over=el('div','over')
+  image.alt='';image.src='./art/'+art+'.webp'
+  over.append(el('small','',pad(i+1)+' / '+genre.toUpperCase()),el('h2','',name),el('span','',bpm+' BPM · '+scenes+' scenes · '+tracks+' tracks'))
+  tile.append(image,over,el('i','','↗'))
+  $('performances').append(tile)
+ })
  deviceInfo();recent()
 }
 
 function targets():string[][]{
+ const controls=performanceControls(p.sound.mix.profile)
  return [...p.visual.labels.map((name,i)=>['v'+(i+1),'Visual · '+name]),
- ...[1,2,3,4].map(i=>['a'+i,'Sound · Macro '+i]),...['room','echo','tone','drive'].map(n=>[n,'FX · '+n]),
+ ...[1,2,3,4].map(i=>['a'+i,'Sound · '+(controls?.names[i-1]??'Macro '+i)]),...['room','echo','tone','drive'].map(n=>[n,'FX · '+n]),
  ...p.sound.tracks.map(t=>['track:'+t.id,'Gain · '+t.name])]
 }
 function learn(target:string,manual=false){
@@ -454,9 +460,12 @@ function assets(){
  }
  if(p.files.length){
   const actions=row()
+  const saturn=p.files.filter(f=>/^saturn_eclipse\.(pfm|json)$/.test(f.name))
+  if(saturn.length===2)actions.append(button('Review Saturn in Patterns →',()=>stage(saturn),'mint'))
   if(p.files.some(f=>f.name==='noel_portrait.pfm'))actions.append(button('Review tree · Right',()=>stage(p.files.filter(f=>f.name.startsWith('noel_portrait.'))),'mint'),
    button('Review tree · Left',()=>stage(p.files.filter(f=>f.name.startsWith('noel_flip.')))))
-  actions.append(button('Review all in Patterns →',()=>stage(p.files)));items.append(actions)
+  if(saturn.length!==2||p.files.length>2)actions.append(button('Review all in Patterns →',()=>stage(p.files)))
+  items.append(actions)
  }
  wrap.append(items)
  const layout=el('div','card stack')
@@ -702,15 +711,15 @@ function perform(){
   b.append(el('small','',pad(i+1)),el('strong','',s.name),el('small','',s.bars+' bars'))
   $('songs').append(b);return b
  })
- const voyage=button('✦ Star Voyage',()=>ctrl.cue(),'gold')
+ const controls=performanceControls(p.sound.mix.profile)
+ const voyage=button(controls?.cue??'Cue journey',()=>ctrl.cue(),'gold')
+ voyage.title='Start on the next bar for '+(p.voyage.length+1)+' bars. Press V again to interrupt.'
  if(p.voyage.length)$('cues').append(voyage)
  const link=button('Scene link',toggleLink)
  $('cues').append(link,button('Recall',()=>ctrl.glide(p.sound.knobs)),button('Capture',()=>{p.sound.looks[playingScene]=ctrl.k.slice();changed(false,true);notify('Macros captured for '+p.sound.scenes[playingScene].name)}),el('div','spacer'),button('Connections',()=>go('links')))
  const input=button('Choose input',inputDialog);input.id='performInput'
  $('performBottom').append(input,button('Assets  ↗',()=>go('assets')))
  inputInfo()
- const timbres=['Groove','Room','Keys','Bells']
- const hints=['Soft brush to syncopated steps','Close piano to a long hall','Warm felt to bright keys and reeds','Soft chimes to cascading sleigh bells']
  const dials=p.visual.labels.map((title,i)=>{
   const card=el('div','dial'),v=el('output'),wheel=el('div','ring'),knob=range(title,0,1000,ctrl.k[i]*1000,x=>ctrl.move(i,x/1000))
   wheel.append(v);card.style.setProperty('--paint',['#8dffd0','#90bcff','#ffbba1','#ffdf8c'][i])
@@ -719,12 +728,12 @@ function perform(){
   wheel.ondblclick=()=>ctrl.move(i,p.sound.knobs[i])
   const heading=row(el('small','mono','K'+(i+1)),el('b','',title))
   const sound=p.bindings.find(b=>b.source==='k'+(i+1)&&/^a[1-4]$/.test(b.target))
-  if(p.sound.mix.profile==='carol'&&sound){
+  if(controls&&sound){
    const j=Number(sound.target[1])-1
-   const tag=el('span','dial-tone',timbres[j])
+   const tag=el('span','dial-tone',controls.names[j])
    heading.append(tag)
-   card.title=hints[j]
-   knob.setAttribute('aria-label',title+' · '+timbres[j])
+   card.title=controls.hints[j]
+   knob.setAttribute('aria-label',title+' · '+controls.names[j])
   }
   card.append(heading,wheel,knob)
   $('dials').append(card);return {knob,wheel,v}
@@ -814,7 +823,7 @@ function preferences(){
  wrap.append(row(schema,sample))
  const info=note('Checking local storage…');wrap.append(info)
  local.space().then(s=>info.textContent=s||'Export a file to back up your work.').catch(()=>info.textContent='Local storage is not available.')
- wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Star Voyage   ·   T  Scene link   ·   F  Full screen in the audience window'))
+ wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Cue journey (when available)   ·   T  Scene link   ·   F  Full screen in the audience window'))
  wrap.append(el('h2','','On this computer'),note('Connect USB or Wi-Fi in Panels. Perform follows a single physical panel automatically. With several panels, select an input in the footer. Choose Local only to ignore hardware knobs.'))
  const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
  wrap.append(hint);page.append(wrap)
@@ -856,8 +865,8 @@ function tick(now:number){
  if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
- if(location.hash==='#christmas'||location.hash==='#rain'){
-  const name=location.hash==='#christmas'?'Christmas Eve':'After Rain'
+ const name=performances.find(item=>item.hash===location.hash)?.name
+ if(name){
   if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))
   else example(name)
   return

@@ -2,6 +2,10 @@
 
 ## Project editor
 
+[Play Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [26-second preview](Saturn-Transit.mp4) · [Download the project](app/public/examples/Saturn%20Eclipse.pfensemble) · [Screen GLSL](app/public/art/Saturn-Eclipse.glsl)
+
+The screen version of [Saturn Eclipse by @engmung](https://community.patternflow.work/community/p/cfa1b10a603e4284?k=0,2,0,0) adds an original 80 BPM score and an eight-bar Transit cue. Use Play to rehearse without hardware. The controls start at 50%. Press V while playing to hear and see the transit. Move a control to take over.
+
 [Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [Open After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain)
 
 For an offline computer, download **[Ensemble-Portable.zip](Ensemble-Portable.zip)**, extract the entire folder and open **Ensemble/Open Ensemble.html**. The files in [examples](app/public/examples) are portable and editable. Choose **Share → Export** to carry your own work to another computer. The browser library stays on the current device.

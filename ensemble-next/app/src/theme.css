@@ -73,16 +73,16 @@ hr{border:none;border-top:1px solid var(--border);width:100%;margin:4px 0}
 .homegrid{display:grid;grid-template-columns:minmax(0,2.45fr) minmax(288px,1fr);gap:clamp(16px,2vw,32px)}
 .sectionhead{margin:27px 0 14px}
 .sectionhead h2{font-size:18px}
-.gallery{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.art{position:relative;isolation:isolate;overflow:hidden;min-width:0;border:1px solid #41464c;text-align:left;align-items:end;justify-content:start;min-height:255px;aspect-ratio:1.36;border-radius:17px;padding:clamp(14px,1.5vw,24px);background:#111825;white-space:normal}
+.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(10px,1vw,16px);container-type:inline-size}
+.art{position:relative;isolation:isolate;overflow:hidden;min-width:0;border:1px solid #41464c;text-align:left;align-items:end;justify-content:start;min-height:clamp(254px,34cqw,354px);border-radius:17px;padding:clamp(12px,2cqw,22px);background:#111825;white-space:normal}
 .art img,.poster img,.art:after{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;z-index:-2;transition:transform .65s}
 .art:after{content:"";z-index:-1;background:linear-gradient(180deg,#04061006 18%,#05071610 40%,#040610ee 100%)}
 .art:hover img{transform:scale(1.055)}
 .art .over{position:relative;text-shadow:0 1px 15px #06060b}
 .art small,.art span{font:11px/1.4 var(--mono);color:#dee3e6}
 .art small{font-weight:600;letter-spacing:.09em}
-.art span{font-size:12px}
-.art h2{font-size:clamp(25px,2.2vw,37px);letter-spacing:-.04em;margin:6px 0 10px;color:#fff}
+.art span{font-size:clamp(10px,1.45cqw,12px)}
+.art h2{font-size:clamp(22px,3.4cqw,34px);letter-spacing:-.04em;margin:6px 0 10px;color:#fff}
 .art i{font-style:normal;position:absolute;top:16px;right:16px;background:#10131b9e;display:grid;place-items:center;border-radius:50%;width:34px;height:34px;font-size:18px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:15px;padding:clamp(14px,1.4vw,22px)}
 #devbars{display:flex;gap:5px;height:46px;align-items:end;padding:6px 0}
@@ -147,18 +147,18 @@ dialog::backdrop{background:#08090abf;backdrop-filter:blur(5px)}
 #wait span{bottom:48%;background:#1e2226}
 @media(max-width:1150px){
  #nav button{padding-inline:8px}#top{gap:5px}#nav{margin-left:3px}
- #signal{display:none}.art{aspect-ratio:1.1}.home{width:100%}
+ #signal{display:none}.home{width:100%}
  #bar{gap:5px;padding-inline:14px}#top .brand span{display:none}
 }
 @media(max-width:940px){
  #top{flex-wrap:wrap}#nav{order:5;width:100%;overflow-x:auto}#nav button{flex:1}#top .brand span{display:block}
  #project{max-width:34vw}.homegrid,.concert{grid-template-columns:1fr}
  .concert{height:auto}.stagecol{height:76vh;min-height:530px}.setlist{overflow:visible}#songs{overflow:visible}
- .wire{grid-template-columns:1fr 1fr auto}.art{aspect-ratio:1.4}
+ .wire{grid-template-columns:1fr 1fr auto}
  #now,#db,#mono,#bar .volume{display:none}
 }
 @media(max-width:620px){
- .gallery{grid-template-columns:1fr}.art{min-height:215px;aspect-ratio:1.6}
+ .gallery{grid-template-columns:1fr}.art{min-height:clamp(205px,55cqw,280px);padding:18px}.art h2{font-size:26px}.art span{font-size:12px}
  #dials{grid-template-columns:1fr 1fr}.stagecol{height:auto;grid-template-rows:auto 35vh auto auto}.homeline{flex-wrap:wrap}
  #top .brand span,#clock,#status:before{display:none}
  #bar button{padding-inline:8px}#page.pane-perform{padding:12px}.sectionhead span{font-size:11px}

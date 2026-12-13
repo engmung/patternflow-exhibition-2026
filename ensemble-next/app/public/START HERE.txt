@@ -7,11 +7,13 @@ in desktop Chrome or Edge. The kit works without an account or an internet
 connection. Windows may hide the .html extension.
 
 The hosted edition is at https://engmung.github.io/patternflow-exhibition-2026/
-The concert is at https://engmung.github.io/patternflow-exhibition-2026/#christmas
+Christmas Eve     https://engmung.github.io/patternflow-exhibition-2026/#christmas
+Saturn Eclipse    https://engmung.github.io/patternflow-exhibition-2026/#saturn
+After Rain        https://engmung.github.io/patternflow-exhibition-2026/#rain
 
 START A SHOW
 1. Plug in your hub and turn on the panel. Close other hub consoles.
-2. Open Christmas Eve and click Start show in Perform. The button starts
+2. Open a performance on Home and click Start show in Perform. The button starts
    the music, connects USB and opens the audience window. On a new laptop
    allow pop-ups and choose the Ensemble USB port when asked.
 3. Move the audience window to the display and press F. Turn a knob.
@@ -28,11 +30,22 @@ K4   Spark    Bells     Distant chimes to sleigh bells and cascading replies.
 The bass stays centered. Use Recall in Perform to return to the opening mix.
 The names on the right of the four dials show the sound controls.
 
+SATURN ECLIPSE  /  FOUR LIVE CONTROLS
+K1   Tilt     Strings   Open the rings and bring the bowed strings forward.
+K2   Phase    Light     Widen the crescent and brighten the organ and piano.
+K3   Density  Pulse     Thicken the rings and build the cello and drum pulse.
+K4   Roll     Space     Turn the planet and bring in distant brass and echoes.
+Press Play and select Transit to sweep through the eclipse. Move a control
+to take over. Recall returns the four knobs to their saved starting positions.
+If Saturn Eclipse is on your panel, select it there. The matching panel
+files are in Create → Assets → Review Saturn in Patterns.
+
 REHEARSE WITHOUT HARDWARE
-1. Choose Christmas Eve on Home. Set the room level low before you press Play.
+1. Choose a performance on Home. Set the room level low before you press Play.
 2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.
    Double-click a knob to recall its stored value. Click a scene for the next bar.
-3. Select Star Voyage for an eight-bar trip, or Scene link for automatic moves.
+3. Try Transit in Saturn Eclipse or Star Voyage in Christmas Eve.
+   Scene link recalls the knob positions saved for each scene.
 4. Screen opens the audience view. Move the window to your display and press F.
    V cues the journey. T toggles scene linking. X stops internal playback.
 5. Soundcheck.html tests actual project audio in memory with no speaker output.

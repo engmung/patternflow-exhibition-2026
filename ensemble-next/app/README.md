@@ -1,6 +1,6 @@
 # Patternflow Ensemble
 
-[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain) · [Operator guide](public/START%20HERE.txt)
+[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain) · [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [Operator guide](public/START%20HERE.txt)
 
 Ensemble is a browser-based performance workspace for connected LED panels, MIDI, generative visuals and live loops. Chrome or Edge on a desktop is the primary target. The separate device console starts in simulation. Each project can run without a serial device or an external DAW.
 
@@ -8,9 +8,18 @@ Ensemble is a browser-based performance workspace for connected LED panels, MIDI
 
 Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. For the served production build, run `npm run preview`. The production build creates the offline web cache, icons, audio test helpers and the self-contained launcher. `npm run dev` starts the editor without the production service worker or Soundcheck bundle. Rebuild example projects with `node scripts/examples.mjs` using the adjacent frozen concert kit.
 
-The portable distribution is the entire dist folder, including the runtime and both example files. Open **Open Ensemble.html** in the extracted folder. For web hosting, publish dist under HTTPS. Only the portable edition needs kits.js, portable.js and Open Ensemble.html. Serve all files with their original names. Keep the trailing slash in the site URL. A new service worker activates after windows using the previous version close.
+The portable distribution is the entire dist folder, including the runtime and all example files. Open **Open Ensemble.html** in the extracted folder. For web hosting, publish dist under HTTPS. Only the portable edition needs kits.js, portable.js and Open Ensemble.html. Serve all files with their original names. Keep the trailing slash in the site URL. A new service worker activates after windows using the previous version close.
 
 ### App boundaries
+
+Saturn Eclipse pairs the [original panel pattern](https://community.patternflow.work/community/p/cfa1b10a603e4284?k=0,2,0,0) with a widescreen shader and a live score. The Orbit mixer maps Tilt to strings, Phase to harmonic brightness, Density to rhythmic layers and Roll to brass and space. Play a scene and press **V** to cue Transit. The bundled panel files are available for review in Create → Assets. Opening a project never installs them.
+
+The [screen shader](public/art/Saturn-Eclipse.glsl) is adapted from Saturn Eclipse by @engmung under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The screen version changes the framing, camera motion, lighting and ring filtering. The accompanying score uses original synthesized sounds. To rebuild the project from the app directory, install NumPy and SciPy and put FFmpeg with libvorbis on your PATH. The second command reads the original panel pair from the existing example before replacing it. You can pass another directory containing the two panel files as a second argument.
+
+```sh
+python scripts/saturn_score.py ../saturn-audio
+node scripts/saturn.mjs ../saturn-audio
+```
 
 Christmas Eve uses the Winter live mixer profile. Its four knobs control groove, room depth, keyboard tone and bells. Projects without a mixer profile use the original processing. Open Soundcheck.html for a silent A/B comparison or Soundcheck.html#full for the full length of each Christmas scene. The performance clock starts the modulation on the first downbeat. The room and delay paths in Winter live have finite tails.
 

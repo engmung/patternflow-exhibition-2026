@@ -60,6 +60,29 @@ function fixture(V){
     scenes:['A','B','C'].map(name=>({name,bars:1,clips:[{...clip},{...clip}]}))}
 }
 
+test('Saturn mix keeps the pedal fixed and binds each neutral section by macro',()=>{
+  const {w}=setup(),ctx=new Context()
+  const tracks=[4,2,0,1,3].map(macro=>({role:'neutral',macro,gain:0}))
+  const m=new w.PFMixer(ctx,tracks,80,ctx.destination,'orbit')
+  const home=[.5,.5,.5,.5]
+  m.setKnobs(home)
+  const {nearRoom,farRoom}=m
+  for(const s of m.strips)near(s.fader.gain.value,1)
+  for(let macro=1;macro<=4;macro++){
+    const lo=home.slice(),hi=home.slice();lo[macro-1]=0;hi[macro-1]=1
+    const strip=m.strips.find(s=>s.macro===macro-1)
+    m.setKnobs(lo)
+    const quiet=strip.fader.gain.value,dark=strip.stopFilter?.frequency.value,close=m.echoWet.gain.value
+    m.setKnobs(hi)
+    assert(quiet<.55 && strip.fader.gain.value>1.1)
+    if(macro<=2)assert(strip.stopFilter.frequency.value>8*dark)
+    if(macro===4)assert(farRoom.gain.value>nearRoom.gain.value && m.echoWet.gain.value>5*close)
+    for(const s of m.strips)if(s!==strip)near(s.fader.gain.value,1)
+  }
+  m.setKnobs(home);near(m.master.gain.value,1)
+  assert.equal(m.osc.length,0)
+  m.dispose()
+})
 test('clean is idempotent and preserves portable IDs, overrides, edits and all audio',async()=>{
   const {L,V}=setup(),data=fixture(V)
   data.id='not-portable';data.tracks[1].id='track-1';data.tracks[1].role='silk'

@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs'
 import { webcrypto as crypto } from 'node:crypto'
 import vm from 'node:vm'
 import ts from 'typescript'
-const code=ts.transpileModule(readFileSync(new URL('../src/sound.ts',import.meta.url),'utf8'),
+const compile=file=>ts.transpileModule(readFileSync(new URL('../src/'+file+'.ts',import.meta.url),'utf8'),
   { compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS} }).outputText
+const code=compile('sound'),performanceModule=compile('performances')
 class El {
   dataset={};style={setProperty(){}};attrs={};children=[];className='';value='';disabled=false
   clientWidth=1000;clientHeight=380;scrollLeft=0;scrollTop=0;offsetLeft=0;offsetTop=0
@@ -29,7 +30,9 @@ class El {
 }
 function mount(){
   const jobs=new Set(),calls={changes:[],learn:[],play:[],errors:[],apply:0}
-  const w=vm.createContext({crypto,Blob,btoa,atob,console,exports:{},require(){},
+  const labels={exports:{}}
+  vm.runInNewContext(performanceModule,labels)
+  const w=vm.createContext({crypto,Blob,btoa,atob,console,exports:{},require(id){if(id==='./performances')return labels.exports},
     setInterval(fn){jobs.add(fn);return fn},clearInterval(fn){jobs.delete(fn)},
     FileReader:class {async readAsDataURL(blob){
       this.result='data:'+blob.type+';base64,'+Buffer.from(await blob.arrayBuffer()).toString('base64')

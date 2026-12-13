@@ -4,16 +4,44 @@ import {readFile} from 'node:fs/promises'
 import {modules} from '../scripts/modules.mjs'
 import {build} from 'esbuild'
 const {cleanProject,decode,unpack,pack,encode,blank,cleanBindings,copy,graphData}=await modules()
-const output=await build({entryPoints:['src/control.ts'],format:'esm',bundle:true,write:false})
-const {Control}=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
-for(const name of ['Christmas Eve','After Rain'])test(name+' restores audio, visuals, files and remixed bindings',async()=>{
+const output=await build({stdin:{contents:"export * from './src/control.ts';export * from './src/performances.ts'",resolveDir:process.cwd()},format:'esm',bundle:true,write:false})
+const {Control,performances,performanceControls}=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
+test('Home and Share use the same unique performance links and sound controls',()=>{
+ const links=new Map(performances.map(({hash,name})=>[hash,name]))
+ assert.equal(links.size,performances.length)
+ assert.equal(links.get('#christmas'),'Christmas Eve')
+ assert.equal(links.get('#rain'),'After Rain')
+ assert.equal(links.get('#saturn'),'Saturn Eclipse')
+ assert.deepEqual(performanceControls('orbit').names,['Strings','Light','Pulse','Space'])
+ assert.deepEqual(performanceControls('carol').names,['Groove','Room','Keys','Bells'])
+ assert.equal(performanceControls('classic'),undefined)
+})
+for(const {name,art,bpm,scenes,tracks} of performances)test(name+' restores audio, visuals, files and remixed bindings',async()=>{
  const source=await readFile('public/examples/'+name+'.pfensemble')
  const project=cleanProject(await decode(unpack(source)))
  assert.equal(project.name,name)
- assert.ok(project.cover.length>10000)
+ assert.equal(project.sound.bpm,bpm)
+ assert.equal(project.sound.scenes.length,scenes)
+ assert.equal(project.sound.tracks.length,tracks)
+ const cover=await readFile('public/art/'+art+'.webp')
+ assert.equal(cover.toString('ascii',8,12),'WEBP')
+ assert.ok(cover.equals(project.cover),'Home artwork matches the exported cover')
  if(name==='Christmas Eve'){
   assert.equal(project.files.length,4);assert.equal(project.sound.scenes.flatMap(s=>s.clips).filter(Boolean).length,88)
   assert.equal(project.voyage.length,7)
+ }
+ if(name==='Saturn Eclipse'){
+  assert.equal(project.sound.mix.profile,'orbit')
+  assert.equal(project.voyage.length,7)
+  assert.deepEqual(project.visual.labels,['Tilt','Phase','Density','Roll'])
+  const assets=new Map(project.files.map(f=>[f.name,f.bytes]))
+  const panel=JSON.parse(new TextDecoder().decode(assets.get('saturn_eclipse.json')))
+  assert.deepEqual(panel.knobs,project.visual.labels)
+  assert.equal(assets.get('saturn_eclipse.pfm').length,panel.size)
+  for(let i=1;i<=4;i++){
+   const routes=project.bindings.filter(b=>b.source==='k'+i).map(b=>b.target)
+   assert.ok(routes.includes('v'+i)&&routes.includes('a'+i))
+  }
  }
  const clip=project.sound.scenes[0].clips.find(Boolean)
  project.sound.scenes[0].clips[1]=clip

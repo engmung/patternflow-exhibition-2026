@@ -1,4 +1,5 @@
 import './sound.css'
+import {performanceControls} from './performances'
 
 type View = 'clip' | 'scene' | 'track'
 type Child = HTMLElement | string
@@ -455,7 +456,8 @@ export function mountSound(host:HTMLElement,api:any):()=>void{
         channel.append(node('div','snd-fx',range(cap(key),0,1,.01,()=>p.mix[key],pct,v=>{p.mix[key]=v;mixNow()},commit,watch),learn(key,key)))
       }
       channel.append(note('Room and echo follow channel sends. Tone and drive shape the main output.'))
-      if(p.mix.profile==='carol')channel.append(note('Winter live · K1 adds groove, K2 opens the room, K3 brightens the keys and K4 brings up bells.'))
+      const controls=performanceControls(p.mix.profile)
+      if(controls)channel.append(note(controls.help))
       return
     }
     levelTrack=k
