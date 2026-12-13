@@ -12,6 +12,8 @@ The portable distribution is the entire dist folder, including the runtime and b
 
 ### App boundaries
 
+Production builds give the embedded device console its own versioned folder. Keep its path intact when deploying. This prevents an older offline cache from supplying an incompatible console to a new performance window.
+
 - Project state is validated independently of the active rig. The archive format and browser persistence are described in [Project format](docs/project-format.md).
 - Physical commands use the existing hub protocol. The console runs in an embedded document. Its parent communicates through a dedicated MessageChannel. Presets, imports and external links cannot grant a device permission or install a firmware image.
 - Hub graphs compile to existing device instructions. Computer mappings use the same data as Learn. The source clock is Web Audio or the existing Live beat CC. The mixer, sequencer and graphics do not require network services.

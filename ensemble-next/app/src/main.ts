@@ -497,7 +497,12 @@ function openScreen(){
  render()
  return !!screen
 }
-setInterval(()=>{if(win?.closed)stopScreen()},500)
+setInterval(()=>{
+ if(win?.closed)stopScreen()
+ else if(win&&screen&&output.requested){
+  try{if(win.document.hidden)output.heartbeat(performance.now())}catch{output.stop()}
+ }
+},500)
 function launchScreen(uid?:string){
  const state=ctrl.state
  if(uid!==undefined && (!state.connected || output.requested ||
@@ -723,7 +728,7 @@ function openLink(){
    note('If the host blocks direct downloads, download the .pfensemble file and use Open.'),button('Open file…',chooseFiles))
  })
 }
-go('home');rig.src='./rig/index.html#demo';requestAnimationFrame(tick)
+go('home');rig.src=(rig.dataset.console||'./rig/index.html')+'#demo';requestAnimationFrame(tick)
 window.addEventListener('hashchange',openLink);openLink()
 if(W.launchQueue?.setConsumer)W.launchQueue.setConsumer(async({files})=>{if(files?.length)await openFiles([await files[0].getFile()])})
 if(import.meta.env.PROD&&'serviceWorker' in navigator&&location.protocol!=='file:'){

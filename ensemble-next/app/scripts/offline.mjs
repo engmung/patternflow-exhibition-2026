@@ -5,7 +5,20 @@ import {deflateSync} from 'node:zlib'
 const out='dist/'
 const save=(name,value)=>fs.writeFile(out+name,value)
 const read=name=>fs.readFile(out+name)
-const html=String(await read('index.html'))
+// A hard refresh can fetch the new shell while a previous offline worker
+// still serves the nested console. Pin every console resource to this build.
+const rigHash=createHash('sha256')
+const rigDir=out+'rig/'
+for(const file of (await fs.readdir(rigDir,{recursive:true})).sort()){
+ if((await fs.stat(rigDir+file)).isFile())rigHash.update(file.replaceAll('\\','/')).update(await fs.readFile(rigDir+file))
+}
+const consoleId=rigHash.digest('hex').slice(0,14)
+const consolePath='./rig/'+consoleId+'/index.html'
+const children=await fs.readdir(rigDir)
+await fs.mkdir(rigDir+consoleId)
+for(const name of children)await fs.rename(rigDir+name,rigDir+consoleId+'/'+name)
+const html=String(await read('index.html')).replace('id="rig"','id="rig" data-console="'+consolePath+'"')
+if(!html.includes(consolePath))throw Error('Missing versioned device console')
 const scripts=[...html.matchAll(/<script type="module" crossorigin src="\.\/(assets\/[^"]+)"><\/script>/g)]
 if(scripts.length!==1)throw Error('Unexpected Vite entry')
 const portable=html.replace(scripts[0][0],'').replace(/<link rel="manifest"[^>]*>/g,'').replaceAll(' crossorigin','').replace('</body>','<script src="./kits.js"></script><script src="./portable.js"></script></body>')
@@ -40,7 +53,7 @@ for(const path of paths)hash.update(path).update(await read(path))
 const stamp=hash.digest('hex').slice(0,14)
 await save('sw.js',[
  'const name="ensemble-'+stamp+'",list='+JSON.stringify(paths.map(p=>'./'+p)),
- 'self.addEventListener("install",e=>e.waitUntil(caches.open(name).then(c=>c.addAll(list))))',
+ 'self.addEventListener("install",e=>e.waitUntil(caches.open(name).then(c=>c.addAll(list.map(url=>new Request(url,{cache:"reload"}))))))',
  'self.addEventListener("activate",e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith("ensemble-")&&k!==name)await caches.delete(k);await clients.claim()})()))',
  'self.addEventListener("fetch",e=>{const r=e.request;if(r.method!=="GET"||new URL(r.url).origin!==location.origin)return;e.respondWith((async()=>{const c=await caches.open(name);const cached=await c.match(r,{ignoreSearch:true});if(cached)return cached;if(r.mode==="navigate"&&new URL(r.url).pathname===new URL(self.registration.scope).pathname)return c.match("./index.html");return fetch(r)})())})'
 ].join(';\n'))

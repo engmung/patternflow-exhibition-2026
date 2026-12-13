@@ -36,8 +36,11 @@ test('a real screen needs a rendered window and a matching live hub record for O
  assert.deepEqual(link.knobs(show),[1,.5,.2,.4])
  hub.display.asleep=true
  assert.equal(link.view(hub).label,'Screen #2 · Sleeping')
+ link.heartbeat(1100)
+ assert.deepEqual(sent.at(-1),{type:'screen-frame',fps:0})
  link.stop()
  link.rendered(1200)
+ link.heartbeat(2000)
  assert.deepEqual(sent.at(-1),{type:'screen',on:false})
  assert.equal(link.view(hub).online,false)
  assert.equal(link.join('saved',hub,1250),false)

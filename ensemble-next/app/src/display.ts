@@ -37,6 +37,12 @@ export class ScreenLink {
  rendered(now:number){
   if(!this.active)return
   this.frames++
+  this.heartbeat(now)
+ }
+ // A covered Chrome window can suspend requestAnimationFrame. Keep the
+ // existing slot while the live window is hidden and report its real 0 FPS.
+ heartbeat(now:number){
+  if(!this.active)return
   const elapsed=now-this.since
   if(elapsed<500)return
   this.send({type:'screen-frame',fps:Math.round(1000*this.frames/elapsed)})
