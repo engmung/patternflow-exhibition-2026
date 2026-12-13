@@ -78,6 +78,11 @@ To drive the PC from the hub, keep Perform open with the dialog closed.
 Send a different pattern number to the linked screen. A unique match on
 its reference panel selects the matching PC set. The app ignores ambiguous
 assignments and does not relay that incoming cue to the other panels.
+When you step through several patterns quickly, the PC follows the last
+selection. A turn can replace a set before the fade starts. If the fade
+is already starting or in progress, Up next shows the last selection.
+The next switch runs after the current fade. Choose Fade → 1 bar for
+shorter transitions. Keep the hub's Pattern rule on Sync for direct control.
 
 MISSING A PATTERN?
 Choose Panel sync → Review 3 in Patterns to prepare the right-hand tree,
