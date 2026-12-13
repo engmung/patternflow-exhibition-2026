@@ -1,0 +1,16 @@
+# Patternflow Ensemble · performance kit
+
+**For the Christmas performance, download [Christmas-Live.zip](Christmas-Live.zip).** Use the download button on the file page. Extract the entire archive to a local folder. Open **Ensemble Studio/index.html** in desktop Chrome. Keep the Audio, Studio, Sound and Core folders together. No account, development tools, Ableton or internet connection are needed to play the music.
+
+1. Keep the room output low for your sound check. Close other consoles using the same serial port. Choose **USB** and select your existing Ensemble hub. For a rehearsal without hardware choose **Demo**.
+2. Check the panel count, the pattern name and signal in **Panels**. Select the portrait panel and choose **Use for sound**. Choose **Local only** for a computer-only rehearsal. The performance panel is 64 × 128 with the knobs on the right. The package contains both orientation patterns. Installing a pattern is a separate hardware action.
+3. Open **Perform**, choose **Internal**, **Mono**, **Wander** and press **Play**. The show uses eight looping scenes at 120 BPM. Bring up the level slowly. A hardware turn takes over from automatic moves.
+4. Choose **Screen** to open the 1920 × 1080 audience view. Move the window to the display and press **F**. Use **V** for an eight-bar Star Voyage, **T** for scene-linked changes and **X** to stop internal audio. Stop a separate DAW in the DAW.
+5. **Soundcheck.html** runs an offline test. For audio trouble, stop playback first. Do not open two playing copies. Keep the laptop awake and connected to power.
+
+Use **Settings** on a selected physical panel to inspect sensitivity. Avoid changing firmware or replacing existing pattern sets during a performance. Hub hardware, device permissions and panel calibration stay on the equipment. Test the actual USB cable and sound output on the show computer before doors open.
+
+This frozen build and the project editor are separate. In the performance kit MIDI has its own tab. In the new editor it lives under Nodes.
+
+Code follows the repository MIT license. Original show artwork, documentation, sound and patterns follow CC BY-SA 4.0. Credits to Patternflow / engmung and the original Ensemble contributors. No private network settings, Ableton installation or firmware image is included.
+
