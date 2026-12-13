@@ -1,0 +1,58 @@
+PATTERNFLOW  /  ENSEMBLE
+Portable edition    •    December 2026
+
+OPEN
+Extract the whole ZIP. Keep the folders together and open “Open Ensemble.html”
+in desktop Chrome or Edge. The kit works without an account or an internet
+connection. Windows may hide the .html extension.
+
+The hosted edition is at https://engmung.github.io/patternflow-exhibition-2026/
+The concert is at https://engmung.github.io/patternflow-exhibition-2026/#christmas
+
+REHEARSE WITHOUT HARDWARE
+1. Choose Christmas Eve on Home. Set the room level low before you press Play.
+2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.
+   Double-click a knob to recall its stored value. Click a scene for the next bar.
+3. Select Star Voyage for an eight-bar trip, or Scene link for automatic moves.
+4. Screen opens the audience view. Move the window to your display and press F.
+   V cues the journey. T toggles scene linking. X stops internal playback.
+5. Soundcheck.html tests actual project audio in memory with no speaker output.
+
+CONNECT A RIG
+Close any other serial console first. Choose Panels → USB, pick your existing
+Patternflow Ensemble hub and confirm that the connection badge says USB.
+Choose Wi-Fi instead if the hub is reachable on your network. Allow the local
+network permission when prompted. A browser may restrict hardware in local
+files. Use the hosted app for hardware access when necessary.
+
+The footer starts on Local only. Click it and choose a specific physical panel.
+Turns now control sound and graphics. On-screen changes go to that panel too.
+When K4 selects panel patterns, its software macro stays local.
+
+Use Panels → Map for linking and arrangement. Choose a panel's Settings for
+sensitivity. Nodes → Hub graph edits physical routing. Connections controls
+this computer. MIDI monitor shows hub messages and can listen to a selected
+MIDI port. Stop Live separately when Live MIDI is the clock.
+
+The tree modules are in Create → Assets. Choose Review tree · Right for a
+64 × 128 panel with knobs on the right. Check the target and pattern list
+before sending. Do not replace a working rig for a rehearsal. Never install
+untrusted panel modules. Firmware and Wi-Fi details are not part of a project.
+
+SAVE AND SHARE
+Ctrl+S makes a local checkpoint. Ctrl+Shift+S exports a .pfensemble file.
+Use Share → Export after editing and keep the file on your backup drive.
+Open the file from Home on the next computer. Browser storage is local to
+this app location and profile. It does not follow you to the other computer.
+Capture setup explicitly includes device roles, positions and available scenes.
+Applying a layout needs your review. Device IDs and pairing stay local.
+
+CREATE
+Create → Sound edits loops, steps, levels and effects. Trimming or rate-matching
+sample loops changes pitch. Create → Visual edits and previews GLSL.
+Create → Create with AI generates a brief to copy into your preferred AI.
+Paste the reply, validate it and try it before applying. No API key required.
+Use authoring/example.json and authoring/ai.schema.json as starting points.
+
+Code MIT. Show content and documentation CC BY-SA 4.0, except as indicated
+in individual assets. Patternflow / engmung and Ensemble contributors.

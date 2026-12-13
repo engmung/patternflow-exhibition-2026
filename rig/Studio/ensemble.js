@@ -93,7 +93,7 @@ window.PFEnsemble=function(io){
    const term=$('en-search').value.trim().toLowerCase(),filter=$('en-filter').value;
    const list=all.filter(p=>(filter==='all'||(filter==='online'&&p.on)||(filter==='offline'&&!p.on)||(filter==='linked'&&p.l)||(filter==='screens'&&io.isScreen(p)))&&(!term||(name(p)+' #'+p.id+' '+pattern(p)).toLowerCase().includes(term)));
    if(!list.some(p=>p.uid===picked))select((list.find(p=>p.on)||list[0])?.uid||'');
-   show('en-online',live+' / '+panels.length+' '+(s.mode==='demo'?'virtual panels':'panels')+' online');
+   show('en-online',live+' / '+panels.length+(s.mode==='demo'?' virtual':'')+(panels.length===1?' panel':' panels')+' online');
    const screens=all.filter(p=>p.on&&io.isScreen(p)).length;
    show('en-count',list.length!==all.length?list.length+' shown':screens?'＋ '+screens+' screen'+(screens>1?'s':''):'');
    const order=list.map(p=>p.uid).join(',');
