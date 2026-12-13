@@ -1,0 +1,1382 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+<meta name="google" content="notranslate">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Patternflow Ensemble · Devices</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<script>
+// The colours chosen in the top bar (Light or Dark) are kept in this browser; Auto follows the computer.
+try { const t = localStorage.getItem('rig.app.v1.pfe-studio-theme') || 'dark'; if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (_) { /* no storage here */ }
+</script>
+<style>
+/* Layout: three columns - the rules a turn follows, the room as a map, the
+   panel in hand. Colours and type are the Patternflow device console's own
+   tokens; the map has its own (--stage), so a dark room gets a dark map. */
+:root {
+  --cream: #F4EFE6; --panel: #FFFCFA; --ink: #1A1814; --muted: #625C51; --faint: #7D7668;
+  --rule: #DDD5C6; --ghost: #E3DCCE; --led: #FF5C2E; --led-ink: #B83C1C;
+  --bad: #B83C1C; --ok: #2B7A4B; --warn: #85600E;
+  /* The map: a room on white in Light, a dark room in Dark. The panels on it are dark in both, as they are on the wall. */
+  --stage: #FFFFFF; --stage-dot: #C9C4B9; --stage-grid: #DDD9D1; --stage-ink: #4E493F; --stage-muted: #8F8778;
+  --stage-line: #6B655B; --stage-strong: #1B1813; --stage-off: #B5AFA3; --stage-veil: rgba(255, 255, 255, 0.8);
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --cream: #0C0B09; --panel: #131110; --ink: #EDE7DB; --muted: #A39B8A; --faint: #7A7364;
+    --rule: #2B2721; --ghost: #2A2620; --led: #FF5C2E; --led-ink: #FF7A55;
+    --bad: #FF7A55; --ok: #57B87F; --warn: #D9A03F;
+    --stage: #070605; --stage-dot: #464037; --stage-grid: #25221D; --stage-ink: #B3AB9B; --stage-muted: #8F8778;
+    --stage-line: #5F594F; --stage-strong: #E4DDD0; --stage-off: #4A453D; --stage-veil: rgba(7, 6, 5, 0.8);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --cream: #0C0B09; --panel: #131110; --ink: #EDE7DB; --muted: #A39B8A; --faint: #7A7364;
+  --rule: #2B2721; --ghost: #2A2620; --led: #FF5C2E; --led-ink: #FF7A55;
+  --bad: #FF7A55; --ok: #57B87F; --warn: #D9A03F;
+  --stage: #070605; --stage-dot: #464037; --stage-grid: #25221D; --stage-ink: #B3AB9B; --stage-muted: #8F8778;
+  --stage-line: #5F594F; --stage-strong: #E4DDD0; --stage-off: #4A453D; --stage-veil: rgba(7, 6, 5, 0.8);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--cream); color: var(--ink);
+  font: 14px/1.45 var(--sans);
+  padding-block: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 12px;
+}
+button, input, select { font: inherit; color: inherit; }
+button { white-space: nowrap; flex: none; }
+:focus-visible { outline: 2px solid var(--led); outline-offset: 2px; }
+h1, h2, h3 { margin: 0; font-weight: 650; text-wrap: balance; }
+h1 { font-size: 16px; letter-spacing: -0.01em; }
+h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+/* ── Top bar ─────────────────────────────────────────── */
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.brand { display: flex; align-items: center; gap: 9px; }
+.mark { width: 22px; height: 11px; border-radius: 2px; background:
+  radial-gradient(circle at 25% 50%, var(--led) 0 2.2px, transparent 2.6px),
+  radial-gradient(circle at 50% 50%, var(--led) 0 2.2px, transparent 2.6px),
+  radial-gradient(circle at 75% 50%, var(--led) 0 2.2px, transparent 2.6px), var(--ink); }
+.conn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The hub in one line: how many panels answer, and that all is well - or
+   what is not. What it counts is behind a press, for finding a fault. */
+.stats { flex: 1 1 0; min-width: 165px; position: relative; display: flex; justify-content: flex-end; }     /* the room left in the bar: a longer line wraps in it, the buttons stay on their row */
+.hub-sum { display: inline-flex; align-items: center; gap: 0 7px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; border: 1px solid transparent; background: transparent; border-radius: 7px;
+  padding: 3px 8px; color: var(--muted); font-size: 12.5px; cursor: pointer; white-space: normal; text-align: left; }
+.hub-sum:hover, .hub-sum[aria-expanded="true"] { border-color: var(--rule); background: var(--panel); }
+.hub-sum b { color: var(--ink); font-weight: 600; }
+.hub-sum .ok { color: var(--ok); }
+.hub-sum .warn, .hub-sum .warn b { color: var(--warn); }
+.hub-sum .bad, .hub-sum .bad b { color: var(--bad); }
+.hub-sum .sep { color: var(--faint); }
+.hub-more { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(340px, calc(100vw - 32px)); padding: 10px 12px 12px;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 9px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); display: flex; flex-direction: column; gap: 8px; }
+.hub-more dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 12.5px; }
+.hub-more dt { color: var(--muted); }
+.hub-more dd { margin: 0; color: var(--ink); text-align: right; }
+.hub-more dd.warn { color: var(--warn); }
+.hub-more dd.bad { color: var(--bad); }
+.hub-more dd small { color: var(--faint); font-size: 11.5px; }
+
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; background: var(--panel); }
+.seg button { border: 0; background: transparent; padding: 5px 11px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+.seg button:disabled { opacity: 0.45; cursor: not-allowed; }
+.seg.small button { padding: 3px 9px; font-size: 12.5px; }
+/* The rules: one row of three for every knob and the pattern, as wide as the column. */
+.seg.wide { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.seg.wide button { padding-left: 4px; padding-right: 4px; }
+#links { display: flex; flex-direction: column; gap: 8px; }
+#links .note b { color: var(--muted); font-weight: 600; }
+#links-each { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+#links-each .row[hidden] { display: none; }
+#links-each .seg { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#rules-more, #k4-range { margin-top: 0; }
+#rules-more[open], #k4-range[open] { display: flex; flex-direction: column; gap: 8px; }
+#rules-more[open] > summary, #k4-range[open] > summary { margin-bottom: 0; }
+#k4-range[hidden] { display: none; }
+/* Set from the console: the four places a value can go, two by two. */
+.seg.send-to { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.seg.send-to button { padding-left: 4px; padding-right: 4px; }
+.seg.send-to button:nth-child(odd) { border-left: 0; }
+.seg.send-to button:nth-child(n+3) { border-top: 1px solid var(--rule); }
+/* Scenes on the Map: eight big Go buttons, always there. Saving, naming
+   and emptying are in Edit, away from them, so a Save is never pressed for a Go. */
+.scn-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.scn-head #scn-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scn-head #scn-now.due { color: var(--warn); }
+.scn-head .btn { align-self: center; }
+#scn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.scn-go { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; padding: 0 9px; border: 1px solid var(--rule); border-radius: 8px;
+  background: var(--panel); color: var(--ink); cursor: pointer; text-align: left; font-size: 13px; }
+.scn-go:hover { border-color: var(--faint); }
+.scn-go .scn-go-num { flex: none; font: 600 17px/1 var(--mono); color: var(--muted); }
+.scn-go .scn-go-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scn-go .scn-marks { flex: none; display: flex; gap: 3px; }
+.scn-go.empty { border-style: dashed; background: transparent; color: var(--faint); }
+.scn-go.empty .scn-go-num { color: var(--faint); font-weight: 400; }
+.scn-go.cur { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+.scn-go.cur .scn-go-num { color: var(--led); }
+.scn-go.cur.due { box-shadow: inset 0 -3px 0 var(--warn); }
+.scn-go:disabled { opacity: 0.45; cursor: not-allowed; }
+.scn-n, .scn-few { font-size: 10.5px; line-height: 1.5; border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+.scn-few { color: var(--warn); border-color: var(--warn); }
+.scn-go.cur .scn-n { color: var(--cream); border-color: var(--faint); }
+#scn-quick { width: 100%; }
+#scn-more { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+#scn-more .check { margin: 2px 0; }
+#scn-quick[hidden], #ng-scn-save[hidden], #scn-more[hidden] { display: none; }
+#ng-scn { position: absolute; right: 10px; top: 210px; width: 320px; z-index: 3; box-sizing: border-box; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 7px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--rule); border-radius: 8px; }
+#ng-stage.dragging #ng-scn { pointer-events: none; opacity: 0.35; }
+#ng-scn .ng-scn-head { display: flex; align-items: baseline; gap: 8px; }
+#ng-scn .ng-scn-head .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ng-scn-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.scn-chip { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); font-size: 12px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scn-chip b { color: var(--faint); font-weight: 600; }
+.scn-chip.empty { color: var(--faint); border-style: dashed; }
+.scn-chip.keeps { border-bottom: 2px solid var(--muted); }
+.scn-chip.cur { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+.scn-chip.cur b { color: var(--cream); }
+.scn-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+#scn-rows { display: flex; flex-direction: column; gap: 4px; }
+.scn { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 28px; gap: 4px; align-items: center; }
+.scn .scn-num { text-align: center; font-size: 12.5px; font-weight: 600; color: var(--faint); border-radius: 4px; padding: 2px 0; }
+.scn.cur .scn-num { background: var(--ink); color: var(--cream); }
+.scn input[type="text"] { padding: 3px 6px; font-size: 12.5px; min-width: 0; width: 100%; }
+.scn .btn.small { padding: 3px 7px; }
+.scn .btn[hidden] { display: none; }
+.btn.due { border-color: var(--warn); color: var(--warn); }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--rule); font-size: 12px; color: var(--muted); background: var(--panel); }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.pill.ok::before { background: var(--ok); }
+.pill.warn::before { background: var(--warn); }
+.pill.bad::before { background: var(--bad); }
+/* The hub is on the cable, one press away: a lamp on the USB button. */
+.seg button.here::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+/* The hub is being looked for: what the page shows is from before, and nothing here reaches a panel. */
+body.link-lost .stats, body.link-lost #stage-page > .col, body.link-lost #stage-page .remote, body.link-lost #stage-page .rules-rest { opacity: 0.45; }   /* the halves are greyed where they stand alone (one column) */
+body.link-lost #stage-page > .col { pointer-events: none; }
+
+.btn { border: 1px solid var(--rule); background: var(--panel); border-radius: 7px; padding: 5px 11px; cursor: pointer; }
+.btn:hover { border-color: var(--faint); }
+.btn.primary { background: var(--led); border-color: var(--led); color: #1A1814; font-weight: 600; }
+.btn.quiet { background: transparent; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.btn.small { padding: 3px 8px; font-size: 12.5px; }
+.btn.toggle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+details.more { margin-top: 8px; }
+details.more > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; user-select: none; padding: 2px 0; }
+details.more > summary:hover { color: var(--ink); }
+details.more[open] > summary { margin-bottom: 8px; }
+
+/* ── Grid ────────────────────────────────────────────── */
+.grid { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: 264px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
+.col { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* The left column's two halves (All panels with the scenes, then the rules) are one column side by side;
+   in one column (below) they part, the first comes first, and the rules fold into a line. */
+.remote, .rules-rest, .rules-body { display: contents; }
+.fold-line { display: none; }
+.group { display: flex; flex-direction: column; gap: 9px; }
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.row > label, .row > .lab { width: 68px; flex: none; color: var(--muted); font-size: 12.5px; }
+.row > label.check { width: auto; font-size: 13px; }
+.row > .grow { flex: 1; min-width: 0; }
+.row .val { width: 62px; flex: none; text-align: right; color: var(--muted); font-size: 12.5px; }
+.note { color: var(--faint); font-size: 12px; margin: 0; }
+input[type="range"] { width: 100%; accent-color: var(--led); margin: 0; }
+input[type="text"], input[type="number"], select {
+  border: 1px solid var(--rule); background: var(--cream); border-radius: 6px; padding: 4px 7px; min-width: 0; width: 100%; }
+.row input[type="number"] { flex: 1; width: auto; padding: 4px 5px; appearance: textfield; -moz-appearance: textfield; }
+.row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="checkbox"] { accent-color: var(--led); }
+.check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+
+.scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.scene { border: 1px solid var(--rule); background: var(--cream); border-radius: 7px; padding: 7px 0 5px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.scene b { font-size: 14px; }
+.scene span { font-size: 10.5px; color: var(--faint); }
+.scene.used { border-color: var(--ink); background: var(--panel); }
+.scene.used span { color: var(--muted); }
+
+/* ── Stage ───────────────────────────────────────────── */
+.center { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+.stage { position: relative; flex: 1; min-height: 260px; background: var(--stage); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.stage-tools { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; max-width: calc(100% - 20px); }
+.stage-tools .btn, .stage-tools select { font-size: 12.5px; padding: 3px 9px; width: auto; }
+.stage canvas:focus { outline: none; }
+.stage.three canvas { cursor: default; }
+.three-up { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+.stage-tools .seg button { font-size: 12.5px; padding: 3px 10px; }
+.stage-hint { position: absolute; left: 12px; right: 12px; bottom: 9px; margin: 0; color: var(--stage-muted); font-size: 12px; pointer-events: none; z-index: 2; }
+.stage-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 6px; color: var(--muted); padding: 24px; z-index: 1; }
+.stage-empty strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.stage-lost { position: absolute; inset: 0; display: grid; place-content: start center; padding: 56px 16px 16px; z-index: 1; background: var(--stage-veil); }
+.stage-lost > div { display: flex; flex-direction: column; gap: 8px; max-width: 400px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--rule); border-left: 3px solid var(--led); border-radius: 8px; color: var(--muted); font-size: 13px; }
+.stage-lost strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.stage-lost .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.stage-lost:not([hidden]) ~ .stage-empty { display: none; }
+
+/* The demo playing by itself: said on the map, with its switch. */
+.demo-play { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+  padding: 4px 4px 4px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; color: var(--muted); font-size: 12.5px; }
+.demo-play #demo-play-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-play .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ghost); box-shadow: inset 0 0 0 1px var(--rule); }
+.demo-play.on .dot { background: var(--led); box-shadow: none; }
+.demo-play.on.turning .dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--led) 25%, transparent); }
+.demo-play.on { color: var(--ink); }
+.stage-empty .actions { display: flex; justify-content: center; margin-top: 6px; }
+.stage-empty span { max-width: 360px; }
+
+/* The log: one line at the bottom; opened, the lines before it above that line. */
+.log { flex: none; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; }
+.log-more { display: flex; flex-direction: column; height: 230px; border-bottom: 1px solid var(--rule); }
+.log-line { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 7px 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; text-align: left; flex: none; }
+.log.open .log-line { border-radius: 0 0 10px 10px; }
+.log-lab { flex: none; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.log-last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.5 var(--mono); }
+.log-last .t { color: var(--faint); }
+.log-last.did { color: var(--ink); }
+.log-last.err { color: var(--bad); }
+.log-open { flex: none; font-size: 12.5px; }
+.log-open .bad { color: var(--bad); }
+.log-line:hover .log-open, .log-line:hover .log-lab { color: var(--ink); }
+.log-body { flex: 1; overflow-y: auto; padding: 6px 12px; font: 12px/1.5 var(--mono); min-height: 0; color: var(--muted); }
+.log-body div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-body .t { color: var(--faint); }
+.log-body .did { color: var(--ink); }
+.log-body .err { color: var(--bad); }
+.log-body .raw { color: var(--faint); }
+.log-body .me { color: var(--led-ink); }
+.log-foot { display: flex; align-items: flex-start; gap: 10px; padding: 5px 12px 7px; border-top: 1px solid var(--rule); }
+.log-dev { flex: 1; min-width: 0; }
+details.more.log-dev { margin-top: 2px; }
+.log-dev .check { font-size: 12.5px; }
+.log-form { display: flex; gap: 6px; margin-top: 6px; }
+.log-form input { font: 12px var(--mono); }
+
+/* ── Inspector ───────────────────────────────────────── */
+.insp-head { display: flex; align-items: center; gap: 10px; }
+.insp-head .big { font-size: 26px; font-weight: 700; line-height: 1; min-width: 30px; }
+.insp-head .pill { margin-left: auto; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.field > span, .field > label { font-size: 11.5px; color: var(--faint); }
+/* A list with a button on each side to go one back or one on. */
+.step { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.step select { flex: 1; min-width: 0; }
+.step .btn { flex: none; min-width: 38px; padding: 5px 0; font-size: 13px; line-height: 1; }
+.step .btn[aria-pressed="true"] { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+.btn.rec { margin-left: auto; color: var(--bad); }
+.btn.rec[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); color: #fff; font-variant-numeric: tabular-nums; }
+.knob { display: grid; grid-template-columns: 26px minmax(0, 1fr) 40px; align-items: center; gap: 8px; }
+.knob .lab { color: var(--muted); font-size: 12.5px; }
+.knob .val { text-align: right; font-size: 12.5px; color: var(--muted); }
+.hand { display: grid; grid-template-columns: 26px 1fr 1fr; gap: 6px; align-items: center; }
+.hand .lab { color: var(--muted); font-size: 12.5px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; }
+dl.diag { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-size: 12px; }
+dl.diag dt { color: var(--faint); }
+dl.diag dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); }
+.empty { color: var(--muted); margin: 0; }
+
+/* ── Patterns page ───────────────────────────────────── */
+.pats { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: minmax(0, 1fr); }
+.pats.over .pat-set { border-color: var(--led); }
+#setup-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#cal-box { border-bottom: 1px solid var(--rule); padding-bottom: 17px; }
+#cal-box .row { flex-wrap: wrap; }
+#cal-box select { max-width: 100%; min-width: 0; }
+#cal-box [data-change] { border-color: var(--led); }
+#cal-readout { color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
+#cal-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+#cal-table th, #cal-table td { padding: 5px 6px 5px 0; border-bottom: 1px solid var(--rule); }
+#cal-table thead { font-size: 12px; color: var(--muted); }
+#cal-table select { width: 100%; font-size: 13px; }
+#cal-table .mono { font-variant-numeric: tabular-nums; }
+#cal-table .raw { color: var(--muted); font-size: 11px; }
+#cal-note[data-error] { color: var(--bad); }
+#cal-note { overflow-wrap: anywhere; }
+#cal-level { flex: 1; min-width: 80px; }
+#cal-editor { display: grid; gap: 9px; }
+@media (max-width: 460px) {
+  #cal-table select { padding: 5px 2px; font-size: 12px; }
+  #cal-table th, #cal-table td { padding-right: 3px; }
+  #cal-table .raw { display: block; }
+}
+.pat-head { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.pat-head h2 { margin-right: auto; }
+.pat-add { display: flex; gap: 6px; }
+.pat-add input { flex: 1; }
+/* The set's own box: what it says stays right under it until the next thing happens. */
+.pat-in { display: flex; flex-direction: column; gap: 6px; }
+#pat-add { flex-wrap: wrap; }
+#pat-add input[type="text"] { flex: 1 1 220px; }
+#pat-add input[aria-invalid="true"] { border-color: var(--bad); }
+.pat-says { margin: 0; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pat-says.ok { color: var(--ok); }
+.pat-says.bad { color: var(--bad); }
+.pat-built i, .pat-panels .holds i, .pat-plan li i { font-style: normal; color: var(--faint); font-variant-numeric: tabular-nums; }
+a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; white-space: nowrap; }
+.pat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.pat-list li { display: grid; grid-template-columns: 30px minmax(0, 1.4fr) minmax(0, 1fr) 58px auto; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid var(--ghost); cursor: grab; }
+.pat-list li.under { box-shadow: inset 0 2px 0 var(--led); }
+.pat-list li.bad .by { color: var(--bad); }
+.pat-list .n { color: var(--faint); font-size: 12px; text-align: right; }
+#pat-shows li { cursor: default; grid-template-columns: 38px minmax(0, 1.4fr) minmax(0, 1fr) 58px auto; }
+.pat-list .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-list .by, .pat-list .size { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-list .size { text-align: right; }
+.pat-list .acts { display: flex; justify-content: flex-end; gap: 4px; }
+.pat-list .btn { padding: 2px 0; width: 30px; }
+@media (max-width: 560px) {
+  .pat-list li, #pat-shows li { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  #pat-shows li { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .pat-list .size { display: none; }
+  .pat-list .by { grid-column: 2 / -1; grid-row: 2; white-space: normal; }
+  .pat-list .by:empty { display: none; }
+}
+.pat-panels { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.pat-panels li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; padding: 6px 0; border-bottom: 1px solid var(--ghost); }
+.pat-panels label { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
+.pat-panels label b { min-width: 18px; text-align: right; }
+.pat-panels .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pat-panels .state { font-size: 12.5px; color: var(--muted); text-align: right; max-width: 190px; }
+.pat-panels .state.ok { color: var(--ok); }
+.pat-panels .state.bad { color: var(--bad); }
+.pat-panels progress { grid-column: 1 / -1; width: 100%; height: 5px; accent-color: var(--led); }
+/* What a panel holds now, by the numbers the hub calls them by. */
+.pat-panels .holds { grid-column: 1 / -1; margin: 0; padding-left: 21px; font-size: 12px; line-height: 1.4; color: var(--muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* What Install is about to do, said before it does it. */
+.pat-plan { border: 1px solid var(--rule); border-radius: 8px; background: var(--cream); padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.pat-plan.ask { border-color: var(--led); }
+.pat-plan p { margin: 0; }
+.pat-plan .when { color: var(--muted); }
+.pat-plan .moved { color: var(--warn); font-weight: 600; }
+.pat-plan ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.pat-plan li { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 8px; }
+.pat-plan li b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-plan li span { color: var(--muted); overflow-wrap: anywhere; }
+#pat-confirm .btn { padding: 8px 11px; }
+#pat-confirm .btn.primary { flex: 1; }
+.pat-go .btn.primary { padding: 8px 11px; }
+
+/* ── Show page ───────────────────────────────────────── */
+.shows { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.lib-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lib-list li { display: flex; flex-direction: column; gap: 1px; padding: 7px 9px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.lib-list li:hover { background: var(--ghost); }
+.lib-list li[aria-selected="true"] { background: var(--ink); color: var(--cream); }
+.lib-list .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-list .meta { font-size: 12px; color: var(--muted); }
+.lib-list li[aria-selected="true"] .meta { color: inherit; opacity: 0.75; }
+.sh-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#sh-graph { width: 100%; height: 230px; border: 1px solid var(--rule); border-radius: 8px; background: #fff; display: block; }
+.sh-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 10px; }
+.sh-grid .field .row { gap: 6px; min-height: 29px; }
+.sh-grid i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+.sh-grid .check { font-size: 12px; }
+@media (max-width: 700px) { .sh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── Node page ───────────────────────────────────────── */
+.nodes { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.node-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.node-bar select { width: auto; }
+.node-bar .grow { flex: 1; min-width: 140px; margin: 0; }
+.node-stage { position: relative; flex: 1; min-height: 440px; overflow: hidden; border: 1px solid var(--rule); border-radius: 10px;
+  background-color: #fff; background-image: radial-gradient(#D9D4CA 1px, transparent 1px); background-size: 24px 24px; touch-action: none; cursor: grab; }
+.node-stage:focus { outline: none; }
+#ng-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#ng-wires path { fill: none; stroke: #6B655B; stroke-width: 2; }
+#ng-wires .loose { stroke: var(--led); stroke-dasharray: 5 4; }
+#ng-wires .cut { stroke: #B83C1C; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.node-stage.cutting, .node-stage.cutting .gn, .node-stage.cutting .sock { cursor: crosshair; }
+#ng-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 2; }
+#ng-mini { position: absolute; right: 10px; top: 10px; width: 320px; height: 190px; z-index: 3; pointer-events: none; background: rgba(255, 255, 255, 0.9); border: 1px solid var(--rule); border-radius: 8px; }
+.gn { position: absolute; width: 196px; background: #FFFCFA; color: #1A1814; border: 1px solid #B9B2A4; border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(26, 24, 20, 0.12); font-size: 12.5px; cursor: default; }
+.gn.sel { border-color: var(--led); box-shadow: 0 0 0 2px var(--led); }
+.gn.bad { border-color: #B83C1C; box-shadow: 0 0 0 2px #B83C1C; }
+.gn.heard .gn-head { filter: brightness(1.4); }
+.gn-head { color: #fff; font-weight: 600; padding: 4px 9px; border-radius: 7px 7px 0 0; cursor: grab; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; }
+.gn-body { padding: 6px 0; display: flex; flex-direction: column; gap: 4px; }
+.gn-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 11px; min-height: 22px; }
+.gn-row.out { justify-content: flex-end; }
+.gn-row.unused { opacity: 0.35; }
+.gn-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gn-row.in > span:not(.gn-val) { flex: 1; min-width: 0; }
+.gn-row input[type="number"], .gn-row input[type="text"], .gn-row select { padding: 2px 5px; font-size: 12px; border-radius: 5px; background: #F4EFE6; color: #1A1814; border: 1px solid #DDD5C6; }
+.gn-row.in input[type="number"] { width: 64px; flex: none; }
+.gn-row.param input[type="number"], .gn-row.param input[type="text"], .gn-row.param select { flex: 1; min-width: 0; width: auto; }
+.gn-row.param > span { color: #625C51; flex: none; }
+.gn-row .check { color: #625C51; font-size: 12px; }
+.gn-val { color: #625C51; font-size: 11.5px; min-width: 30px; text-align: right; }
+.gn-row.out .gn-val { margin-right: auto; text-align: left; }
+.sock { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #9A9384; border: 2px solid #FFFCFA; box-shadow: 0 0 0 1px #6B655B; cursor: crosshair; top: 50%; margin-top: -6px; }
+/* A wider place to press and to let go than the dot that is drawn: the height of its row. */
+.sock::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.sock.in { left: -7px; }
+.sock.out { right: -7px; }
+.sock.in.wired, .sock:hover { background: var(--led); }
+.gn-row.cc { flex-wrap: wrap; }
+.gn-row.cc input[type="range"] { flex: 1 1 100%; }
+.gn-cc-v { flex: 1; color: #625C51; }
+.gn.open { z-index: 6; }
+.gn-row.targets { position: relative; }
+.gn-pick { flex: 1; min-width: 0; text-align: left; border: 1px solid #DDD5C6; background: #F4EFE6; color: #1A1814; border-radius: 5px; padding: 2px 22px 2px 7px;
+  font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+.gn-pick::after { content: "▾"; position: absolute; right: 7px; top: 1px; color: #625C51; }
+.gn-pop { position: absolute; left: 11px; right: 11px; top: 100%; margin-top: 3px; background: #FFFCFA; border: 1px solid #B9B2A4; border-radius: 7px;
+  box-shadow: 0 6px 18px rgba(26, 24, 20, 0.2); padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow-y: auto; z-index: 7; }
+.gn-pop .check { color: #1A1814; font-size: 12px; white-space: nowrap; }
+.btn.power[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
+.btn.power[aria-pressed="false"] { color: var(--muted); }
+.node-menu { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--rule); border-radius: 9px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 6px; display: flex; flex-direction: column; width: 176px; max-height: 86%; overflow-y: auto; }
+.node-menu h3 { font-size: 11px; color: var(--faint); padding: 5px 8px 2px; letter-spacing: 0.06em; }
+.node-menu button { border: 0; background: transparent; text-align: left; padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: normal; }
+.node-menu button:hover { background: var(--ghost); }
+.node-hint { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; color: #5A5347; z-index: 3; pointer-events: none; padding: 24px; }
+.node-hint strong { color: #1B1813; font-size: 15px; font-weight: 600; }
+.node-hint .btn { pointer-events: auto; background: #fff; color: #2A2620; border-color: #CFC9BD; }
+
+/* ── Help ────────────────────────────────────────────── */
+dialog.help { border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); color: var(--ink); padding: 0; width: min(92vw, 760px); max-height: 86vh; }
+dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
+.help-head { position: sticky; top: 0; display: flex; align-items: center; gap: 6px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--rule); }
+.help-head .seg { margin-right: auto; }
+.help-body { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.help-body section { display: flex; flex-direction: column; gap: 8px; }
+.help-body h3 { font-size: 13px; }
+.help-body p { margin: 0; color: var(--muted); font-size: 13px; }
+.help-body table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.help-body th, .help-body td { text-align: left; vertical-align: top; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--ghost); }
+.help-body th { font-weight: 600; white-space: nowrap; width: 1%; }
+.help-body td.num, .help-body th.num { font-variant-numeric: tabular-nums; }
+.help-body ol { margin: 0; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.help-body .start-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
+.start-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--ghost); }
+.start-steps li:last-child { border-bottom: 1px solid var(--ghost); }
+.start-steps .n { font: 600 13px var(--mono); color: var(--led); line-height: 20px; }
+.start-steps li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.start-steps b { font-weight: 600; }
+.start-steps li > div > b:first-child { font-size: 13.5px; line-height: 20px; }
+.start-steps li > div > span { font-size: 13px; color: var(--muted); }
+.start-steps li > div > span.now { color: var(--ink); font-size: 12.5px; }
+.start-steps li > div > span.now:empty { display: none; }
+.start-steps .btn { white-space: nowrap; }
+.help-body kbd { font: 12px var(--mono); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--cream); white-space: nowrap; }
+
+.toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--cream); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 20; max-width: min(92vw, 560px); }
+
+@media (max-width: 1040px) {
+  html, body { height: auto; }
+  .grid, .pats, .shows, #setup-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  /* One column (a phone on the hub's Wi-Fi, a narrow window) is a remote: what a show is played with first -
+     the pattern, brightness and sleep for all panels, and the scenes - then the map, the panel chosen on it,
+     and last the rules, folded into one line that says what they are. */
+  #stage-page > .rules { display: contents; }
+  .remote, .rules-rest { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; }
+  .remote { order: 1; padding: 14px; gap: 18px; }
+  .center { order: 2; }
+  .insp { order: 3; }
+  .rules-rest { order: 4; }
+  .fold-line { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 44px; padding: 7px 14px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; text-align: left; }
+  .rules-rest.open .fold-line { border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--ghost); }
+  .fold-lab { flex: none; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+  .fold-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink); }
+  .fold-open { flex: none; font-size: 12.5px; }
+  .fold-line:hover .fold-open, .fold-line:hover .fold-lab { color: var(--ink); }
+  .rules-body { display: flex; flex-direction: column; gap: 18px; padding: 14px; }
+  .rules-rest:not(.open) .rules-body { display: none; }
+  .col { overflow: visible; }
+  .stage { flex: none; height: min(68vw, 420px); }
+  .stats { flex: 1 1 auto; justify-content: flex-start; }
+  .hub-sum { margin-left: -8px; }
+  .hub-more { right: auto; left: 0; }
+}
+@media (max-width: 700px) {
+  .stage-hint { display: none; }
+  .stage-lost { place-content: end center; padding: 8px; }      /* the map's tools take two rows here: the notice goes under them */
+  .stage-lost > div { padding: 10px 12px; gap: 6px; }
+  /* Help on a phone: its six topics in two rows of three under Close, none cut off */
+  #help .help-head { flex-wrap: wrap; }
+  #help .help-head .seg { order: 2; flex: 1 0 100%; margin-right: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #help .help-head .seg button { padding: 5px 4px; border-left: 1px solid var(--rule); }
+  #help .help-head .seg button:nth-child(3n+1) { border-left: 0; }
+  #help .help-head .seg button:nth-child(n+4) { border-top: 1px solid var(--rule); }
+  #help-close { margin-left: auto; }
+  .start-steps li { grid-template-columns: 18px minmax(0, 1fr); }
+  .start-steps .btn { grid-column: 2; justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* This computer's screen: its block in the inspector, its steps on the
+   Setup page, and the window that gives each pattern its picture. */
+#scr-mini, #scrs-preview { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; border: 1px solid var(--rule); }
+#scr-mini .scr-area, #scrs-preview .scr-area { position: absolute; overflow: hidden; background: #000; }
+#scr-mini .scr-label, #scrs-preview .scr-label { position: absolute; left: 8px; right: 8px; bottom: 6px; color: #bbb; font-size: 11px; text-align: center; pointer-events: none; text-shadow: 0 1px 3px #000; }
+.scr-win-pill { position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 999px; background: rgba(12, 11, 9, 0.78); color: #EDE7DB; border: 1px solid rgba(255, 255, 255, 0.16); font: 10.5px/1.5 var(--mono); pointer-events: none; z-index: 3; }
+#scr-quick-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#scr-cur-pat { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-badge { font: 11px/1.4 var(--mono); color: var(--muted); white-space: nowrap; }
+.scr-badge.none { color: var(--warn); }
+.scr-miss { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0 6px 10px; border-left: 2px solid var(--warn); font-size: 12.5px; color: var(--muted); }
+.scr-miss span { flex: 1; min-width: 140px; }
+.scr-invite .actions { margin-top: 2px; }
+.scr-mode-seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--cream); flex: none; }
+.scr-mode-seg button { border: 0; background: transparent; padding: 3px 9px; font: 11.5px/1.4 var(--mono); cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
+.scr-mode-seg button:first-child { border-left: 0; }
+.scr-mode-seg button.missing { color: var(--faint); }
+.scr-mode-seg button.missing:hover { color: var(--ink); }
+.scr-mode-seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+
+/* Three steps, each a lamp that lights when it is done. */
+.scr-steps { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; }
+.scr-steps li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--ghost); }
+.scr-steps li > div { display: flex; flex-direction: column; min-width: 0; }
+.scr-steps b { font-weight: 600; font-size: 13px; }
+.scr-steps li > div span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.scr-steps li.due > div span { color: var(--warn); }
+.lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--ghost); box-shadow: inset 0 0 0 1px var(--rule); }
+li.done > .lamp { background: var(--led); box-shadow: 0 0 0 3px color-mix(in srgb, var(--led) 22%, transparent), 0 0 10px color-mix(in srgb, var(--led) 55%, transparent); }
+li.due > .lamp { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
+
+dialog.sheet { width: min(96vw, 1080px); max-height: 90vh; }
+dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
+.sheet-title { font-size: 14px; }
+.scrs-head-meta { margin-right: auto; font: 12px/1.3 var(--mono); color: var(--muted); }
+
+/* The pictures window: the patterns down the left, the one on the screen on the right. */
+dialog.studio { width: min(96vw, 1160px); height: min(90vh, 860px); max-height: 90vh; overflow: hidden; }
+dialog.studio[open] { display: flex; flex-direction: column; }
+.studio-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.studio-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--rule); background: var(--cream); }
+.studio-list.over { box-shadow: inset 0 0 0 2px var(--led); }
+.studio-list-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 14px; font-size: 12px; color: var(--muted); }
+.studio-list-head span { flex: 1; min-width: 0; }
+.studio-list-head b { color: var(--warn); font-weight: 600; }
+.studio-rows { list-style: none; margin: 0; padding: 0 6px 8px; flex: 1; min-height: 0; overflow-y: auto; }
+.studio-rows:focus { outline: none; }
+.studio-rows:focus-visible li[aria-selected="true"] { outline: 2px solid var(--led); outline-offset: -2px; }
+.studio-rows li { display: grid; grid-template-columns: 14px 26px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+.studio-rows li:hover { background: var(--ghost); }
+.studio-rows li[aria-selected="true"] { background: var(--ink); color: var(--cream); }
+.studio-rows li.over { box-shadow: inset 0 0 0 2px var(--led); }
+.studio-rows .n { font: 12px var(--mono); color: var(--faint); text-align: right; }
+.studio-rows li[aria-selected="true"] .n { color: var(--cream); opacity: 0.7; }
+.studio-rows .who { display: flex; flex-direction: column; min-width: 0; }
+.studio-rows .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-rows .sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-rows li[aria-selected="true"] .sub { color: inherit; opacity: 0.75; }
+.studio-rows .dot { width: 7px; height: 7px; border-radius: 50%; justify-self: center; }
+.studio-rows li.live .dot { background: var(--led); box-shadow: 0 0 6px var(--led); }
+.studio-rows .by { display: flex; gap: 3px; }
+.studio-rows .tag { font: 10.5px/1.5 var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); }
+.studio-rows .tag.on { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+.studio-rows li[aria-selected="true"] .tag { border-color: color-mix(in srgb, var(--cream) 35%, transparent); color: var(--cream); }
+.studio-rows li[aria-selected="true"] .tag.on { background: var(--cream); color: var(--ink); }
+.studio-rows .tag.none { border-style: dashed; border-color: var(--warn); color: var(--warn); }
+.studio-rows .tag.wall { border-color: var(--warn); color: var(--warn); }
+.studio-list-foot { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 12px 14px; border-top: 1px solid var(--rule); }
+
+.studio-main { min-width: 0; min-height: 0; overflow-y: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 10px; }
+.studio-main > * { flex: none; }
+.studio-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.studio-title h3 { flex: 1; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-title h3 .num { color: var(--faint); font-weight: 500; margin-right: 6px; }
+.studio-title .btn { padding: 2px 8px; }
+.studio-title .scr-mode-seg { margin-left: 6px; }
+#scrs-preview { max-height: 46vh; }
+#scrs-meta { font-size: 11.5px; line-height: 1.4; }
+
+.studio-drop { border: 1.5px dashed var(--rule); border-radius: 9px; background: var(--cream); transition: border-color 0.15s, background-color 0.15s; }
+.studio-drop:focus-within, .studio-drop.over { border-color: var(--led); background: color-mix(in srgb, var(--led) 6%, var(--cream)); }
+.studio-drop.took { border-style: solid; border-color: var(--ok); }
+.studio-drop textarea { display: block; width: 100%; min-height: 66px; max-height: 260px; resize: vertical; border: 0; background: transparent; padding: 10px 12px 4px; font: 12px/1.5 var(--mono); color: var(--ink); }
+.studio-drop textarea:focus { outline: none; }
+.studio-drop textarea::placeholder { color: var(--muted); font-family: var(--sans); font-size: 13px; }
+.studio-drop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px 12px; }
+.studio-drop-foot .scrs-status { flex: 1; min-width: 160px; }
+.studio-fold { margin-top: 2px; border-top: 1px solid var(--ghost); padding-top: 8px; }
+.studio-fold > summary { font-size: 13px; }
+
+.scrs-display { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.scrs-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; }
+.scrs-res-row { display: flex; align-items: center; gap: 6px; }
+.scrs-res-row input[type="number"] { width: 92px; flex: 1; }
+.scrs-res-row .sep { color: var(--faint); font-size: 12px; flex: none; }
+.scrs-scale-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scrs-scale-bar > span { font-size: 11.5px; color: var(--faint); }
+
+.scrs-editor { display: flex; flex-direction: column; gap: 10px; }
+.scrs-ed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scrs-ed-pane { display: flex; flex-direction: column; gap: 8px; }
+.scrs-code { width: 100%; box-sizing: border-box; min-height: 185px; max-height: 360px; resize: vertical; font: 12px/1.45 var(--mono); padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); tab-size: 2; }
+.scrs-code.readonly { min-height: 160px; color: var(--muted); }
+.scrs-status { font-size: 12px; margin: 0; color: var(--muted); }
+.scrs-status.ok { color: var(--ok); }
+.scrs-status.bad { color: var(--bad); }
+.scrs-status.due { color: var(--warn); }
+.scrs-pm-meta { font: 11.5px/1.45 var(--mono); color: var(--muted); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; }
+
+@media (max-width: 780px) {
+  dialog.studio { height: 92vh; }
+  .studio-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 34%) minmax(0, 1fr); }
+  .studio-list { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .studio-list-foot { display: none; }
+  .studio-main { padding: 12px 14px 16px; }
+  .scrs-grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+<link rel="stylesheet" href="Sound/shell.css"><link rel="stylesheet" href="Studio/project.css"><link rel="stylesheet" href="Studio/panels.css"><link rel="stylesheet" href="Studio/midi.css"><link rel="stylesheet" href="Studio/ensemble.css"></head>
+<body>
+
+<header class="bar">
+  <nav hidden id="en-pages" class="seg" aria-label="Workspaces">
+<button type="button" id="page-panels" aria-pressed="false">Panels</button>
+<button type="button" id="page-stage" aria-pressed="false">Map</button>
+<button type="button" id="page-midi" aria-pressed="false">MIDI</button>
+<button type="button" id="page-nodes" aria-pressed="false">Nodes</button>
+<button type="button" id="page-patterns" aria-pressed="false">Patterns</button>
+<button type="button" id="page-shows" aria-pressed="false">Shows</button>
+<button type="button" id="page-setup" aria-pressed="false">Setup</button>
+</nav><div class="conn">
+    <div class="seg" role="group" aria-label="How to reach the hub">
+      <button type="button" id="conn-demo" aria-pressed="true">Demo</button>
+      <button type="button" id="conn-usb" aria-pressed="false">USB</button>
+      <button type="button" id="conn-wifi" aria-pressed="false">Wi-Fi</button>
+    </div>
+    <span class="pill" id="conn-status">Starting</span>
+    <button type="button" class="btn small" id="conn-port" hidden>Other port …</button>
+  </div>
+  <div class="stats num" id="hub-stats">
+    <button type="button" class="hub-sum" id="hub-sum" aria-expanded="false" aria-controls="hub-more" hidden></button>
+    <div class="hub-more" id="hub-more" role="region" aria-label="What the hub counts" hidden>
+      <dl id="hub-nums"></dl>
+      <p class="note">Counted since the hub started. +n: in the last minute.</p>
+    </div>
+  </div>
+  <details id="en-tools"><summary aria-label="Tools and help" title="Undo, redo, map theme and help">•••</summary><div><button type="button" class="btn small" id="undo-btn" aria-label="Undo" disabled>↶ Undo</button>
+  <button type="button" class="btn small" id="redo-btn" aria-label="Redo" disabled>↷ Redo</button>
+  <div class="seg small" role="group" aria-label="Colours" id="theme">
+    <button type="button" id="theme-auto" aria-pressed="true" title="As this computer is set">Auto</button>
+    <button type="button" id="theme-light" aria-pressed="false">Light</button>
+    <button type="button" id="theme-dark" aria-pressed="false" title="For a dark room: the map goes dark too">Dark</button>
+  </div>
+  <button type="button" class="btn small" id="help-open" aria-haspopup="dialog">Help</button>
+</div></details></header>
+<main class="pf" id="panels-page" hidden>
+ <div class="en-head">
+  <div><div class="en-kicker" id="en-mode">ENSEMBLE</div><h2>Panels</h2></div>
+  <div class="en-actions"><button id="en-map">Open map</button><button class="primary" id="en-setup">＋ Add panels</button></div>
+ </div>
+ <div id="en-issue" role="status" hidden></div>
+ <div class="en-grid">
+  <div class="en-stage">
+   <section class="en-box en-devices">
+    <header><h3 id="en-online">Devices</h3><span class="en-note" id="en-count"></span>
+     <input type="search" id="en-search" placeholder="Filter panels" aria-label="Filter by name, number or pattern" autocomplete="off">
+     <select id="en-filter" aria-label="Filter devices"><option value="all">All devices</option><option value="online">Online</option><option value="offline">Offline</option><option value="linked">Linked</option><option value="screens">Screens</option></select>
+    </header>
+    <div class="en-table" role="region" aria-label="Panel list">
+     <div class="en-line en-columns"><span>Device</span><span>Pattern</span><span>Knobs · K1–4</span><span>Link</span><span>State</span></div>
+     <div id="en-list"></div>
+     <div id="en-none" hidden></div>
+    </div>
+   </section>
+   <section class="en-box en-detail">
+    <header><div><span class="en-kicker">INSPECTOR</span><h3 id="en-title">Select a panel</h3></div>
+     <div class="en-actions"><button class="primary" id="en-display-connect" hidden>Connect screen ↗</button><button id="en-find">Identify</button><button id="en-settings">Settings</button><button class="outline" id="en-inspect">Edit on map ↗</button></div>
+    </header>
+    <div id="en-meta" class="en-note"></div>
+    <div id="en-traces"></div>
+    <div class="en-actions en-controls"><span id="en-source-label" class="en-note"></span><button id="en-patterns">Patterns ↗</button><button id="en-shows">Shows ↗</button></div>
+   </section>
+  </div>
+  <aside class="en-rack">
+   <section class="en-box en-signal">
+    <header><h3>MIDI</h3><button class="bare" id="en-midi">MIDI monitor ↗</button></header>
+    <div class="en-pair"><span>Hub output</span><b id="en-usb">Waiting</b></div>
+    <div class="en-pair"><span>Routing</span><button class="bare" id="en-nodes">Nodes ↗</button></div>
+    <p id="en-midi-note"></p>
+   </section>
+   <section class="en-box">
+    <header><h3>Panel scenes</h3><button class="bare" id="en-manage">Manage ↗</button></header>
+    <div id="en-scenes"></div><p id="en-scene-hint">Save a layout on the map to recall it here.</p>
+   </section>
+   <section class="en-box" id="project-review">
+    <header><h3>Project layout</h3><button type="button" class="outline" id="project-open" hidden>Review import</button></header>
+    <p id="project-summary">Imported layouts and panel scenes appear here for review.</p>
+   </section>
+  </aside>
+ </div>
+</main>
+<main class="pf" id="midi-page" hidden></main>
+<dialog class="pf" id="project-dialog" aria-labelledby="project-title">
+  <header><h2 id="project-title">Map project devices</h2><button type="button" class="bare" id="project-close">Cancel</button></header>
+  <p id="project-from"></p><div id="project-match"></div>
+  <div id="project-parts"></div><p id="project-impact" role="status"></p>
+  <footer><button type="button" class="primary" disabled id="project-apply">Apply selected changes</button></footer>
+</dialog>
+<main class="grid" id="stage-page" hidden>
+
+  <!-- The left column. Its first half is what a show is played with - every panel's pattern, brightness and
+       sleep, and the scenes - and comes first where the page is one column (a phone): a remote. The rules
+       after it fold into one line there. Side by side, the two halves are one column, as they always were. -->
+  <section class="col rules" aria-label="Link rules">
+    <div class="remote" id="remote" role="group" aria-label="All panels and scenes">
+    <div class="group" id="all-box">
+      <h2>All panels</h2>
+      <div class="field"><label for="all-pattern">Pattern</label><div class="step">
+        <button type="button" class="btn" id="all-pattern-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
+        <select id="all-pattern"></select>
+        <button type="button" class="btn" id="all-pattern-next" aria-label="Next pattern" title="Next pattern">▶</button>
+      </div></div>
+      <div class="row"><label for="all-bright">Brightness</label><div class="grow"><input type="range" id="all-bright" min="5" max="255" step="1" value="128"></div><span class="val num" id="all-bright-v">–</span></div>
+      <div class="actions"><button type="button" class="btn small" id="all-sleep" aria-pressed="false">Sleep</button></div>
+      <p class="note" id="all-pattern-warn" style="color:var(--warn)" hidden></p>
+    </div>
+
+    <div class="group" id="scn-box">
+      <div class="scn-head"><h2>Scenes</h2><span class="note" id="scn-now"></span>
+        <button type="button" class="btn small toggle" id="scn-edit" aria-pressed="false" aria-controls="scn-more" title="Save, name and empty scenes">Edit</button></div>
+      <div id="scn-grid" role="group" aria-label="Call a scene"></div>
+      <p class="note" id="scn-none" hidden>No scenes yet. Set the panels as they should look, then <b>Edit</b> and <b>Save</b>.</p>
+      <button type="button" class="btn due" id="scn-quick" hidden></button>
+      <div id="scn-more" hidden>
+        <p class="note">Save keeps what every panel shows now under that number. Ctrl+Z takes it back.</p>
+        <div id="scn-rows"></div>
+        <label class="check" title="Off: one graph for every scene - a scene is the panels' patterns and knobs and where the controllers were, and calling it leaves the graph alone. On: a scene also keeps the node graph the hub is running and whether Nodes is on, and calling it brings them back"><input type="checkbox" id="scn-nodes" checked> Save the nodes too</label>
+        <p class="note">From a DAW: a note on MIDI channel 16 calls a scene. C1 is the first, G1 the eighth.</p>
+      </div>
+    </div>
+    </div>
+
+    <div class="rules-rest" id="rules-rest">
+    <!-- One column only: the rules are this one line, saying what they are, until it is pressed. -->
+    <button type="button" class="fold-line" id="rules-fold" aria-expanded="false" aria-controls="rules-body" title="Open the rules">
+      <span class="fold-lab">Rules</span>
+      <span class="fold-now" id="rules-fold-now">When a knob turns · K4</span>
+      <span class="fold-open" id="rules-fold-open">Open</span>
+    </button>
+    <div class="rules-body" id="rules-body">
+    <!-- One row says where a turn goes, for every knob and the pattern. Knob by
+         knob, and how a ripple moves, are folded under it: most shows set them once. -->
+    <div class="group" id="rules-box">
+      <h2>When a knob turns</h2>
+      <div id="links"></div>
+      <details class="more" id="rules-more">
+        <summary>Knob by knob · Speed · Glide</summary>
+        <div id="links-each"></div>
+        <div class="row"><label for="cfg-speed">Speed</label><div class="grow"><input type="range" id="cfg-speed" min="0.2" max="12" step="0.1" value="2"></div><span class="val num" id="cfg-speed-v">2 units/s</span></div>
+        <div class="row"><label for="cfg-glide">Glide</label><div class="grow"><input type="range" id="cfg-glide" min="0" max="1500" step="10" value="80"></div><span class="val num" id="cfg-glide-v">80 ms</span></div>
+        <p class="note">Speed: how fast a ripple crosses the map. Glide: how softly a value from another panel arrives, the screen's too. 0 is at once.</p>
+      </details>
+    </div>
+
+    <div class="group" id="k4-box">
+      <h2>K4</h2>
+      <div class="seg small wide" role="group" aria-label="What K4 does">
+        <button type="button" id="cfg-k4-pattern" aria-pressed="true">Steps patterns</button>
+        <button type="button" id="cfg-k4-knob" aria-pressed="false">Fourth knob</button>
+      </div>
+      <details class="more" id="k4-range">
+        <summary id="k4-range-sum">Patterns 0 to the last · 3 clicks each</summary>
+        <div class="row"><label for="cfg-pmin">From</label><input type="number" id="cfg-pmin" min="0" max="254" value="0"><span class="note">to</span><input type="number" id="cfg-pmax" min="0" max="255" value="255" aria-label="To pattern"></div>
+        <div class="row"><label for="cfg-k4s">Clicks</label><input type="number" id="cfg-k4s" min="1" max="24" value="3"><span class="note" style="flex:1">for one pattern</span></div>
+        <p class="note">255 runs to the last pattern in the set.</p>
+      </details>
+    </div>
+
+    <div class="group" id="demo-box" hidden>
+      <h2>Demo</h2>
+      <div class="row"><label for="demo-count">Panels</label><div class="grow"><input type="range" id="demo-count" min="2" max="24" step="1" value="10"></div><span class="val num" id="demo-count-v">10</span></div>
+      <div class="row"><label for="demo-lat">Latency</label><div class="grow"><input type="range" id="demo-lat" min="0" max="200" step="5" value="5"></div><span class="val num" id="demo-lat-v">5 ms</span></div>
+      <div class="row"><label for="demo-loss">Loss</label><div class="grow"><input type="range" id="demo-loss" min="0" max="60" step="5" value="0"></div><span class="val num" id="demo-loss-v">0 %</span></div>
+      <div class="actions"><button type="button" class="btn small" id="demo-hub-restart">Restart the hub</button></div>
+    </div>
+    </div>
+    </div>
+  </section>
+
+  <section class="center">
+    <div class="stage" id="stage">
+      <div class="stage-tools">
+        <div class="seg" role="group" aria-label="The map flat, or as a room">
+          <button type="button" id="view-2d" aria-pressed="true" title="Drag: move · Drag empty space: box select · Shift+click: add to the selection · Middle button (or Alt) drag: pan · Wheel: zoom · A: select all">2D</button>
+          <button type="button" id="view-3d" aria-pressed="false" title="As in Blender. Middle button: orbit · Shift+middle: pan · Wheel: zoom · Numpad 1/3/7: front/right/top, 5: perspective/orthographic · G: move, R: rotate (X/Y/Z for an axis, Ctrl snaps, type a number) · Drag empty space: box select · Shift+click: add · A: all · Home: frame all. No middle button: Alt+drag. No numpad: the number keys">3D</button>
+        </div>
+        <button type="button" class="btn" id="map-fit">Frame all</button>
+        <select id="map-arrange" aria-label="Arrange the panels">
+          <option value="">Arrange …</option>
+          <option value="row">Row</option>
+          <option value="grid">Grid</option>
+          <option value="ring">Ring</option>
+          <option value="stagger">Staggered rows</option>
+        </select>
+        <button type="button" class="btn toggle" id="map-wire" aria-pressed="false" title="Wires between panels. On: drag from one panel to another to join them (again to part them), drag across wires from empty space to cut them. Without this: the same with the right button (Ctrl + right button cuts), and F joins the selected panels">Wire</button>
+        <button type="button" class="btn" id="map-identify">Show all marks</button>
+        <button type="button" class="btn" id="map-addresses" title="Copies the address of every connected panel, one a line. For putting firmware on over Wi-Fi.">Copy addresses</button>
+      </div>
+      <canvas id="map" tabindex="0" aria-label="Panel layout"></canvas>
+      <div class="stage-lost" id="stage-lost" hidden>
+        <div role="status">
+          <strong id="stage-lost-title"></strong>
+          <span id="stage-lost-says"></span>
+          <div class="actions">
+            <button type="button" class="btn small" id="stage-lost-port">Pick the port …</button>
+            <button type="button" class="btn small" id="stage-lost-demo">Use the demo</button>
+          </div>
+        </div>
+      </div>
+      <div class="stage-empty" id="stage-empty" hidden>
+        <strong>No panels yet</strong>
+        <span>A panel that has been on this hub comes in by itself once it is switched on. A new one is brought in from Setup.</span>
+        <div class="actions"><button type="button" class="btn primary" id="stage-empty-go">Bring panels in</button></div>
+      </div>
+      <!-- The demo turns knobs by itself until somebody does: this says so, on the map where it happens. -->
+      <div class="demo-play" id="demo-play" hidden>
+        <span class="dot" aria-hidden="true"></span>
+        <span id="demo-play-says"></span>
+        <button type="button" class="btn small" id="demo-play-btn"></button>
+      </div>
+    </div>
+
+    <!-- The log is one line: the last thing that happened, what was done here among it. Opened, the lines
+         before it; every line of JSON, and a line typed for the hub, are folded away for developers. -->
+    <section class="log" id="log-box" aria-label="Log">
+      <div class="log-more" id="log-more" hidden>
+        <div class="log-body" id="log" role="log" aria-live="off"></div>
+        <div class="log-foot">
+          <details class="more log-dev" id="log-dev">
+            <summary>For developers</summary>
+            <label class="check"><input type="checkbox" id="log-raw"> Show every line of JSON, both ways</label>
+            <form class="log-form" id="log-form">
+              <input type="text" id="log-input" placeholder='A line for the hub  {"c":"get"}' autocomplete="off" spellcheck="false" aria-label="One line of JSON for the hub">
+              <button type="submit" class="btn small">Send</button>
+            </form>
+          </details>
+          <button type="button" class="btn small quiet" id="log-clear">Clear</button>
+        </div>
+      </div>
+      <button type="button" class="log-line" id="log-line" aria-expanded="false" aria-controls="log-more" title="Open the log">
+        <span class="log-lab">Log</span>
+        <span class="log-last" id="log-last">Nothing yet</span>
+        <span class="log-open" id="log-open">Open</span>
+      </button>
+    </section>
+  </section>
+
+  <section class="col insp" aria-label="Selected panel">
+    <div id="insp-none" class="group">
+      <h2>Panel</h2>
+      <p class="empty">No panel selected</p>
+    </div>
+
+    <div id="insp" class="group" hidden>
+      <div class="insp-head">
+        <span class="big num" id="insp-id">1</span>
+        <div><h3 id="insp-title" style="font-size:14px">Panel</h3><span class="note mono" id="insp-uid"></span></div>
+        <span class="pill" id="insp-state">Connected</span>
+      </div>
+      <div id="map-display" hidden><button class="btn primary" id="map-display-connect">Connect screen ↗</button><p class="note" id="map-display-note"></p></div>
+      <details class="more" id="insp-more">
+      <summary>Number, name, position, links</summary>
+      <div class="two">
+        <label class="field"><span>Number</span><input type="number" id="p-id" min="1" max="250"></label>
+        <label class="field"><span>Name</span><input type="text" id="p-name" maxlength="16" placeholder="By the door"></label>
+        <label class="field"><span>X (units)</span><input type="number" id="p-x" step="0.25"></label>
+        <label class="field"><span>Y (units)</span><input type="number" id="p-y" step="0.25"></label>
+        <label class="field"><span>Z (units)</span><input type="number" id="p-z" step="0.25"></label>
+      </div>
+      <div class="three-up" title="The panel's rotation in 3D, in Blender's X, Y, Z order">
+        <label class="field"><span>Rotation X°</span><input type="number" id="p-rx" step="5"></label>
+        <label class="field"><span>Rotation Y°</span><input type="number" id="p-ry" step="5"></label>
+        <label class="field"><span>Rotation Z°</span><input type="number" id="p-rz" step="5"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="p-linked"> Linked with the other panels</label>
+      <div class="row" style="margin-top:6px"><span class="note" id="p-wires" style="flex:1">No wires</span><button type="button" class="btn small quiet" id="p-unwire" hidden>Remove its wires</button></div>
+      </details>
+    </div>
+
+    <div id="insp-set" class="group" hidden>
+      <h2>Set from the console</h2>
+      <!-- Where a value set here goes: one choice of four. (It was "As a turn | Direct", and under Direct
+           "Selected | Ripple | All" - a Ripple that reached every panel, beside the rules' Ripple that does not.) -->
+      <div class="seg small send-to" role="group" aria-label="Where what is set here goes">
+        <button type="button" id="scope-one" aria-pressed="true" title="The selected panels and no other, whatever the rules say">This panel</button>
+        <button type="button" id="scope-wave" aria-pressed="false" title="Every panel, in a wave out from the selected one, whatever the rules say">Wave to all</button>
+        <button type="button" id="scope-all" aria-pressed="false" title="Every panel at once, whatever the rules say">All at once</button>
+        <button type="button" id="set-turn" aria-pressed="false" title="As if the selected panel's own knob had been turned: the rules (When a knob turns) decide who else takes it">By the rules</button>
+      </div>
+      <p class="note" id="set-says" style="white-space:pre-line"></p>
+      <div class="row" id="set-wait" hidden>
+        <span class="note" id="set-wait-says" style="flex:1;color:var(--warn)"></span>
+        <button type="button" class="btn small" id="set-wait-stop">Stop the show</button>
+      </div>
+      <div class="field"><span>Pattern</span><div class="step">
+        <button type="button" class="btn" id="p-pattern-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
+        <select id="p-pattern" aria-label="Pattern"></select>
+        <button type="button" class="btn" id="p-pattern-next" aria-label="Next pattern" title="Next pattern">▶</button>
+      </div></div>
+      <div id="p-knobs"></div>
+    </div>
+
+    <div id="insp-show" class="group" hidden>
+      <h2>Shows</h2>
+      <div class="step">
+        <select id="p-show" aria-label="Shows on this panel"></select>
+        <button type="button" class="btn" id="p-show-play" aria-pressed="false" aria-label="Play the show" title="Play">▶</button>
+        <button type="button" class="btn" id="p-show-stop" aria-label="Stop the show" title="Stop">■</button>
+        <button type="button" class="btn" id="p-show-delete" aria-label="Delete this show from the panel" title="Delete this show from the panel">✕</button>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="p-show-loop" checked> Loop</label>
+        <button type="button" class="btn small rec" id="p-show-rec" aria-pressed="false" title="Records what the selected panels do. When stopped, each of them loops its own recording at once">● Record</button>
+      </div>
+      <label class="check" title="Off: a recording is knob moves only, and plays on whatever pattern a panel is showing. On: it also holds the pattern the panel was on and every change of it, and switches to them when it plays"><input type="checkbox" id="p-show-rec-pat"> Record patterns too</label>
+      <p class="note" id="p-show-state" role="status"></p>
+    </div>
+
+    <div id="insp-hand" class="group" hidden>
+      <h2>Turn by hand (virtual)</h2>
+      <div id="p-hand"></div>
+      <div class="actions">
+        <button type="button" class="btn small" id="p-power">Power off</button>
+      </div>
+    </div>
+
+    <div id="insp-act" class="group" hidden>
+      <h2>To the panel</h2>
+      <div class="actions">
+        <button type="button" class="btn small" id="p-identify">Mark</button>
+        <button type="button" class="btn small" id="p-sleep">Sleep</button>
+        <button type="button" class="btn small" id="p-reboot">Restart</button>
+        <button type="button" class="btn small" id="p-forget">Remove from the list</button>
+      </div>
+    </div>
+
+    <div id="insp-diag" class="group" hidden>
+      <h2>Diagnostics</h2>
+      <dl class="diag" id="p-diag"></dl>
+    </div>
+  </section>
+
+</main>
+
+<main class="pats" id="pat-page" hidden>
+  <section class="col pat-set" aria-label="Pattern set">
+    <div class="pat-head">
+      <h2>Set</h2>
+      <span class="note num" id="pat-total"></span>
+      <button type="button" class="btn small quiet" id="pat-clear" hidden>Clear</button>
+    </div>
+    <div class="pat-in">
+      <form class="pat-add" id="pat-add">
+        <input type="text" id="pat-link" placeholder="Paste community deck or pattern links" autocomplete="off" spellcheck="false" aria-label="Community deck or pattern links" aria-describedby="pat-says">
+        <button type="submit" class="btn" id="pat-add-go">Add</button>
+        <button type="button" class="btn" id="pat-file-pick" title="Pattern files from this computer: .pfm, with their .json, and shows (.pfs)">Files …</button>
+        <a class="btn" id="pat-open" href="https://patternflow.work/community" target="_blank" rel="noopener">Community ↗</a>
+        <input type="file" id="pat-file" accept=".pfm,.json,.pfs" multiple hidden>
+      </form>
+      <p class="pat-says" id="pat-says" role="status" hidden><span id="pat-says-text"></span><button type="button" class="btn small quiet" id="pat-undo" hidden>Undo</button></p>
+    </div>
+    <p class="note pat-built" id="pat-built" hidden></p>
+    <ol class="pat-list" id="pat-list"></ol>
+    <h2 id="pat-shows-head" hidden>Performances</h2>
+    <ul class="pat-list" id="pat-shows"></ul>
+    <p class="empty" id="pat-empty">Paste a deck's or a pattern's link from the community, or drag one over. Files from this computer work too.</p>
+  </section>
+
+  <section class="col pat-go" aria-label="Put on the panels">
+    <div class="group">
+      <div class="pat-head"><h2>Panels</h2><button type="button" class="btn small quiet" id="pat-check-all" hidden>Select all</button></div>
+      <ul class="pat-panels" id="pat-panels"></ul>
+      <p class="empty" id="pat-none">No panels connected</p>
+      <div class="pat-plan" id="pat-plan" hidden>
+        <p id="pat-plan-what"></p>
+        <p class="when" id="pat-plan-when"></p>
+        <p class="moved" id="pat-plan-nums" hidden></p>
+        <ul id="pat-plan-scenes" hidden></ul>
+        <p class="note" id="pat-plan-midi" hidden></p>
+      </div>
+      <button type="button" class="btn primary" id="pat-install" disabled>Install</button>
+      <div class="actions" id="pat-confirm" hidden>
+        <button type="button" class="btn primary" id="pat-yes">Empty and install</button>
+        <button type="button" class="btn" id="pat-no">Cancel</button>
+      </div>
+      <p class="note" id="pat-why" hidden></p>
+      <p class="note" id="pat-status" role="status"></p>
+    </div>
+  </section>
+</main>
+
+<main class="pats" id="setup-page" hidden lang="en">
+  <section class="col" aria-label="New panels">
+    <div class="group">
+      <div class="pat-head"><h2>New panels</h2><button type="button" class="btn" id="su-scan">Look for new panels</button></div>
+      <p class="note">A panel that knows no Wi-Fi starts a hotspot of its own: <span class="mono">patternflow-</span> and four digits. The hub goes onto that hotspot, gives the panel the hub's Wi-Fi, and comes back. While it is away, some ten seconds for each panel, the panels already here lose the hub and find it again. So this is for before a show, not during one.</p>
+      <ul class="pat-panels" id="su-new"></ul>
+      <p class="empty" id="su-new-none">Nothing looked for yet.</p>
+      <details class="more">
+        <summary>The new panels' hotspot password</summary>
+        <label class="field"><span>Patternflow's own is "patternflow". Change it here only if the panels' was changed</span><input type="text" id="su-pass" value="patternflow" autocomplete="off" spellcheck="false"></label>
+      </details>
+      <button type="button" class="btn primary" id="su-go" disabled>Bring them in</button>
+      <p class="note" id="su-status" role="status"></p>
+    </div>
+    <div class="group">
+      <div class="pat-head"><h2>For the show</h2></div>
+      <label class="check"><input type="checkbox" id="cfg-lock"> Lock the panels' long-press menus</label>
+      <p class="note">A long press at a panel opens Patternflow's own screens, such as the list of patterns. Locked, a visitor turns the knobs and nothing else. The hub keeps it.</p>
+    </div>
+    <div class="group">
+      <div class="pat-head"><h2>Panels on this computer's Wi-Fi</h2></div>
+      <p class="note">A panel that knows another Wi-Fi in its reach, the room's, joins that and starts no hotspot. The hub cannot see it there. If this computer is on that same Wi-Fi, it tells the panel the hub's Wi-Fi itself. Tick the ones that are on it (a panel the hub has met is listed by itself), or add one by the name on its own page: <span class="mono">patternflow-</span> and four digits. Needs the USB cable to the hub.</p>
+      <ul class="pat-panels" id="su-lan"></ul>
+      <form class="pat-add" id="su-lan-add">
+        <input type="text" id="su-lan-name" placeholder="patternflow-1a2b, or an address" autocomplete="off" spellcheck="false" aria-label="A panel's name or address on this computer's Wi-Fi">
+        <button type="submit" class="btn">Add</button>
+      </form>
+      <button type="button" class="btn primary" id="su-lan-go" disabled>Send them to the hub</button>
+    </div>
+  </section>
+  <section class="col" aria-label="Panel settings and firmware">
+    <div class="group" id="cal-box">
+      <div class="pat-head"><h2>Panel settings</h2><button class="btn small" type="button" id="cal-read">Refresh</button></div>
+      <div class="row">
+        <select id="cal-panel" class="grow" aria-label="Physical panel"></select>
+        <button type="button" class="btn small" id="cal-mark">Identify</button>
+        <a class="btn small" id="cal-home" hidden target="_blank" rel="noopener noreferrer">Panel console ↗</a>
+      </div>
+      <div id="cal-readout"></div>
+      <div class="row" id="cal-display" hidden>
+        <label for="cal-level">Brightness</label><input id="cal-level" type="range" min="5" max="255">
+        <output class="mono" for="cal-level" id="cal-value"></output>
+        <button class="btn small" type="button" id="cal-sleep">Sleep</button>
+      </div>
+      <div id="cal-editor" hidden>
+        <table id="cal-table" aria-label="Knob calibration">
+          <thead><tr><th>Knob</th><th>Clicks <span class="raw">/ edges</span></th><th>Direction</th><th>Sensitivity</th></tr></thead>
+          <tbody id="cal-rows"></tbody>
+        </table>
+        <p class="note">4 edges per click is the usual setting. Try 2 for twice the response, or 1 for four times. Turn one click to check the count. Save writes only the changed settings to the selected panel.</p>
+        <div class="row">
+          <button class="btn primary" type="button" id="cal-save" disabled>Save to panel</button>
+          <button class="btn" type="button" id="cal-revert" disabled>Revert</button>
+          <label class="check"><input type="checkbox" id="cal-watch"> Live counts</label>
+        </div>
+      </div>
+      <p id="cal-note" role="status" class="note"></p>
+    </div>
+    <div class="group">
+      <div class="pat-head"><h2>Firmware</h2></div>
+      <p class="note">The ensemble's panel image, <span class="mono">firmware.bin</span>. Choose it once and this browser keeps it. A new panel running anything else gets it as it comes in, and the panels below can be updated with it. About twenty seconds a panel.</p>
+      <div class="row"><button type="button" class="btn" id="su-file-pick">Choose firmware.bin</button><span class="note" id="su-file-info" style="flex:1">None chosen</span></div>
+      <input type="file" id="su-file" accept=".bin,application/octet-stream" hidden>
+      <ul class="pat-panels" id="su-panels"></ul>
+      <p class="empty" id="su-panels-none">No panels connected</p>
+      <button type="button" class="btn primary" id="su-update" disabled>Update the ticked panels</button>
+    </div>
+  </section>
+</main>
+
+<main class="shows" id="show-page" hidden>
+  <section class="col" aria-label="Show library">
+    <div class="pat-head">
+      <h2>Library</h2>
+      <label class="btn small quiet" for="sh-file">Import .pfs</label>
+      <input type="file" id="sh-file" accept=".pfs" multiple hidden>
+    </div>
+    <ul class="lib-list" id="lib-list" role="listbox" aria-label="Saved shows"></ul>
+    <p class="empty" id="lib-empty">Recorded shows are kept here.</p>
+  </section>
+
+  <section class="col" aria-label="Edit the show">
+    <p class="empty" id="sh-none">Choose a show from the library.</p>
+    <div class="sh-body" id="sh-body" hidden>
+      <div class="row"><label for="sh-title">Name</label><input type="text" id="sh-title" class="grow" maxlength="31" autocomplete="off"></div>
+      <canvas id="sh-graph" aria-label="The four knobs over time, and where the pattern changes"></canvas>
+      <div class="sh-grid">
+        <label class="field"><span>Start (s)</span><input type="number" id="sh-start" min="0" step="0.1"></label>
+        <label class="field"><span>End (s)</span><input type="number" id="sh-end" min="0.1" step="0.1"></label>
+        <label class="field"><span>Length (s)</span><input type="number" id="sh-length" min="0.1" step="0.1" title="The kept piece plays over this long: longer is slower, shorter is faster"></label>
+        <div class="field"><span>Speed</span><div class="row"><span class="num" id="sh-speed"></span><button type="button" class="btn small" id="sh-speed-reset">Original speed</button></div></div>
+      </div>
+      <div class="sh-grid" id="sh-knobs"></div>
+      <div class="row"><label for="sh-pattern">Pattern</label><select id="sh-pattern" class="grow"></select></div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="sh-loop" checked> Loop</label>
+        <span class="note num grow" id="sh-info"></span>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn small" id="sh-dup">Duplicate</button>
+        <button type="button" class="btn small" id="sh-reset">Reset to the recording</button>
+        <button type="button" class="btn small" id="sh-export">Save as .pfs</button>
+        <button type="button" class="btn small" id="sh-delete">Remove from the library</button>
+      </div>
+      <h2>Panels</h2>
+      <ul class="pat-panels" id="sh-panels"></ul>
+      <div class="actions">
+        <button type="button" class="btn primary" id="sh-send" disabled>Put on and play</button>
+        <button type="button" class="btn" id="sh-stop">Stop</button>
+      </div>
+      <p class="note" id="sh-status" role="status"></p>
+    </div>
+  </section>
+</main>
+
+<main class="nodes" id="node-page" hidden lang="en">
+  <div class="node-bar">
+    <button type="button" class="btn power" id="ng-power" aria-pressed="false" title="Off: the hub keeps the graph but reads MIDI the plain way (CC 20-28, Program Change). On: the graph runs and the plain mapping is off, so MIDI moves only what is wired">Nodes: Off</button>
+    <button type="button" class="btn" id="ng-add" title="Also Shift+A, right-click, or double-click on empty space">+ Add</button>
+    <button type="button" class="btn" id="ng-fit" title="Home">Frame all</button>
+    <select id="ng-preview" aria-label="The panel whose values the nodes show"></select>
+    <span class="note grow" id="ng-status" role="status"></span>
+    <button type="button" class="btn small" id="ng-send">Send to hub</button>
+    <button type="button" class="btn small" id="ng-example">Example</button>
+    <button type="button" class="btn small" id="ng-export">Export</button>
+    <label class="btn small" for="ng-import">Import</label>
+    <input type="file" id="ng-import" accept=".json" hidden>
+    <button type="button" class="btn small" id="ng-clear">Clear</button>
+  </div>
+  <div class="node-stage" id="ng-stage" tabindex="0" aria-label="Node graph">
+    <svg id="ng-wires" aria-hidden="true"><path class="wires"></path><path class="loose"></path><path class="cut"></path></svg>
+    <div id="ng-world"></div>
+    <div class="node-hint" id="ng-hint">
+      <strong>Wire MIDI to the panels</strong>
+      <span>Shift+A or right-click adds a node. Drag from socket to socket to connect.</span>
+      <button type="button" class="btn" id="ng-hint-example">Start from an example</button>
+    </div>
+    <div class="node-menu" id="ng-menu" hidden></div>
+    <canvas id="ng-mini" aria-label="Where the panels are, and their numbers" hidden></canvas>
+    <div id="ng-scn" aria-label="Scenes">
+      <div class="ng-scn-head"><h2>Scenes</h2><span class="note" id="ng-scn-now"></span></div>
+      <div id="ng-scn-chips"></div>
+      <button type="button" class="btn small primary" id="ng-scn-save" hidden></button>
+    </div>
+  </div>
+</main>
+
+<dialog class="help" id="help" aria-label="Help">
+  <div class="help-head">
+    <div class="seg small" role="group" aria-label="Help topics">
+      <button type="button" id="help-tab-start" aria-pressed="true">Getting started</button>
+      <button type="button" id="help-tab-link" aria-pressed="false">Connecting</button>
+      <button type="button" id="help-tab-map" aria-pressed="false">Map</button>
+      <button type="button" id="help-tab-patterns" aria-pressed="false">Patterns &amp; shows</button>
+      <button type="button" id="help-tab-nodes" aria-pressed="false">Nodes</button>
+      <button type="button" id="help-tab-midi" aria-pressed="false">MIDI</button>
+    </div>
+    <button type="button" class="btn small" id="help-close">Close</button>
+  </div>
+
+  <div class="help-body" id="help-start">
+      <section><h3>Start with your panels</h3>
+      <p>Select a device in Panels to see its live controls. The sliders under the traces change that device only. Use Map for groups and link rules. USB and Wi-Fi connect a hub. Demo uses virtual devices.</p>
+      <p>Open MIDI to inspect channel assignments. Read hub checks the current routing. A panel target shows an intended value. Choose port and Listen can verify the messages received by this computer.</p>
+      <p>For sound, choose the panel under Macro control and open Perform. Auto follows the last panel turned by hand. Local only keeps movements on this computer. All panels broadcasts them. Select Sound to mix or edit loops and Library to save or share a pack.</p>
+      <p>Screen opens a separate window. Including it on the map is optional. Press <kbd>F</kbd> in the screen for full screen. Press <kbd>X</kbd> in either window to stop internal audio. In Live MIDI mode, stop the external player separately.</p></section>
+    <p>From a box of panels to a show, in the order it is done. Each step has its own tab with the rest.</p>
+    <ol class="start-steps">
+      <li><span class="n">1</span><div><b>Connect to the hub</b><span>Plug the hub's USB jack into this computer, press <b>USB</b> at the top and pick <b>Patternflow Ensemble</b>. After that the console connects by itself. On the hub's Wi-Fi instead: press <b>Wi-Fi</b> and send its address, also once. No hub at hand: <b>Demo</b> has ten virtual panels.</span><span class="now" id="start-now-link"></span></div></li>
+      <li><span class="n">2</span><div><b>Bring the panels in</b><span>Switch them on. One that has been on this hub comes in by itself. A new one: <b>Setup</b>, <b>Look for new panels</b>, then <b>Bring them in</b>.</span><span class="now" id="start-now-panels"></span></div><button type="button" class="btn small" data-go="setup">Open Setup</button></li>
+      <li><span class="n">3</span><div><b>Place them as they hang</b><span>On the <b>Map</b>, drag each tile to where its panel is on the wall. <b>Show all marks</b> puts a shape on every panel and the same shape on its tile, so the wall and the map are matched by eye. To make a turn follow a path, right-drag from panel to panel: a wire.</span></div><button type="button" class="btn small" data-go="stage">Open the Map</button></li>
+      <li><span class="n">4</span><div><b>Give them patterns</b><span><b>Patterns</b>: paste the address of a deck from the community and <b>Add</b>, put the rows in order and tick the panels: <b>Install …</b> says what it will change, and a second press puts the set on them.</span></div><button type="button" class="btn small" data-go="patterns">Open Patterns</button></li>
+      <li><span class="n">5</span><div><b>Choose how a turn spreads</b><span><b>When a knob turns</b> on the Map: <b>Solo</b> keeps it on its panel, <b>Sync</b> gives it to every panel at once, <b>Ripple</b> sends it out as a wave.</span></div><button type="button" class="btn small" data-go="stage">Open the Map</button></li>
+      <li><span class="n">6</span><div><b>Keep scenes</b><span>Set the panels as they should look, then <b>Edit</b> under <b>Scenes</b> and <b>Save</b> one row. One press on its button calls it again. A DAW calls them too, with a note on MIDI channel 16.</span><span class="now" id="start-now-scenes"></span></div><button type="button" class="btn small" data-go="stage">Open the Map</button></li>
+      <li><span class="n">7</span><div><b>Before the doors open</b><span><b>For the show</b> in Setup locks the panels' long-press menus, so a visitor turns knobs and nothing else. In a dark room choose <b>Dark</b> at the top. A phone on the hub's Wi-Fi opens <span class="mono">the hub address</span> as a remote.</span></div><button type="button" class="btn small" data-go="setup">Open Setup</button></li>
+      <li><span class="n">8</span><div><b>Check the map</b><span>Verify device positions and names. External display clients already connected to the hub appear as 16:9 screens.</span></div><button type="button" class="btn small" data-go="stage">Open map</button></li>
+    </ol>
+    <p><b>Ctrl+Z</b> undoes what was done from this console, on any page.</p>
+  </div>
+
+  <div class="help-body" id="help-link" hidden>
+    <p>The console goes to the hub by itself where it can. The line beside <b>Demo · USB · Wi-Fi</b> at the top says how things stand.</p>
+    <section>
+      <table>
+        <tr><th>USB, the first time</th><td>Press <b>USB</b> and pick the port named <b>Patternflow Ensemble</b>. The browser remembers it for this page</td></tr>
+        <tr><th>After that</th><td>Open the console with the hub on the cable and it is connected: nothing to press, no port to pick. Plug the hub in later and the console leaves the demo for it</td></tr>
+        <tr><th>A dot on <b>USB</b></th><td>The hub is on the cable and the console is not on it. One press connects</td></tr>
+        <tr><th><b>USB</b> again</th><td>Pressed while connected over USB, it asks for another port</td></tr>
+        <tr><th>Looking for the hub</th><td>The cable came out, the computer slept, or the hub restarted. The page keeps what it last showed, greyed, and connects again by itself when the port is back. If it does not come back, plug the cable in again or restart the hub; <b>Pick the port …</b> asks the browser for it</td></tr>
+        <tr><th>No hub answers</th><td>The port opened and nothing on it speaks like a hub: a hub that is still starting, or another device. <b>Other port …</b> picks again</td></tr>
+        <tr><th><b>Demo</b></th><td>Virtual panels, no hardware. Until somebody sets the panels it turns knobs by itself, as a visitor would: the line at the bottom left of the map says which panel and knob, and <b>Stop</b> · <b>Play</b> there switch it. A pattern, a knob, brightness or a scene set from here stops it, so what you set stays. Pressed by hand, this tab stays in the demo, hub or no hub, until <b>USB</b> or <b>Wi-Fi</b> is pressed</td></tr>
+        <tr><th>No panels yet</th><td>Connected, and the hub has no panels. One that has been on this hub comes in by itself once it is switched on. <b>Bring panels in</b> on the map opens Setup, where <b>Look for new panels</b> brings in new ones</td></tr>
+        <tr><th><b>Wi-Fi</b></th><td>Join the hub’s network, select <b>Wi-Fi</b> and enter <span class="mono">the hub address</span>. To restore a dropped connection, select Wi-Fi and connect again.</td></tr>
+        <tr><th>Demo · trying Wi-Fi</th><td>The hub was last on Wi-Fi, and the console has just opened: it tries that address for about ten seconds while the demo runs, and goes to the hub when it answers. No answer: the demo goes on and the log line says so; <b>Wi-Fi</b> tries again. A hub on the cable comes first, and <b>Demo</b> pressed by hand calls it off</td></tr>
+        <tr><th>Panels 10/10 · Hub OK</th><td>Connected: every panel answers and nothing is wrong. Otherwise the line says what is: panels not answering, the hub short of memory or of room for another panel, MIDI out waiting, and while they keep growing: ripples cut short, packets it cannot read, a busy Wi-Fi. The pointer on one says what to do. Press the line for what the hub counts</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <div class="help-body" id="help-midi" hidden>
+    <p>Plug the hub's USB jack into the computer and a MIDI device named <b>Patternflow Ensemble</b> appears. It is the same cable as the console.</p>
+    <p>This is the plain mapping. It applies while <b>Nodes</b> is off. With Nodes on, <b>Computer → panels</b> below is switched off altogether: MIDI then moves only what the graph wires. What the panels send back to the computer stays the same either way.</p>
+    <section>
+      <h3>Channels</h3>
+      <table>
+        <tr><th class="num">1 – 15</th><td>The panel with that number</td></tr>
+        <tr><th class="num">16</th><td>Every panel</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>Computer → panels</h3>
+      <table>
+        <tr><th class="num">CC 20 – 23</th><td>Knobs K1 – K4, absolute. 0 – 127</td></tr>
+        <tr><th class="num">CC 24 – 27</th><td>Knobs K1 – K4, relative. 64 is no motion, 65 one click up, 63 one click down</td></tr>
+        <tr><th class="num">CC 28</th><td>Brightness. 0 – 127 (darkest to brightest)</td></tr>
+        <tr><th>Program Change</th><td>The pattern number</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>Panels → computer</h3>
+      <table>
+        <tr><th class="num">CC 24 – 27</th><td>On channel n, panel n's K1 – K4, whenever what that panel shows changes (a hand, a ripple arriving, the console)</td></tr>
+        <tr><th>Program Change</th><td>On channel n, panel n's pattern</td></tr>
+        <tr><th class="num">Channel 16</th><td>The value somebody just turned, anywhere: the ensemble as one instrument</td></tr>
+      </table>
+      <p>A knob value the computer sent does not come back; a pattern does. Brightness is received only. Panels numbered 16 and up are not on MIDI.</p>
+    </section>
+  </div>
+
+  <div class="help-body" id="help-map" hidden>
+    <section>
+      <h3>On the Map</h3>
+      <table>
+        <tr><th>All panels</th><td>Top left: one pattern, brightness and <b>Sleep</b> for every panel at once. ◀ ▶ step the pattern</td></tr>
+        <tr><th>The rules</th><td>On the left (on a phone, last), <b>When a knob turns</b>: one row for every knob and the pattern. <b>Solo</b> keeps a turn on its panel, <b>Sync</b> gives it to every linked panel at once, <b>Ripple</b> sends it out as a wave. The line under the row says what it does, or how the knobs differ when they are not all alike. <b>Knob by knob · Speed · Glide</b> opens a row for each knob and the pattern, how fast a ripple crosses the map, and how softly a value from another panel arrives (0: at once, the screen too). Under <b>K4</b>: whether it steps patterns or is a fourth knob, and which patterns it steps through, how many clicks each</td></tr>
+        <tr><th>Scenes</th><td>Eight of them, kept by the hub. A scene is every panel's pattern and four knobs under a number and a name and, with <b>Save the nodes too</b>, the node graph the hub is running and whether Nodes is on. On the Map the eight big buttons under <b>Scenes</b> call them: one press. The one called or saved last is the current one, and its button is dark. When what the panels show (their patterns, a knob or a controller set from here) or the graph is no longer what it keeps, it says <b>changed</b> and <b>Save changes to scene N</b> appears - on the node page <b>Save to scene N</b>: one press saves it there. Set it back to where the scene has it and <b>changed</b> goes. <b>Edit</b> turns the buttons into rows, away from Go: a name, <b>Save</b> keeps the present state in that one, ✕ empties it, and <b>Done</b> brings the buttons back. An empty button opens Edit at its row. On the node page the same eight are the small buttons at the right: a press calls a scene, or fills an empty one. A called scene shows what it was saved with, knobs the nodes drive included: the graph gives nothing until a controller speaks or a value of its own moves, and the controllers are put back where they were when the scene was saved, so it goes on from there. Without <b>Save the nodes too</b> one graph serves every scene. From a DAW a scene is called by a note on MIDI channel 16: C1 the first, up to G1 the eighth (in Live: one MIDI track sent to Patternflow Ensemble on channel 16, and in each scene's row a clip with that one note, its Loop off)</td></tr>
+        <tr><th>The side column</th><td>Says what the selected panel is wired to, and removes its wires. Under <b>Set from the console</b>, where a pattern, knob or brightness set there goes: <b>This panel</b> (the selected ones), <b>Wave to all</b> (every panel, in a wave out from this one), <b>All at once</b>, or <b>By the rules</b> - the way a turn of that panel's own knob would go, so the rules on the left decide who else takes it. The first three go whatever the rules say. The line under the buttons says who takes it as things stand, and it stays as you left it</td></tr>
+        <tr><th>A screen</th><td>Displays registered by other clients appear on the map as 16:9 tiles. Select one to inspect its pattern and controls.</td></tr>
+        <tr><th>Undo</th><td><b>Ctrl+Z</b> undoes and <b>Ctrl+Shift+Z</b> (or Ctrl+Y) does again what was done from this console, on any page: panels moved, turned, numbered or named, wires, the rules, values set from here, the node graph and its switch, scenes saved, replaced, emptied, named or called. The arrows at the top right do the same. What a hand at a panel or MIDI did is not a step and is left alone. In a text field Ctrl+Z is that field's own. The steps are this page's: a reload or another connection starts afresh, from the first thing done after it</td></tr>
+        <tr><th>The log</th><td>The line at the bottom of the Map: the last thing that happened. What was done from this console (a scene called or saved, a pattern or brightness for all panels, the rules, panels moved or wired, Undo) is in the ink's colour, what the hub tells is quieter, a problem is red. A press opens the lines before it, and while it is closed it counts the problems it has not shown. <b>For developers</b> in it shows every line of JSON both ways and sends one of your own</td></tr>
+        <tr><th>Colours</th><td><b>Auto · Light · Dark</b> at the top right. Auto follows the computer; Light or Dark is kept in this browser. In a dark room choose Dark: the map goes dark too, and the panels on it stay dark tiles</td></tr>
+        <tr><th>On a phone</th><td>Or in a window narrower than 1040 pixels: the Map is one column, laid out as a remote. <b>All panels</b> (pattern, brightness, sleep) and the eight scene buttons come first, then the map and the log, then the panel chosen on the map. The rules come last, folded into one line that says what they are, such as <b>Ripple · K4 steps patterns</b>: press it to open <b>When a knob turns</b> and <b>K4</b>. It stays as you left it. A tile too small for <b>Pattern 3</b> says <b>Pat 3</b> or <b>P3</b></td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>The map (2D)</h3>
+      <table>
+        <tr><th>Drag a panel</th><td>Move it. It snaps to 0.25 units; hold <kbd>Alt</kbd> for 0.01</td></tr>
+        <tr><th>Drag empty space</th><td>Select the panels inside the box</td></tr>
+        <tr><th><kbd>Shift</kbd> + click</th><td>Add to or take from the selection. <kbd>A</kbd> all, <kbd>Esc</kbd> none</td></tr>
+        <tr><th>Middle button drag</th><td>Pan. The wheel zooms</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>Wires (both views)</h3>
+      <p>A wire joins two panels. On the left, under <b>When a knob turns</b>, <b>Only along wires</b> is one switch for every knob and the pattern: on, a turn goes only to the panels that can be reached from that panel along wires. Sync reaches them at once; Ripple travels along the wires, round every corner they take, at the ripple's Speed (under <b>Knob by knob · Speed · Glide</b>). A panel with no wire keeps the turn to itself. Off, it goes to every linked panel as before.</p>
+      <table>
+        <tr><th>Right-drag panel → panel</th><td>Join them with a wire. The same again takes the wire away</td></tr>
+        <tr><th><kbd>F</kbd></th><td>Wire the selection, as Blender joins vertices. Two panels: a wire between them (or away with it). More: a chain, each to its nearest</td></tr>
+        <tr><th><kbd>Ctrl</kbd> + right-drag</th><td>Cut every wire the stroke crosses</td></tr>
+        <tr><th><b>Wire</b> button</th><td>The same with the left button: drag panel → panel to join, drag from empty space to cut</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>3D (as in Blender)</h3>
+      <table>
+        <tr><th>Middle button drag</th><td>Orbit. With <kbd>Shift</kbd> pan, with <kbd>Ctrl</kbd> zoom. No middle button: <kbd>Alt</kbd> + left button</td></tr>
+        <tr><th>Wheel</th><td>Zoom</td></tr>
+        <tr><th>Numpad <kbd>1</kbd> <kbd>3</kbd> <kbd>7</kbd></th><td>Front, right, top. <kbd>9</kbd> the opposite side, <kbd>5</kbd> perspective ↔ orthographic, <kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <kbd>8</kbd> orbit by 15°. No numpad: the number keys</td></tr>
+        <tr><th><kbd>Home</kbd></th><td>Frame everything. Numpad <kbd>.</kbd> frames the selection</td></tr>
+        <tr><th><kbd>G</kbd></th><td>Move the selection. <kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd> for one axis, with <kbd>Shift</kbd> for the other two. <kbd>Ctrl</kbd> snaps to 0.25 units; type a number for a distance</td></tr>
+        <tr><th><kbd>R</kbd></th><td>Rotate the selection. <kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd> choose the axis, <kbd>Ctrl</kbd> snaps to 5°; type a number for an angle. <kbd>Alt</kbd> + <kbd>R</kbd> clears the rotation</td></tr>
+        <tr><th>Confirm · cancel</th><td>Click or <kbd>Enter</kbd> · right button or <kbd>Esc</kbd></td></tr>
+        <tr><th>The axes, top right</th><td>Click an end to look from there</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <div class="help-body" id="help-patterns" hidden>
+    <section>
+      <h3>New panels and firmware (Setup)</h3>
+      <p>Open <b>Setup</b>. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about twenty seconds each). Afterwards: place the panel on the Map, give it the set on Patterns. Before the doors open, <b>For the show</b> locks the panels' long-press menus, so a visitor turns the knobs and nothing else.</p>
+      <p>A panel that knows another Wi-Fi in its reach (the room's) joins that and starts no hotspot, and the hub cannot see it. <b>Panels on this computer's Wi-Fi</b> is for those: with this computer on that same Wi-Fi and the USB cable to the hub, tick the panel (or add it by its name, <span class="mono">patternflow-</span> and four digits) and <b>Send them to the hub</b>.</p>
+      <h3>Patterns</h3>
+      <ol>
+        <li>Open <b>Patterns</b> at the top.</li>
+        <li>Copy the address of a pattern or a deck on the community and paste it, then <b>Add</b>. Knob values on the end of the address are fine. Several at once work, and one deck address brings the whole deck. What came, or why it did not, stands under the box, and an address that did not come stays in the box to try again. <b>Files …</b> takes pattern files from this computer.</li>
+        <li>Put the rows in order with ↑ and ↓, or drag them. The order is the panels' pattern numbers, after the patterns built into the panels.</li>
+        <li>On the right each panel says which patterns it holds now. Tick the panels and press <b>Install …</b>. It first says what it is about to do: how many panels it empties, about how long that takes, and which numbers will be other patterns, with the scenes that call them. The second press does it.</li>
+        <li>When it is done every row has a ▶: it plays that pattern on every panel.</li>
+      </ol>
+      <p>A scene keeps a pattern number for each panel, and so does a Program Change from a DAW. After a set in another order those numbers are other patterns: call each scene that was named, choose its patterns again and save it.</p>
+      <p>This computer fetches the files from the community and sends them to the panels through the hub. It needs the internet, and the USB cable to the hub.</p>
+    </section>
+    <section>
+      <h3>Shows (performances)</h3>
+      <p>A show is a recorded loop of patterns and knob moves that a panel plays by itself. A deck with a performance attached brings it along, and <b>Install</b> stores it on the panels too. A <code>.pfs</code> file can be dropped in as well. On the Map, select a panel and use <b>Shows</b> on the right: play (▶), stop (■), loop. With several panels selected it goes to all of them.</p>
+      <p><b>● Record</b>: select panels, press it, play (by hand, the console or MIDI), then <b>■ Stop</b>. Each selected panel loops what it did, at once. A recording is knob moves only, so it can go on any panel showing any pattern; tick <b>Record patterns too</b> and it also holds the pattern and its changes. A recording can be ten minutes long; very busy ones are stored a little coarser. A panel keeps four recordings and drops the oldest. The ✕ beside the list deletes the chosen show from the panel.</p>
+      <p>The <b>Shows</b> page keeps every recording and imported show. Choose one to see its four knob curves and where the pattern changes, then cut it (start, end), stretch it (longer is slower), swap or invert knobs, or put it on another pattern. The recording itself is never changed, so it can always be reset. <b>Put on and play</b> sends it to the ticked panels.</p>
+      <p>A panel playing a show is out of the ensemble for that long: its knobs move no other panel, and it takes no values from the others. Stop the show and it returns to what the ensemble is showing.</p>
+    </section>
+  </div>
+
+  <div class="help-body" id="help-nodes" hidden lang="en">
+    <p>Wire the way from a MIDI controller to the panels. Every edit goes to the hub, which then runs the graph by itself, with or without this page. The hub evaluates the graph <b>once for every panel</b>: mix in a Panel Info output (order, position, random) and each panel gets a different value from the same signal.</p>
+    <p><b>Nodes: On / Off</b> is the switch. Off, the hub keeps the graph but ignores it, and MIDI works the plain way (the MIDI tab). On, the plain way is off and MIDI reaches the panels through wires only: a controller no wire uses moves nothing, and so does a Program Change (wire Pattern and Brightness on a Panel Output instead). It is one or the other, never both.</p>
+    <section>
+      <h3>Controls</h3>
+      <table>
+        <tr><th><kbd>Shift</kbd> + <kbd>A</kbd></th><td>Add a node. Also right-click, double-click on empty space, or <b>+ Add</b></td></tr>
+        <tr><th>Drag a socket</th><td>Connect. Drag a connected input away to disconnect. Dropping on a node takes its first free input</td></tr>
+        <tr><th><kbd>Ctrl</kbd> + right-drag</th><td>Cut Links: every wire the stroke crosses is removed. <kbd>Ctrl</kbd> + left-drag from empty space does the same</td></tr>
+        <tr><th>Drag a title</th><td>Move. <kbd>Shift</kbd> + click selects several, <kbd>A</kbd> all, <kbd>Alt</kbd> + <kbd>A</kbd> none</td></tr>
+        <tr><th><kbd>Shift</kbd> + <kbd>D</kbd></th><td>Duplicate. <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd> / <kbd>X</kbd> copy, paste (at the pointer), cut. Wires between the copied nodes come along</td></tr>
+        <tr><th><kbd>X</kbd> · <kbd>Delete</kbd></th><td>Delete the selected nodes</td></tr>
+        <tr><th>Drag empty space · wheel</th><td>Pan · zoom. <kbd>Home</kbd> frames everything</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>Nodes</h3>
+      <table>
+        <tr><th>MIDI CC</th><td>One controller: a channel and a CC number, as 0–1. <b>Learn</b>, then move the controller, and the numbers fill in. Name it. Its slider moves the value without the controller</td></tr>
+        <tr><th>Value · Time · LFO · Noise</th><td>A number · seconds running · a wave (sine, triangle, saw, square) · a slow wander</td></tr>
+        <tr><th>Panel Info</th><td>Of the panel being evaluated: its number, order (0–1), position on the map, and a random number of its own</td></tr>
+        <tr><th>Panel Knobs</th><td>Where that panel's own K1–K4 are now (a hand's turn as an input)</td></tr>
+        <tr><th>Math · Expression</th><td>Add, multiply, invert … · a formula you type</td></tr>
+        <tr><th>Map Range · Clamp · Mix</th><td>0–1 onto 0.2–0.8 · keep inside limits · between two values</td></tr>
+        <tr><th>Smooth · Snap · Switch</th><td>Follow slowly · quantise to steps · choose by a condition</td></tr>
+        <tr><th>Panel Output</th><td>K1–K4 (0–1), Pattern (index), Brightness (0–1). Only connected sockets are sent. Click the line under the title to choose the panels: all, or some. Duplicate it for different panels</td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>Expression</h3>
+      <p><code>a b c d</code> (the inputs) <code>t</code> (seconds) <code>pi</code> · <code>+ - * / % ^ &gt; &lt;</code> · <code>sin cos abs floor round fract sqrt sign noise min max pow mod clamp(x, lo, hi) mix(a, b, f) select(cond, yes, no)</code></p>
+      <p>For example <code>0.5 + 0.5 * sin(t + a * 6)</code></p>
+    </section>
+    <p>A knob turned by hand stays where the hand left it until the graph's value for it moves again. A panel that is playing a show takes nothing from the graph.</p>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script src="Core/pfe_sim.wasm.js"></script>
+<script src="Core/pfs.js"></script>
+<script src="Core/graph.js"></script>
+<script src="Studio/ensemble.js"></script>
+<script src="Studio/midi.js"></script>
+
+<script src="Core/screen.js"></script>
+<script src="Core/bridge.js"></script>
+<script src="Core/app.js"></script>
+</body></html>
