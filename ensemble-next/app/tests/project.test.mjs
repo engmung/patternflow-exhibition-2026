@@ -3,9 +3,26 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {modules} from '../scripts/modules.mjs'
 import {build} from 'esbuild'
+import {unzipSync} from 'fflate'
 const {cleanProject,decode,unpack,pack,encode,blank,cleanBindings,copy,graphData}=await modules()
 const output=await build({stdin:{contents:"export * from './src/control.ts';export * from './src/performances.ts'",resolveDir:process.cwd()},format:'esm',bundle:true,write:false})
 const {Control,performances,performanceControls}=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
+test('the portable panel pack has exactly the three scored sets in key order and matches every project',async()=>{
+ const pack=unzipSync(await readFile('public/Ensemble-Panel-Trio.zip'))
+ const modules=performances.filter(set=>set.module)
+ const ids=modules.map(set=>set.module)
+ assert.deepEqual(ids,['noel_portrait','saturn_eclipse','neon_shift'])
+ assert.deepEqual(new TextDecoder().decode(pack['catalog.txt']).trim().split(/\r?\n/),ids)
+ assert.deepEqual(Object.keys(pack).sort(),['catalog.txt',...ids.flatMap(id=>[id+'.pfm',id+'.json'])].sort())
+ for(const {name,module} of modules){
+  const source=unzipSync(await readFile('public/examples/'+name+'.pfensemble'))
+  for(const file of [module+'.json',module+'.pfm'])assert.deepEqual(pack[file],source['panels/patterns/'+file])
+  const meta=JSON.parse(new TextDecoder().decode(pack[module+'.json']))
+  assert.equal(meta.slug,module)
+  assert.equal(meta.abi,2)
+  assert.equal(pack[meta.module].length,meta.size)
+ }
+})
 test('Home and Share use the same unique performance links and sound controls',()=>{
  const links=new Map(performances.map(({hash,name})=>[hash,name]))
  assert.equal(links.size,performances.length)

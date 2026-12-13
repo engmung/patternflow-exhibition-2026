@@ -124,6 +124,66 @@ test('screen follows one explicit reference both ways, never falls through to a 
  assert.equal(out.at(-1).ref,b.uid)
 })
 
+function linked(){
+ const {cues,out,arm}=rig()
+ arm();cues.linkScreen=true
+ const turn=(slot,now)=>cues.report(state(undefined,{display:{...display,pat:slot}}),now)
+ const poll=(now,active='origin',incoming='',canReplace=false,busy=false)=>
+  cues.nextFollow(now,active,incoming,canReplace,busy)
+ return {cues,out,turn,poll}
+}
+
+test('rapid knob steps settle on the last absolute slot, once, without echoing commands',()=>{
+ const {cues,out,turn,poll}=linked()
+ turn(0,2);assert.equal(poll(3),null) // no previous-slot recall when linking
+ turn(5,50);turn(3,160);turn(4,280)
+ assert.equal(cues.following,'neon')
+ assert.equal(poll(499),null)
+ turn(4,500) // status heartbeats do not restart the debounce
+ assert.equal(poll(500),'neon')
+ assert.equal(poll(510),null)
+ assert.deepEqual(out,[])
+})
+
+test('a later slot can replace a loading or scheduled cue before the downbeat',()=>{
+ const {turn,poll,cues}=linked()
+ turn(5,5);assert.equal(poll(250),'winter')
+ turn(3,300);assert.equal(poll(300,'origin','winter',true),'replace')
+ turn(4,450);assert.equal(poll(700),'neon')
+ turn(0,750);assert.equal(poll(750,'origin','neon',true),'replace')
+ assert.equal(poll(1100),null)
+ assert.equal(cues.following,undefined)
+})
+
+test('a fade in progress keeps only the newest destination, including a return to the outgoing set',()=>{
+ const {turn,poll,cues,out}=linked()
+ turn(5,50);assert.equal(poll(300),'winter')
+ turn(3,500);assert.equal(poll(500,'origin','winter'),'wait')
+ turn(4,850);assert.equal(poll(1100,'origin','winter'),'wait')
+ turn(0,1200);assert.equal(poll(2600,'origin','winter'),'wait')
+ assert.equal(poll(5400,'winter'),'origin')
+ assert.equal(poll(5520,'winter','origin'),null)
+ assert.equal(cues.following,undefined)
+ assert.deepEqual(out,[])
+})
+
+test('stopped async open, return to incoming, stop, unmapped slot and reconnect leave no stale queued follow',()=>{
+ const {turn,poll,cues}=linked()
+ turn(5,100);turn(0,480)
+ assert.equal(poll(800,'origin','',false,true),null)
+ assert.equal(poll(820,'winter'),'origin')
+ turn(4,850);turn(5,1000)
+ assert.equal(poll(1100,'origin','winter'),null)
+ assert.equal(cues.following,undefined)
+ turn(4,1250);cues.dropFollow()
+ assert.equal(poll(1600),null)
+ turn(3,1700);turn(2,1800)
+ assert.equal(poll(2300),null)
+ turn(5,2400);cues.report(state(undefined,{display:null}),2450)
+ assert.equal(poll(3100),null)
+ assert.equal(cues.linkScreen,false)
+})
+
 test('a lost, unheard or replaced screen cannot inherit permission, while the physical stays enabled',()=>{
  for(const change of [
   state([a,b]),state([a,b,{...screen,on:false}]),state(undefined,{display:null}),

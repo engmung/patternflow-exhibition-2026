@@ -4,6 +4,7 @@ import {performances} from './performances'
 type SetState = {
   active:number
   next:number
+  following:number
   phase:'idle'|'loading'|'queued'|'fading'
   progress:number
   bars:number
@@ -59,10 +60,11 @@ export function mountSwitcher(host:HTMLElement,choose:(index:number)=>void,durat
     return tile
   })
   let last='',lastPercent=-1
-  return ({active,next,phase,progress,bars,external,playing}:SetState)=>{
+  return ({active,next,following,phase,progress,bars,external,playing}:SetState)=>{
     const idle=phase==='idle'
+    const pendingPanel=following>=0&&following!==(idle?active:next)?performances[following]:null
     const length=bars===1||bars===4?bars:2
-    const signature=[active,next,phase,length,external,playing].join('/')
+    const signature=[active,next,following,phase,length,external,playing].join('/')
     if(signature!==last){
       last=signature
       lastPercent=-1
@@ -72,7 +74,8 @@ export function mountSwitcher(host:HTMLElement,choose:(index:number)=>void,durat
       select.disabled=fade.hidden
       if(select.value!==String(length))select.value=String(length)
       stop.hidden=phase!=='loading'
-      status.textContent=phase==='loading'?'Loading '+name:
+      status.textContent=pendingPanel?(idle?'Panel → ':'Up next · ')+pendingPanel.name:
+        phase==='loading'?'Loading '+name:
         phase==='queued'?'Queued · '+name:
         phase==='fading'?'Fading to '+name:
         external?'Choose Internal to switch sets':playing?'Switch set':'Open set'
@@ -81,6 +84,7 @@ export function mountSwitcher(host:HTMLElement,choose:(index:number)=>void,durat
         const item=performances[i]
         button.setAttribute('aria-current',String(current))
         button.classList.toggle('sets-next',pending)
+        button.classList.toggle('sets-follow',item===pendingPanel)
         button.disabled=current||external||!idle
         const action=current?'Current set':pending?'Next set':external?'Live MIDI':playing?'Crossfade to':'Open'
         button.title=action+' · '+item.name+' · '+(item.art==='origin'?'Visual only':item.bpm+' BPM')

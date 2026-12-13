@@ -47,19 +47,38 @@ export class PanelCues {
  private screen=''
  private screenIndex:number
  private linked=false
+ private follow?:{key:string,due:number}
  screenStatus=''
  constructor(private send:(m:any)=>void,private notify:(s:string)=>void){}
  private reference(){return Array.from(this.panels.values()).find(p=>p.enabled)}
  get linkScreen(){return this.linked}
  set linkScreen(on:boolean){
   this.linked=!!(on&&this.screen&&this.reference())
-  if(!this.linked){this.pending.delete(this.screen);this.screenStatus=''}
+  if(!this.linked){this.pending.delete(this.screen);this.screenStatus='';this.dropFollow()}
  }
  screenKey(index:number):string|null{
   if(!this.linkScreen||!slot(index))return null
   const table=this.reference()?.matches
   const matches=keys.filter(key=>table?.[key]?.index===index)
   return matches.length===1?matches[0]:null
+ }
+ // The hub sends an absolute slot. Keep one destination while the operator
+ // turns through multiple slots, even if a previous fade has already begun.
+ get following(){return this.follow?.key}
+ dropFollow(){this.follow=undefined}
+ nextFollow(now:number,active:string,incoming:string,canReplace:boolean,busy:boolean){
+  const target=this.follow
+  if(!target)return null
+  if(incoming){
+   if(target.key!==incoming)return canReplace?'replace':'wait'
+   this.dropFollow()
+   return null
+  }
+  // A stopped project can still be opening asynchronously. Its current
+  // title may be the destination of a return gesture, e.g. A → B → A.
+  if(busy||now<target.due)return null
+  this.dropFollow()
+  return active===target.key?null:target.key
  }
  rows():Row[]{
   return Array.from(this.panels.values(),({uid,id,on,enabled,loading,error,items,matches,status})=>
@@ -117,6 +136,10 @@ export class PanelCues {
   if(screen!==this.screen||ref!==this.reference()?.uid)this.linkScreen=false
   this.screen=screen
   if(this.linkScreen){
+   if(screenIndex!==this.screenIndex){
+    const key=this.screenKey(screenIndex)
+    this.follow=key?{key,due:now+220}:undefined
+   }
    if(!this.pending.has(screen)&&(screenIndex!==this.screenIndex||!this.screenStatus)){
     const item=this.reference().items.find(x=>x.index===screenIndex)
     this.screenStatus=item?'Received · '+item.name:''
@@ -150,6 +173,7 @@ export class PanelCues {
   if(!keys.includes(key)||!panel?.items.length)return false
   const item=panel.items.find(entry=>entry.index===index)
   if(index!==null&&!item)return false
+  if(panel===this.reference())this.dropFollow()
   panel.matches[key]=item
   return true
  }

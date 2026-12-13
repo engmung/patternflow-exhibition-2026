@@ -1,5 +1,9 @@
 # Patternflow Ensemble · performance kit
 
+[Show setup in English](https://engmung.github.io/patternflow-exhibition-2026/show-guide.html#en) · [한국어 공연 준비](https://engmung.github.io/patternflow-exhibition-2026/show-guide.html#ko)
+
+The portable ZIP includes both the one-page guide (`show-guide.html`) and the three-pattern panel ZIP. Extract the full kit before opening it. If the four patterns are already on the device, connect and link it directly.
+
 ## Switching live in Ensemble
 
 [Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) or download [Ensemble-Portable.zip](Ensemble-Portable.zip), extract the whole folder and open **Ensemble/Open Ensemble.html** in desktop Chrome or Edge.
@@ -25,6 +29,8 @@ Choose a **Fade** of 1, 2 or 4 bars. Once the next set is ready, the fade starts
 4. Select **Sync current**. **Sent** means Ensemble issued the command. **Confirmed** means the target reported the requested pattern. Click **Done** and change sets. Linked panels switch halfway through the fade, or when a set opens while stopped.
 
 With Perform open and the dialog closed, sending a new slot number from the hub to the linked screen also selects the matching PC set if exactly one key matches. Knob input and return controls are independent of these pattern links.
+
+Keep the Pattern rule on **Sync** for direct control. Quickly stepping through several patterns selects the last one. If a fade is already starting or in progress, **Up next** shows the final destination. The current fade completes first. Choose **Fade → 1 bar** for a faster response.
 
 **If you need the modules**, choose **Review 3 in Patterns** to prepare the tree with right-hand knobs, Saturn and Neon. Origin needs no installation. **Installing replaces existing custom modules on the selected panels.** Verify targets and include everything you want to keep. Reading and switching sets never install files.
 

@@ -38,6 +38,10 @@ Panel sync starts off. It sends only the chosen pattern number to each linked ta
 
 Assignments and recall permissions stay in the current connection and are excluded from projects. Read and link an affected panel again after a dropout, pattern count change or reconnect. **Rescan** also clears the panel link, so check the new list and click **Link panel** again. Re-link the screen if it goes offline or its reference panel changes.
 
+With **Pattern → Sync**, stepping through several slots quickly lands on the last one. A new panel selection replaces a pending set before the downbeat. If a fade is already starting or playing, **Up next** shows the final destination until the fade completes.
+
+The [show guide](public/show-guide.html) is available in English and Korean. Its offline copy sits beside Open Ensemble.html and Ensemble-Panel-Trio.zip in the portable edition.
+
 ### Project sources
 
 [Origin](public/art/Origin.glsl) adapts the firmware's 128 × 64 pattern. K1 selects hue, K2 sets motion speed, K3 picks one of five grid layouts and K4 changes spatial frequency. Rebuild the visual-only project with `node scripts/origin.mjs`.

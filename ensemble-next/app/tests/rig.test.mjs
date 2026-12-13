@@ -384,6 +384,45 @@ test('Current Screen uses only a live physical reference and never sends a dupli
   assert.equal(commands.filter(m=>m.c === 'set').length,1)
 })
 
+test('WASM panel turns propagate through the hub and linked screen to a single final PC destination',async t=>{
+  const {build}=await import('esbuild')
+  const {outputFiles}=await build({entryPoints:['src/panel-cues.ts'],bundle:true,format:'esm',write:false})
+  const {PanelCues}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'))
+  const rig=await openRig(t,1,'about:')
+  const {transport,send,advance,latest,received}=rig
+  const physical=latest('status').panels[0].uid
+  transport.send(JSON.stringify({c:'cfg',plink:'sync',k4:false}))
+  await send({type:'screen',on:true,uid:'',fps:55})
+  advance(900);await send()
+  const out=[],cues=new PanelCues(m=>out.push(m),assert.fail)
+  cues.report(latest('status'),0)
+  assert.ok(cues.scan(physical))
+  const query=out.pop()
+  cues.receive(await catalog(rig,physical,query.request,query.session,true),5)
+  assert.ok(cues.enable(physical,true))
+  cues.linkScreen=true
+  assert.ok(cues.linkScreen)
+  let now=10
+  async function step(pat){
+    const at=received.length
+    transport.send(JSON.stringify({c:'set',to:physical,pat,turn:true}))
+    advance(200);await send({type:'screen-frame',fps:55})
+    now+=200
+    for(const m of received.slice(at))if(m.type==='status')cues.report(m,now)
+    assert.equal(latest('status').display.pat,pat)
+  }
+  await step(4)
+  assert.equal(cues.nextFollow(now,'origin','',false,false),null)
+  await step(6)
+  assert.equal(cues.nextFollow(now+230,'origin','',false,false),'saturn')
+  now+=230
+  await step(7)
+  assert.equal(cues.nextFollow(now,'origin','saturn',false,false),'wait')
+  await step(0)
+  assert.equal(cues.nextFollow(now+260,'saturn','',false,false),'origin')
+  assert.deepEqual(out,[])
+})
+
 test('Pattern recall rejects forged selections, busy transfers, stale sessions, lost panels and changed counts', async t => {
   const rig = await openRig(t,3)
   const {s, io, bridge, send, advance, latest, commands} = rig

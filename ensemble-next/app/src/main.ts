@@ -67,7 +67,7 @@ let port:MessagePort,ready=false
 const send=(data:any)=>port?.postMessage(data)
 const panelCues=new PanelCues(send,notify)
 let routing:ReturnType<typeof panelRouting>|null=null
-let lastScreenSlot:string|null=null,patternsOnly=false
+let patternsOnly=false
 function deck(){
  const d=new W.PFTransport({
   onBeat:(index,beat,offset)=>{
@@ -88,6 +88,10 @@ let handoff:Handoff|null=null
 function resetEdits(){ctrl.reset(p,true)}
 const isLive=()=>player.playing||player.busy||ctrl.external
 function stop(){
+ panelCues.dropFollow()
+ stopTransport()
+}
+function stopTransport(){
  cancelSet(false)
  endSetup()
  if(ctrl.external)notify('External sync stopped. Stop the DAW separately.')
@@ -145,7 +149,9 @@ function historyStep(back:boolean){
 async function replaceProject(raw:any,key='',text='Save',target='perform',fromSet=false){
  const candidate=cleanProject(raw)
  if(dirty){await persist();if(dirty)throw Error('Export your current work first. Local storage could not save it.')}
- stop();resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
+ if(fromSet)stopTransport()
+ else stop()
+ resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
  p=candidate;ctrl.reset(p);playingScene=0;dirty=false;untitled=false;localId=key;rev++;lastEdit=-Infinity;statusText=text
  refreshScreen()
  graphStaged=false
@@ -195,7 +201,7 @@ rig.onload=()=>{
  port.onmessage=({data:m})=>{
   if(m.type==='status'){
    ctrl.report(m);output.report(m,performance.now());panelCues.report(m,performance.now())
-   followScreen(m);advanceSetup();deviceInfo()
+   followScreen();advanceSetup();deviceInfo()
   }
   if(m.type==='set-catalog'||m.type==='set-recall'){panelCues.receive(m,performance.now());panelStatus()}
   if(m.type==='catalog-invalidated'){panelCues.invalidate(m.uid);panelStatus()}
@@ -527,6 +533,7 @@ function capture(){
 }
 function stageRig(){if(!p.layout)return;go('panels');send({type:'stage',layout:p.layout,scenes:p.scenes})}
 function stopScreen(){
+ panelCues.dropFollow()
  endSetup()
  output.stop();screen?.destroy();screen=null
  const old=win;win=null
@@ -569,6 +576,7 @@ function openScreen(){
   if(!win||win.closed||thisWindow!==win)return
   const now=performance.now()
   if(document.hidden){
+   followScreen()
    ctrl.tick(now)
    if(handoff?.controls)followKnobs(handoff.controls,now)
    finishSet()
@@ -741,6 +749,7 @@ function activeSet(){
 }
 function setID(){return performances[activeSet()]?.art||''}
 function syncCurrent(){
+ panelCues.dropFollow()
  if(setID())panelCues.recall(setID(),performance.now())
  panelStatus()
 }
@@ -754,16 +763,27 @@ function panelStatus(){
  b.dataset.active=String(!!armed.length)
  b.title=armed.map(r=>'#'+r.id+' '+(r.status||'Linked')).join(' · ')||'Link preinstalled patterns to the set keys'
 }
-function followScreen(state:any){
- // A newly linked screen may report its previous slot. Wait for a new
- // hub change and never echo an incoming selection back to the devices.
- const d=state.display,prev=lastScreenSlot
- lastScreenSlot=d?.heard?state.session+'/'+d.uid+'/'+d.pat:null
- if(!prev||!lastScreenSlot||prev===lastScreenSlot||current!=='perform'||dialog.open||
-   ctrl.external||handoff||job||settingUp||!panelCues.linkScreen)return
- const key=panelCues.screenKey(d.pat)
- const i=performances.findIndex(item=>item.art===key)
- if(i>=0&&activeSet()!==i)attempt(()=>switchSet(i,false))
+function followScreen(){
+ if(!panelCues.following)return
+ if(current!=='perform'||dialog.open||ctrl.external||settingUp||!panelCues.linkScreen){
+  panelCues.dropFollow();return
+ }
+ const cue=handoff
+ // Once the audio device is close to the scheduled downbeat, let that
+ // dissolve complete. Until then the old deck can safely keep playing.
+ const canReplace=cue&&(!cue.window||player.ctx.currentTime<cue.window.start-.15)
+ const action=panelCues.nextFollow(performance.now(),setID(),cue?performances[cue.index].art:'',
+  !!canReplace,job||player.busy)
+ if(!action)return
+ if(cue){
+  // A newer turn takes priority over the outgoing PC midpoint command.
+  // Never echo a panel-originated selection back through the hub.
+  cue.sendPattern=false
+  if(action==='replace')cancelSet()
+  return
+ }
+ const i=performances.findIndex(item=>item.art===action)
+ if(i>=0)attempt(()=>switchSet(i,false))
 }
 function stagePerformancePatterns(){
  if(locked)return notify('Unlock Perform to open Patterns.')
@@ -858,11 +878,13 @@ function finishSet(){
  // Reuse the warmed operator canvas and the audience window's WebGL context.
  const surface=preview;preview=null
  go('perform',false,true,surface)
+ followScreen()
 }
 async function switchSet(index:number,sendPattern=true){
  const target=performances[index]
  if(!target||handoff||job||settingUp)return
  if(ctrl.external)return notify('Choose Internal to switch sets. External audio stays in your DAW.')
+ if(sendPattern)panelCues.dropFollow()
  if(index===activeSet()){if(sendPattern)syncCurrent();return}
  if(player.busy)return notify('Wait for playback to start.')
  if(!player.playing)return example(target.name,true,sendPattern)
@@ -913,6 +935,7 @@ function perform(retained?:Dissolve){
  $('lock').textContent=locked?'Unlock':'Lock'
  const renderSets=mountSwitcher($('sets'),i=>attempt(()=>switchSet(i)),bars=>fadeBars=bars,()=>cancelSet())
  const drawSwitcher=()=>renderSets({active:activeSet(),next:handoff?.index??-1,bars:fadeBars,
+  following:performances.findIndex(item=>item.art===panelCues.following),
   phase:!handoff?'idle':!handoff.window?'loading':player.ctx.currentTime<handoff.window.start?'queued':'fading',
   progress:fadePosition(),external:ctrl.external,playing:player.playing})
  drawSwitcher()
@@ -1002,6 +1025,7 @@ function go(name:string,fromRig=false,fromSet=false,retained?:Dissolve){
  if(handoff)return notify('Finish the set change first.')
  if(locked&&!fromSet)return notify('Unlock Perform to switch workspaces.')
  if(!name)return
+ if(name!=='perform')panelCues.dropFollow()
  if(untitled&&['visual','sound','assets','perform','links','ai'].includes(name)){untitled=false;statusText='Save'}
  cleanup?.();cleanup=null;update=null;page.replaceChildren();page.scrollTop=0
  current=name
@@ -1097,6 +1121,7 @@ window.addEventListener('pagehide',()=>{stop();output.stop();screen?.destroy();i
 let lastMeter=-100,lastWatch=''
 function tick(now:number){
  requestAnimationFrame(tick)
+ followScreen()
  if(!document.hidden||!win||win.closed){
   ctrl.tick(now)
   if(handoff?.controls)followKnobs(handoff.controls,now)
