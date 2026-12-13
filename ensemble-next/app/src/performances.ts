@@ -1,9 +1,12 @@
 // These names are also the file stems in examples/ and keys in the portable kit.
 export const performances = [
-  {name:'Christmas Eve',hash:'#christmas',art:'winter',genre:'Winter swing',bpm:120,scenes:8,tracks:11},
-  {name:'Saturn Eclipse',hash:'#saturn',art:'saturn',genre:'Cinematic',bpm:80,scenes:8,tracks:9},
-  {name:'Neon Shift',hash:'#neon',art:'neon',genre:'Synthwave',bpm:108,scenes:8,tracks:9}
+  {key:'1',name:'Christmas Eve',hash:'#christmas',art:'winter',genre:'Winter swing',bpm:120,scenes:8,tracks:11,module:'noel_portrait'},
+  {key:'2',name:'Saturn Eclipse',hash:'#saturn',art:'saturn',genre:'Cinematic',bpm:80,scenes:8,tracks:9,module:'saturn_eclipse'},
+  {key:'3',name:'Neon Shift',hash:'#neon',art:'neon',genre:'Synthwave',bpm:108,scenes:8,tracks:9,module:'neon_shift'},
+  {key:'0',name:'Origin',hash:'#origin',art:'origin',genre:'Visual only',bpm:100,scenes:1,tracks:1,module:''}
 ]
+
+export function hasScore(sound:any){return sound.scenes.some(scene=>scene.clips.some(Boolean))}
 
 // A remixed project can have a different name and reordered connections.
 // Label the sound destination, independent of the physical knob that drives it.

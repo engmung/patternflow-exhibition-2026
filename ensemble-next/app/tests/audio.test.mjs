@@ -369,6 +369,31 @@ function decks(){
   return {...rig,q,packs}
 }
 
+test('a clipless pattern runs on the same clock, creates no voices and can fade back to a score',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  const art=structuredClone(packs[0])
+  for(const s of art.scenes)s.clips.fill(null)
+  q.decode=()=>assert.fail('Visual only should not decode audio')
+  await p.play(packs[1])
+  await q.prime(art)
+  const a=p.crossfade(q)
+  await tick(a.end)
+  assert.equal(q.mixer,null);assert.equal(q.group.nodes.length,0)
+  near(p.master.gain.value,0);near(q.master.gain.value,1)
+  assert(q.playing&&q.visualOnly)
+  p.stop()
+  p.setAudible(false);await p.prime(packs[2])
+  near(p.monitor.gain.value,0)
+  const b=q.crossfade(p)
+  await tick(b.end)
+  assert(p.playing&&!p.visualOnly&&p.group.nodes.length>0)
+  near(p.monitor.gain.value,0)
+  p.setAudible(true);near(p.monitor.gain.value,1)
+  p.stop();q.stop();assert.equal(jobs.size,0)
+  await q.play(art);assert(q.playing&&q.visualOnly);q.stop()
+  assert.deepEqual(errors,[])
+})
+
 test('crossfade pre-schedules both envelopes on the outgoing clock without stretching the incoming set',async()=>{
   const {p,q,packs,tick,jobs,errors}=decks()
   await p.play(packs[0])

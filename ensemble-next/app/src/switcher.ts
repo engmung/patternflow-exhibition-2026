@@ -39,17 +39,17 @@ export function mountSwitcher(host:HTMLElement,choose:(index:number)=>void,durat
   const grid=host.querySelector<HTMLElement>('.sets-grid')!
   stop.onclick=()=>cancel()
   select.onchange=()=>{duration(Number(select.value));select.blur()}
-  const buttons=performances.map(({name,art},index)=>{
+  const buttons=performances.map(({name,art,key:shortcut},index)=>{
     const tile=document.createElement('button')
     tile.type='button'
     tile.className='sets-tile'
-    tile.setAttribute('aria-keyshortcuts',String(index+1))
+    tile.setAttribute('aria-keyshortcuts',shortcut)
     const img=document.createElement('img')
     img.src='./art/'+art+'.webp'
     img.alt=''
     img.draggable=false
     const key=document.createElement('kbd')
-    key.textContent=String(index+1)
+    key.textContent=shortcut
     key.setAttribute('aria-hidden','true')
     const title=document.createElement('span')
     title.textContent=name
@@ -83,7 +83,7 @@ export function mountSwitcher(host:HTMLElement,choose:(index:number)=>void,durat
         button.classList.toggle('sets-next',pending)
         button.disabled=current||external||!idle
         const action=current?'Current set':pending?'Next set':external?'Live MIDI':playing?'Crossfade to':'Open'
-        button.title=action+' · '+item.name+' · '+item.bpm+' BPM'
+        button.title=action+' · '+item.name+' · '+(item.art==='origin'?'Visual only':item.bpm+' BPM')
       })
     }
     // Keep progress out of the live region so the phase is announced just once.

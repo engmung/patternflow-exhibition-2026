@@ -30,9 +30,91 @@ window.PFRigBridge = function PFRigBridge(io) {
 
   const screen = window.PFRigScreen(io, message => report(new Error(message)));
   window.addEventListener('pagehide',screen.stop);
+  const patternIndex = n => integer(n,0,254) ? n : -1; // 255 means no pattern
+  const patternCount = p => integer(p.pc,0,255) ? p.pc : 0;
+  // Every inventory belongs to one physical panel and one live link. The
+  // hub's global names table cannot tell us what that panel has installed.
+  const catalogs = new Map();
+  function invalidateCatalog(uid) {
+    if (uid === undefined) {
+      catalogs.clear();
+      post({type:'catalog-invalidated'});
+    } else if (catalogs.delete(uid)) post({type:'catalog-invalidated',uid});
+  }
+  function current(uid) {
+    const entry = catalogs.get(uid);
+    if (!entry) return;
+    const p = live(uid);
+    if (entry.session === session && entry.transport === S().transport && p && fresh(p) &&
+        entry.pc === patternCount(p)) return entry;
+    invalidateCatalog(uid);
+  }
+  function seen(p) {
+    const old = S().panels.get(p.i);
+    if (old && (old.uid !== p.uid || !fresh(old))) invalidateCatalog(old.uid);
+    const entry = catalogs.get(p.uid);
+    if (entry && (!p.on || patternCount(p) !== entry.pc)) invalidateCatalog(p.uid);
+    arrivals.set(p,{session,at:performance.now()});
+  }
+  function selected(uid, from) {
+    assert(from === session && S().transport && io.connected(), 'The hub connection changed. Check the panels again.');
+    assert(!io.uploading(), 'Wait for the current transfer to finish.');
+    const p = live(uid);
+    assert(p && fresh(p) && /^[0-9a-f]{12}$/i.test(uid), 'The selected panel is offline.');
+    return p;
+  }
+  async function catalog(uid, from, refresh) {
+    const p = selected(uid, from);
+    assert(!io.isScreen(p), 'Choose a physical panel to read its patterns.');
+    const cached = current(uid);
+    // An explicit rescan checks for same-count changes installed elsewhere.
+    // While it runs, recall must not fall back to the previous list.
+    // The installed slots can be cached, the current selection cannot.
+    if (cached && !cached.items) return cached.pending;
+    if (cached && !refresh) return {items:cached.items};
+    const entry = {session,transport:S().transport,pc:patternCount(p)};
+    catalogs.set(uid,entry);
+    const check = () => {
+      selected(uid,from);
+      assert(current(uid) === entry, 'This pattern list is out of date. Check again.');
+    };
+    entry.pending = io.panelList(uid,check).then(({items,active}) => {
+      check();
+      const indices = new Set();
+      assert(Array.isArray(items) && items.length <= 255, 'Invalid panel pattern list.');
+      entry.items = items.map(({index,name,module}) => {
+        assert(integer(index,0,254) && (!entry.pc || index < entry.pc) && !indices.has(index) &&
+          typeof name === 'string' && name.trim() && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name) &&
+          typeof module === 'string' && /^[A-Za-z0-9_-]{0,64}$/.test(module),
+          'The panel reported an invalid pattern. Check the installed set.');
+        indices.add(index);
+        return {index,name,module};
+      });
+      // A follower may report its desired slot in pat before the driver
+      // loads it. Only a fresh firmware response names the current slot.
+      return indices.has(active) ? {items:entry.items,active} : {items:entry.items};
+    }).catch(error => {
+      if (catalogs.get(uid) === entry) catalogs.delete(uid);
+      throw error;
+    });
+    return entry.pending;
+  }
+  function recall({uid,ref,index,name,module,session:from}) {
+    const p = selected(uid,from);
+    if (io.isScreen(p)) {
+      const display = screen.display();
+      assert(display?.heard && display.uid === uid, 'Connect the current Screen first.');
+      assert(!io.isScreen(selected(ref,from)), 'Choose a physical reference panel.');
+    } else assert(ref === undefined, 'Use the selected panel’s own list.');
+    const items = current(ref ?? uid)?.items;
+    assert(items?.some(item => item.index === index && item.name === name && item.module === module),
+      'Check the installed pattern on this panel again.');
+    io.send({c:'set',to:uid,pat:index});
+  }
   function tick(now) {
     screen.tick(now);
     if (!port || now - last < 100) return;
+    for (const uid of catalogs.keys()) current(uid);
     const s = S(), m = s.midiOut || {};
     const data = {
       type:'status', mode:s.mode, session, total:s.hub?.panels ?? -1,
@@ -40,7 +122,8 @@ window.PFRigBridge = function PFRigBridge(io) {
       midi:{sent:m.sent || 0, queued:m.queued || 0, wait:m.wait || 0, on:!!m.on},
       panels:panels().map(p => ({
         uid:p.uid, id:p.id, n:p.n || '', on:!!p.on && io.connected() && fresh(p), k:Array.from(p.k || []),
-        hands:p.hands || 0, screen:io.isScreen(p), pn:p.pn || '', fps:p.fps || 0
+        hands:p.hands || 0, screen:io.isScreen(p), pn:p.pn || '', fps:p.fps || 0,
+        pat:patternIndex(p.pat), pc:patternCount(p), tp:patternIndex(p.tp)
       }))
     };
     const key = JSON.stringify(data);
@@ -313,6 +396,19 @@ window.PFRigBridge = function PFRigBridge(io) {
   let queue = Promise.resolve();
   function receive({data:m}) {
     if (!m) return;
+    if (m.type === 'set-catalog' || m.type === 'set-recall') {
+      const {type,uid,session,request,index} = m;
+      if (!Number.isSafeInteger(request) || request < 0) return;
+      const reply = result => post({type,uid,session,request,...result});
+      if (type === 'set-catalog') {
+        catalog(uid,session,m.refresh === true).then(reply,
+          e => reply({items:[],error:short(e.message,180) || 'Could not read the installed patterns.'}));
+      } else {
+        try { recall(m); reply({index,ok:true}); }
+        catch (e) { reply({index,ok:false,error:short(e.message,180) || 'Could not select the pattern.'}); }
+      }
+      return;
+    }
     if (m.type === 'show-usb' && Number.isSafeInteger(m.request)) {
       const reply = result => post({type:'show-usb', request:m.request, result});
       io.showUsb(m.choose === true).then(reply, () => reply('failed'));
@@ -339,7 +435,8 @@ window.PFRigBridge = function PFRigBridge(io) {
   function connect(event) {
     if (port || window.parent === window || event.source !== window.parent ||
         event.data?.type !== 'pf-connect' || !event.ports?.[0]) return;
-    if (location.protocol !== 'file:' && event.origin !== location.origin) return;
+    const origin = location.protocol === 'about:' ? window.origin : location.origin;
+    if (location.protocol !== 'file:' && event.origin !== origin) return;
     window.removeEventListener('message',connect);
     port = event.ports[0];
     port.onmessage = receive;
@@ -362,10 +459,10 @@ window.PFRigBridge = function PFRigBridge(io) {
     if (e.key?.toLowerCase() === 'x' && !e.repeat && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey &&
         !e.target?.closest?.('input:not([type=range]),textarea,select,[contenteditable=true]')) post({type:'stop'});
   });
-  const reset = () => { session++; dismiss(); previous = ''; screen.stop(); };
+  const reset = () => { session++; catalogs.clear(); dismiss(); previous = ''; screen.stop(); };
   return {tick:now => {lastFrame=now; tick(now);}, reset, stageGraph, graphChanged,
-    seen:p => arrivals.set(p,{session,at:performance.now()}),
-    drop:uid => { dismiss(); previous=''; screen.drop(uid); },
+    seen, invalidateCatalog,
+    drop:uid => { if (uid) invalidateCatalog(uid); dismiss(); previous=''; screen.drop(uid); },
     display:screen.display, screenLine:screen.line,
     requestScreen:(uid = '') => post({type:'request-screen',uid}),
     page:page => {dismiss(); post({type:'page',page});},

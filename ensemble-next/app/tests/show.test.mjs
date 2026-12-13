@@ -2,9 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 const js=await build({stdin:{contents:"export * from './src/show.ts';export * from './src/display.ts';export * from './src/control.ts'",resolveDir:process.cwd()},format:'esm',bundle:true,write:false})
-const {nextStep,liveStatus,Control,ScreenLink}=await import('data:text/javascript;base64,'+Buffer.from(js.outputFiles[0].contents).toString('base64'))
+const {nextStep,liveStatus,usbHelp,Control,ScreenLink}=await import('data:text/javascript;base64,'+Buffer.from(js.outputFiles[0].contents).toString('base64'))
 const unit={uid:'input',id:1,on:true,k:[110,220,330,440],hands:10}
 const screen={uid:'audience',id:2,on:false,screen:true}
+test('USB guidance directs blocked browser requests to the visible console without repeating the picker',()=>{
+ assert.equal(usbHelp('permission').pick,false)
+ assert.match(usbHelp('permission').text,/Panels → USB/)
+ assert.match(usbHelp('permission').text,/Connect show/)
+ assert.equal(usbHelp('silent').pick,false)
+ assert.equal(usbHelp('unavailable').pick,false)
+ assert.equal(usbHelp('choose').pick,true)
+ assert.equal(usbHelp('cancelled').pick,true)
+ assert.doesNotMatch(usbHelp('cancelled').text,/close|block/i)
+ assert.match(usbHelp('port-busy').text,/close/i)
+})
 function rig(){
  const sends=[],out=new ScreenLink(m=>sends.push(m))
  const ctrl=new Control({setKnobs(){}},m=>sends.push(m),()=>{})

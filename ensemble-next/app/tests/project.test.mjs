@@ -9,7 +9,8 @@ const {Control,performances,performanceControls}=await import('data:text/javascr
 test('Home and Share use the same unique performance links and sound controls',()=>{
  const links=new Map(performances.map(({hash,name})=>[hash,name]))
  assert.equal(links.size,performances.length)
- assert.deepEqual([...links],[['#christmas','Christmas Eve'],['#saturn','Saturn Eclipse'],['#neon','Neon Shift']])
+ assert.deepEqual([...links],[['#christmas','Christmas Eve'],['#saturn','Saturn Eclipse'],['#neon','Neon Shift'],['#origin','Origin']])
+ assert.deepEqual(performances.map(set=>set.key),['1','2','3','0'])
  assert.equal(links.has('#rain'),false)
  assert.deepEqual(performanceControls('neon').names,['Bass','Tone','Drums','Lift'])
  assert.match(performanceControls('neon').cue,/Express/)
@@ -63,7 +64,11 @@ for(const {name,art,bpm,scenes,tracks} of performances)test(name+' restores audi
  }
  assert.deepEqual(writes,[])
  const clip=project.sound.scenes[0].clips.find(Boolean)
- project.sound.scenes[0].clips[1]=clip
+ if(art==='origin'){
+  assert.equal(clip,undefined);assert.equal(project.files.length,0)
+  assert.equal(project.sound.scenes.flatMap(s=>s.clips).filter(Boolean).length,0)
+  assert.deepEqual(project.visual.labels,['hue','speed','mode','freq'])
+ }else project.sound.scenes[0].clips[1]=clip
  project.bindings[0].source='k2';project.name='Remix';project.sound.mix.master=-19
  const encoded=await encode(project)
  const restored=cleanProject(await decode(unpack(pack(encoded))))

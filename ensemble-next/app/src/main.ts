@@ -3,8 +3,10 @@ import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,safeAsset} from './
 import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from './project'
 import {Control} from './control'
 import {ScreenLink} from './display'
-import {nextStep,liveStatus} from './show'
-import {performances,performanceControls} from './performances'
+import {nextStep,liveStatus,usbHelp} from './show'
+import {performances,performanceControls,hasScore} from './performances'
+import {PanelCues} from './panel-cues'
+import {panelRouting} from './panel-routing'
 import {mountVisual,validateVisual,presets} from './visual'
 import {Dissolve} from './dissolve'
 import {mountSwitcher} from './switcher'
@@ -63,6 +65,9 @@ let cleanup:any,update:any,screen:any,win:Window
 let playingScene=0,locked=false
 let port:MessagePort,ready=false
 const send=(data:any)=>port?.postMessage(data)
+const panelCues=new PanelCues(send,notify)
+let routing:ReturnType<typeof panelRouting>|null=null
+let lastScreenSlot:string|null=null,patternsOnly=false
 function deck(){
  const d=new W.PFTransport({
   onBeat:(index,beat,offset)=>{
@@ -78,7 +83,7 @@ let player=deck()
 const ctrl=new Control(player,send,notify);ctrl.reset(p)
 const output=new ScreenLink(send)
 let preview:Dissolve|null=null,fadeBars=2
-type Handoff={index:number,player:any,controls?:Control,window?:{start:number,end:number},timer?:number}
+type Handoff={index:number,player:any,controls?:Control,window?:{start:number,end:number},timer?:number,sendPattern:boolean,sent?:boolean}
 let handoff:Handoff|null=null
 function resetEdits(){ctrl.reset(p,true)}
 const isLive=()=>player.playing||player.busy||ctrl.external
@@ -94,7 +99,7 @@ function play(i=playingScene){
  if(ctrl.external){notify('Live MIDI is active. Switch to Internal in Perform.');return}
  if(player.busy)return
  if(player.playing)player.select(i)
- else{playingScene=i;player.play(p.sound,i)}
+ else{playingScene=i;player.setAudible(!patternsOnly);player.play(p.sound,i)}
  transport()
 }
 let writeQueue=Promise.resolve()
@@ -161,7 +166,8 @@ function apply(partial:any){
 function transport(){
  $('project').textContent=(untitled?'Project':p.name)+' ▾';$('save').textContent=statusText;$('save').disabled=untitled
  $('share').disabled=untitled
- $('play').textContent=player.busy?'Loading…':player.playing?'Playing':ctrl.external?'Live MIDI':'▶ Play'
+ const silent=!untitled&&(patternsOnly||!hasScore(p.sound))
+ $('play').textContent=player.busy?'Loading…':player.playing?(silent?'Visuals running':'Playing'):ctrl.external?'Live MIDI':silent?'▶ Run visuals':'▶ Play'
  $('play').disabled=untitled||isLive();$('stop').disabled=!isLive()
  $('now').textContent=untitled?'Choose a project':p.sound.scenes[ctrl.external?ctrl.extIdx:playingScene]?.name||p.name
  $('mono').textContent=p.sound.mix.mono?'Mono':'Stereo'
@@ -169,7 +175,7 @@ function transport(){
  $('level').disabled=$('mono').disabled=untitled
  inputInfo()
  showStatus()
- $('clock').textContent=p.sound.bpm+' BPM'
+ $('clock').textContent=silent?'Visuals only':p.sound.bpm+' BPM'
  document.title=(untitled?'':p.name+' · ')+'Ensemble'
 }
 $('play').onclick=()=>play();$('stop').onclick=stop
@@ -187,7 +193,12 @@ let graphStaged=false,capturePending=false
 rig.onload=()=>{
  const pair=new MessageChannel();port=pair.port1;ready=true
  port.onmessage=({data:m})=>{
-  if(m.type==='status'){ctrl.report(m);output.report(m,performance.now());advanceSetup();deviceInfo()}
+  if(m.type==='status'){
+   ctrl.report(m);output.report(m,performance.now());panelCues.report(m,performance.now())
+   followScreen(m);advanceSetup();deviceInfo()
+  }
+  if(m.type==='set-catalog'||m.type==='set-recall'){panelCues.receive(m,performance.now());panelStatus()}
+  if(m.type==='catalog-invalidated'){panelCues.invalidate(m.uid);panelStatus()}
   if(m.type==='show-usb')usbResult(m)
   if(m.type==='request-screen'&&!rig.hidden&&typeof m.uid==='string')screenAction(m.uid)
   if(m.type==='stop')stop()
@@ -213,6 +224,7 @@ rig.onload=()=>{
  if(!rig.hidden)send({type:'page',page:current})
 }
 function deviceInfo(){
+ panelStatus()
  const s=ctrl.state,live=s.panels.filter(x=>x.on&&!x.screen)
  const screens=s.panels.filter(x=>x.on&&x.screen).length
  const title=!s.connected?'Offline':(s.mode==='demo'?'Demo':s.mode==='usb'?'USB':'Wi-Fi')+' · '+live.length+(live.length===1?' panel':' panels')+(screens?' + '+screens+(screens===1?' screen':' screens'):'')
@@ -266,16 +278,17 @@ $('route').onclick=inputDialog
 async function openBytes(bytes:Uint8Array){
  const raw=await decode(unpack(bytes));await replaceProject(raw)
 }
-function example(name:string,fromSet=false){
+function example(name:string,fromSet=false,sendPattern=false){
  if(player.playing&&!ctrl.external){
   if(current!=='perform')go('perform')
-  return switchSet(performances.findIndex(item=>item.name===name))
+  return switchSet(performances.findIndex(item=>item.name===name),sendPattern)
  }
  return busy('Opening '+name+'…',async()=>{
   const next=await bundledSet(name,loadURL)
   if(fromSet)matchOutput(next)
   await replaceProject(next,'','Save','perform',fromSet)
   setAddress(name)
+  if(sendPattern)syncCurrent()
  })
 }
 async function loadURL(url:URL){
@@ -417,11 +430,11 @@ function home(){
  </aside></div></div>`
  $('starts').append(button('Open file…',chooseFiles),button('+ New project',newDoc,'mint'))
  if(!untitled)$('starts').prepend(button('Continue  →',()=>go('perform')))
- performances.forEach(({name,art,genre,bpm,scenes,tracks},i)=>{
-  const tile=button('',()=>example(name),'art '+art)
+ performances.forEach(({name,art,genre,bpm,scenes,tracks,key})=>{
+  const tile=button('',()=>example(name,false,true),'art '+art)
   const image=el('img'),over=el('div','over')
   image.alt='';image.src='./art/'+art+'.webp'
-  over.append(el('small','',pad(i+1)+' / '+genre.toUpperCase()),el('h2','',name),el('span','',bpm+' BPM · '+scenes+' scenes · '+tracks+' tracks'))
+  over.append(el('small','',key+' / '+genre.toUpperCase()),el('h2','',name),el('span','',art==='origin'?'Built-in pattern · No audio':bpm+' BPM · '+scenes+' scenes · '+tracks+' tracks'))
   tile.append(image,over,el('i','','↗'))
   $('performances').append(tile)
  })
@@ -480,7 +493,7 @@ function assets(){
   row(button('Add files',chooseFiles,'mint'),button('Export sound pack',()=>W.PFLibrary.exportPack(p.sound)),button('Capture hub setup',capture)))
  const items=el('div','stack card')
  items.append(el('h2','','Panel files'))
- const stage=(files:any[])=>{send({type:'assets',files});go('patterns')}
+ const stage=(files:any[])=>{panelCues.invalidate();send({type:'assets',files});go('patterns')}
  if(!p.files.length)items.append(note('No panel files attached.'))
  for(const f of p.files){
   const a=el('span','spacer',f.name)
@@ -594,7 +607,7 @@ function launchScreen(uid?:string){
  }
  if(uid!==undefined)output.join(uid,state,performance.now())
  deviceInfo()
- notify('Screen open · F full screen · 1 / 2 / 3 sets · V journey · X stop')
+ notify('Screen open · F full screen · 1 / 2 / 3 sets · 0 Origin · X stop')
 }
 function screenAction(uid?:string,fromPerform=false){
  const state=ctrl.state,{available,saved}=output.view(state)
@@ -667,7 +680,7 @@ function startShow(choose=false){
   setupHelp(step==='occupied'?'The screen is in use. Close its previous window, then try again.':
    step==='wait'?'Turn on your panel, then choose Connect show.':
    step==='joining'?'The screen did not answer. Try Connect show again.':
-   'Check the USB cable and close other hub consoles. Try again or connect in Panels.')
+   'No hub response. Check the cable or network, then reconnect in Panels → USB or Wi-Fi.')
  },choose?60000:12000)
  if(!ctrl.hardware||!ctrl.state.connected)send({type:'show-usb',request,choose})
  else advanceSetup()
@@ -675,14 +688,12 @@ function startShow(choose=false){
 function usbResult(m:any){
  if(!settingUp||m.request!==run)return
  if(m.result==='connected'||m.result==='busy'){advanceSetup();return}
- endSetup('Music and visuals are running locally. Connect a hub when ready.')
+ endSetup('Running locally. Connect a hub when ready.')
  window.focus()
- const canPick=m.result!=='unavailable'
- modal('Connect your hub',note(!canPick?'Use desktop Chrome or Edge with USB, or set up Wi-Fi in Panels.':
-  m.result==='choose'?'Plug in the Ensemble hub. Choose its USB port in the browser to finish setup.':
-  'Close other tabs using the hub, then choose the Ensemble USB port.'),
-  ...(canPick?[button('Choose USB hub',()=>{close();startShow(true)},'mint')]:[]),
-  row(button('Open Panels',()=>{close();go('panels')}),button('Keep playing locally',close)))
+ const {pick,text}=usbHelp(m.result)
+ modal('Connect your hub',note(text),
+  ...(pick?[button('Choose USB hub',()=>{close();startShow(true)},'mint')]:[]),
+  row(button('Open Panels',()=>{close();go('panels')},pick?'':'mint'),button('Keep playing locally',close)))
 }
 function advanceSetup(){
  if(!settingUp)return
@@ -728,13 +739,66 @@ function setAddress(name:string){
 function activeSet(){
  return performances.findIndex(item=>item.name===p.name&&item.bpm===p.sound.bpm)
 }
+function setID(){return performances[activeSet()]?.art||''}
+function syncCurrent(){
+ if(setID())panelCues.recall(setID(),performance.now())
+ panelStatus()
+}
+function panelStatus(){
+ if(routing&&dialog.open&&routing.root.isConnected)routing.update()
+ const b=$('panelSync')
+ if(!b)return
+ const armed=panelCues.rows().filter(r=>r.enabled)
+ const label='Panel sync'+(armed.length?' · '+armed.length+(panelCues.linkScreen?' + PC':''):'')
+ if(b.textContent!==label)b.textContent=label
+ b.dataset.active=String(!!armed.length)
+ b.title=armed.map(r=>'#'+r.id+' '+(r.status||'Linked')).join(' · ')||'Link preinstalled patterns to the set keys'
+}
+function followScreen(state:any){
+ // A newly linked screen may report its previous slot. Wait for a new
+ // hub change and never echo an incoming selection back to the devices.
+ const d=state.display,prev=lastScreenSlot
+ lastScreenSlot=d?.heard?state.session+'/'+d.uid+'/'+d.pat:null
+ if(!prev||!lastScreenSlot||prev===lastScreenSlot||current!=='perform'||dialog.open||
+   ctrl.external||handoff||job||settingUp||!panelCues.linkScreen)return
+ const key=panelCues.screenKey(d.pat)
+ const i=performances.findIndex(item=>item.art===key)
+ if(i>=0&&activeSet()!==i)attempt(()=>switchSet(i,false))
+}
+function stagePerformancePatterns(){
+ if(locked)return notify('Unlock Perform to open Patterns.')
+ close()
+ return busy('Collecting the three panel patterns…',async()=>{
+  const files=[]
+  for(const set of performances){
+   if(!set.module)continue
+   const project=await bundledSet(set.name,loadURL)
+   for(const ext of ['json','pfm']){
+    const asset=project.files.find(file=>file.name===set.module+'.'+ext)
+    assert(asset,'Missing '+set.name+' panel file.')
+    files.push(asset)
+   }
+  }
+  panelCues.invalidate();send({type:'assets',files});go('patterns')
+ })
+}
+function panelDialog(){
+ if(handoff)return
+ routing=panelRouting(panelCues,{
+  current:setID,state:()=>ctrl.state,send:syncCurrent,close:()=>{close();panelStatus()},
+  stage:stagePerformancePatterns,connect:()=>{close();go('panels')},
+  screen:()=>{close();screenAction()}
+ })
+ modal('Panel sync',routing.root)
+}
 function matchOutput(next:any){
  const {mono,master}=p.sound.mix
  Object.assign(next.sound.mix,{mono,master})
 }
 function setKey(key:string){
- if(current!=='perform'||!(/^[123]$/.test(key)))return false
- attempt(()=>switchSet(Number(key)-1))
+ const index=performances.findIndex(set=>set.key===key)
+ if(current!=='perform'||index<0||dialog.open)return false
+ attempt(()=>switchSet(index))
  return true
 }
 function fadePosition(){
@@ -743,7 +807,7 @@ function fadePosition(){
 }
 function lockChanges(value:boolean){
  // Keep the fader, emergency stop and four live controls available on both decks.
- for(const sel of ['#top','#mode','#songs','#remix','#cues','#performBottom','#startShow']){
+ for(const sel of ['#top','#mode','#songs','#remix','#cues','#performBottom','#startShow','#panelSync']){
   const section=document.querySelector<HTMLElement>(sel)
   if(section)section.inert=value
  }
@@ -754,6 +818,7 @@ function cancelSet(restore=true){
  handoff=null;clearInterval(cue.timer)
  if(restore)player.restore()
  cue.player.stop();preview?.cancel();screen?.cancel();lockChanges(false)
+ if(cue.sent)syncCurrent()
 }
 function preparePicture(view:Dissolve,c:Control,isScreen=false){
  view.prepare(c.project.visual,performance.now(),isScreen?output.knobs(c.visual):c.visual,c.pulses())
@@ -774,7 +839,12 @@ function followKnobs(c:Control,now:number){
 }
 function finishSet(){
  const cue=handoff
- if(!cue?.window||player.ctx.currentTime<cue.window.end)return
+ if(!cue?.window)return
+ if(cue.sendPattern&&!cue.sent&&fadePosition()>=.5){
+  cue.sent=panelCues.recall(performances[cue.index].art,performance.now())>0
+  cue.sendPattern=false
+ }
+ if(player.ctx.currentTime<cue.window.end)return
  const previous=player
  clearInterval(cue.timer);handoff=null
  player=cue.player;followKnobs(cue.controls,performance.now())
@@ -789,14 +859,15 @@ function finishSet(){
  const surface=preview;preview=null
  go('perform',false,true,surface)
 }
-async function switchSet(index:number){
+async function switchSet(index:number,sendPattern=true){
  const target=performances[index]
- if(!target||handoff||job||settingUp||index===activeSet())return
+ if(!target||handoff||job||settingUp)return
  if(ctrl.external)return notify('Choose Internal to switch sets. External audio stays in your DAW.')
+ if(index===activeSet()){if(sendPattern)syncCurrent();return}
  if(player.busy)return notify('Wait for playback to start.')
- if(!player.playing)return example(target.name,true)
+ if(!player.playing)return example(target.name,true,sendPattern)
  if(current!=='perform')return
- const cue:Handoff={index,player:deck()}
+ const cue:Handoff={index,player:deck(),sendPattern}
  handoff=cue;lockChanges(true)
  try{
   if(dirty){await persist();if(dirty)throw Error('Export the current project before switching.')}
@@ -807,6 +878,7 @@ async function switchSet(index:number){
   const c=cue.controls=new Control(cue.player,()=>{},notify)
   c.reset(next);followKnobs(c,performance.now())
   cue.player.ctx=player.ctx
+  cue.player.setAudible(!patternsOnly)
   await cue.player.prime(next.sound,0,c.audio)
   if(cue!==handoff)return
   if(dirty)throw Error('The project changed. Try the switch again.')
@@ -826,7 +898,7 @@ async function switchSet(index:number){
 function perform(retained?:Dissolve){
  page.innerHTML=`<div class="concert">
  <section class="stagecol">
- <div class="row stagehead"><h2 id="concertTitle"></h2><div class="spacer"></div><button id="lock">Lock</button><button id="external">Screen ↗</button></div>
+ <div class="row stagehead"><h2 id="concertTitle"></h2><div class="spacer"></div><button id="panelSync">Panel sync</button><button id="lock">Lock</button><button id="external">Screen ↗</button></div>
  <div id="preview"></div><div class="row" id="cues"></div>
  <div id="dials"></div>
  </section>
@@ -834,7 +906,7 @@ function perform(retained?:Dissolve){
  <div class="row"><h2 id="songTitle"></h2><div class="spacer"></div><button id="remix">Remix</button></div>
  <div id="sets"></div>
  <div class="launch"><button class="mint" id="startShow" aria-describedby="showHint">▶  Start show</button><p id="showHint" aria-live="polite"></p></div>
- <div class="row" id="mode"></div><div class="row"><h3>Scenes</h3><span id="transportBeat" class="mono"></span></div>
+ <div class="row" id="mode"></div><div class="row"><h3 id="scenesHeading">Scenes</h3><span id="transportBeat" class="mono"></span></div>
  <div id="songs"></div><div id="performBottom"></div>
  </aside></div>`
  $('concertTitle').textContent=p.visual.name;$('songTitle').textContent=p.name
@@ -846,14 +918,27 @@ function perform(retained?:Dissolve){
  drawSwitcher()
  $('songTitle').title=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
  $('startShow').onclick=()=>attempt(()=>startShow())
+ $('panelSync').onclick=panelDialog
  $('remix').onclick=()=>details(true)
  $('external').onclick=()=>screenAction(undefined,true)
  deviceInfo()
  $('lock').onclick=()=>{locked=!locked;document.body.classList.toggle('locked',locked);$('lock').textContent=locked?'Unlock':'Lock';showStatus()}
  const follow=select('Scene follow',[['wander','Wander'],['cycle','In order'],['shuffle','Shuffle'],['hold','Hold']],p.sound.follow,v=>{p.sound.follow=v;changed();if(player.playing)player.plan()})
- const ext=select('Audio source',[['internal','Internal'],['live','Live MIDI']],ctrl.external?'live':'internal',v=>{stop();ctrl.external=v==='live';if(ctrl.external)notify('Listening for hub CH 16 · CC 85, values 32–63.');transport()})
- $('mode').append(ext,follow)
- const rows=p.sound.scenes.map((s,i)=>{
+ const source=()=>ctrl.external?'live':patternsOnly?'silent':'internal'
+ const ext=select('Audio source',[['internal','Internal'],['silent','Visuals only'],['live','Live MIDI']],source(),v=>{
+  if(v==='live'||ctrl.external)stop()
+  ctrl.external=v==='live';patternsOnly=v==='silent';player.setAudible(!patternsOnly)
+  if(ctrl.external)notify('Listening for hub CH 16 · CC 85, values 32–63.')
+  ext.blur();transport()
+ })
+ const scored=hasScore(p.sound)
+ $('mode').append(ext)
+ if(scored)$('mode').append(follow)
+ else{
+  $('scenesHeading').textContent='Visual only'
+  $('songs').append(el('div','origin-note','This pattern has no audio clips. Run visuals for timed transitions. Select Visuals only to stay silent when you switch to other sets.'))
+ }
+ const rows=(scored?p.sound.scenes:[]).map((s,i)=>{
   const b=button('',()=>play(i),'cue')
   b.append(el('small','',pad(i+1)),el('strong','',s.name),el('small','',s.bars+' bars'))
   $('songs').append(b);return b
@@ -896,7 +981,7 @@ function perform(retained?:Dissolve){
   drawSwitcher()
   const active=ctrl.external?ctrl.extIdx:playingScene
   $('transportBeat').textContent=ctrl.external?(now-ctrl.extAt<1500?'Sync':'Waiting'):player.playing?'Bar '+player.position.bar+' · '+(player.position.beat+1):'Ready'
-  ext.value=ctrl.external?'live':'internal'
+  ext.value=source()
   link.setAttribute('aria-pressed',String(p.sceneLink));voyage.setAttribute('aria-pressed',String(!!ctrl.journey))
   rows.forEach((b,i)=>{b.classList.toggle('active',i===active);b.classList.toggle('queued',player.next?.i===i);b.style.setProperty('--progress',((player.playing&&i===active?player.position.progress:0)*100)+'%')})
   dials.forEach(({knob,wheel,v},i)=>{knob.value=ctrl.k[i]*1000;v.textContent=Math.round(ctrl.k[i]*100)+'%';wheel.style.setProperty('--angle',(ctrl.k[i]*270)+'deg')})
@@ -975,7 +1060,7 @@ function preferences(){
  const info=note('Checking local storage…');wrap.append(info)
  local.space().then(s=>info.textContent=s||'Export a file to back up your work.').catch(()=>info.textContent='Local storage is not available.')
  wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Cue journey (when available)   ·   T  Scene link   ·   F  Full screen in the audience window'))
- wrap.append(note('In Perform or its Screen window, press 1 for Christmas Eve, 2 for Saturn Eclipse or 3 for Neon Shift. With Internal playing, the sound and picture fade together on a bar line.'))
+ wrap.append(note('In Perform or its Screen window, press 1 for Christmas Eve, 2 for Saturn Eclipse, 3 for Neon Shift or 0 for Origin. Use Panel sync to recall installed patterns. Select Visuals only to mute all sets.'))
  wrap.append(el('h2','','On this computer'),note('Connect USB or Wi-Fi in Panels. Perform follows a single physical panel automatically. With several panels, select an input in the footer. Choose Local only to ignore hardware knobs.'))
  const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
  wrap.append(hint);page.append(wrap)
@@ -1024,8 +1109,8 @@ function tick(now:number){
  if(ready&&String(watch)!==lastWatch){send({type:'watch',on:watch});lastWatch=String(watch)}
  $('signal').textContent=ctrl.monitor
  const level=player.mixer?.meters().peak||0
- $('meter').value=handoff?.window?Math.min(1,level*player.master.gain.value+handoff.player.mixer.meters().peak*handoff.player.master.gain.value):level
- if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
+ $('meter').value=patternsOnly?0:handoff?.window?Math.min(1,level*player.master.gain.value+(handoff.player.mixer?.meters().peak||0)*handoff.player.master.gain.value):level
+ if(player.playing)$('clock').textContent=(patternsOnly||player.visualOnly?'Visuals only':p.sound.bpm+' BPM')+'   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
  if(location.hash==='#rain'){
@@ -1048,7 +1133,11 @@ function openLink(){
    note('If the host blocks direct downloads, download the .pfensemble file and use Open.'),button('Open file…',chooseFiles))
  })
 }
-go('home');rig.src=(rig.dataset.console||'./rig/index.html')+'#demo';requestAnimationFrame(tick)
+go('home')
+const bundledConsole=(window as any).__RIG_HTML
+if(location.protocol==='file:'&&typeof bundledConsole==='string')rig.srcdoc=bundledConsole
+else rig.src=(rig.dataset.console||'./rig/index.html')+'#demo'
+requestAnimationFrame(tick)
 window.addEventListener('hashchange',openLink);openLink()
 if(W.launchQueue?.setConsumer)W.launchQueue.setConsumer(async({files})=>{if(files?.length)await openFiles([await files[0].getFile()])})
 if(import.meta.env.PROD&&'serviceWorker' in navigator&&location.protocol!=='file:'){

@@ -42,7 +42,12 @@ const kits={}
 for(const f of await fs.readdir(out+'examples'))if(f.endsWith('.pfensemble'))kits[f.split('.')[0]]=(await read('examples/'+f)).toString('base64')
 const exampleDir=await version('examples')
 await save('Soundcheck.html',String(await read('Soundcheck.html')).replaceAll('./runtime/',runtime).replaceAll('./examples/',exampleDir))
-await save('kits.js','window.__KITS='+JSON.stringify(kits)+';')
+// Chromium treats separate file: documents as distinct origins. The device
+// console must share the launcher's origin for the normal Web Serial picker.
+// Only this build's trusted markup goes here, never a project or a URL.
+const consoleHtml=String(await read(consolePath.slice(2))).replace('<head>','<head><base href="./rig/'+consoleId+'/">')
+if(!consoleHtml.includes('<base href="./rig/'+consoleId+'/">'))throw Error('Missing portable console base')
+await save('kits.js','window.__RIG_HTML='+JSON.stringify(consoleHtml)+';window.__KITS='+JSON.stringify(kits)+';')
 await build({entryPoints:['src/main.ts'],bundle:true,format:'iife',minify:true,define:{'import.meta.env.PROD':'false'},target:'es2022',outfile:out+'portable.js'})
 await fs.unlink(out+'portable.css')
 await save('Open Ensemble.html',portable)

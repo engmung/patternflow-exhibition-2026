@@ -1,8 +1,34 @@
 # Patternflow Ensemble · performance kit
 
-## Switching live
+## Switching live in Ensemble
 
-In Perform, keep **Internal** selected and press **Play**. Click a cover or press **1** for Christmas Eve, **2** for Saturn Eclipse or **3** for Neon Shift. Numbers work in the audience window too. Once the next set is ready, sound and visuals blend on the next bar line. Pick a 1, 2 or 4 bar fade. Leave the audience window open. Use X to stop.
+[Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) or download [Ensemble-Portable.zip](Ensemble-Portable.zip), extract the whole folder and open **Ensemble/Open Ensemble.html** in desktop Chrome or Edge.
+
+In Perform, choose **Internal** and press **Play** for music. Choose **Visuals only** and press **Run visuals** to keep every set silent. Click a cover or press its number in Perform or the audience window.
+
+| Key | Set | Knobs from K1 to K4 | Panel module |
+| --- | --- | --- | --- |
+| **1** | [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) | Spin / Groove, Bloom / Room, Palette / Keys, Spark / Bells | `noel_portrait` or `noel_flip` |
+| **2** | [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) | Tilt / Strings, Phase / Light, Density / Pulse, Roll / Space | `saturn_eclipse` |
+| **3** | [Neon Shift](https://engmung.github.io/patternflow-exhibition-2026/#neon) | Speed / Bass, Spectrum / Tone, Traffic / Drums, Boost / Lift | `neon_shift` |
+| **0** | [Origin](https://engmung.github.io/patternflow-exhibition-2026/#origin) | Hue, speed, grid mode, spatial frequency | Built in |
+
+Choose a **Fade** of 1, 2 or 4 bars. Once the next set is ready, the fade starts on a bar line. Origin has no audio clips. In Internal mode, **0** fades to silence and **1–3** bring the music back. Switch to Visuals only to stay silent across sets. **F** toggles full screen in the audience window. **X** stops playback. Live MIDI leaves the music to your DAW and disables set switching.
+
+## Sync installed LED patterns
+
+[Ensemble-Panel-Trio.zip](Ensemble-Panel-Trio.zip) contains the three panel modules, their metadata and the running order for a portrait panel with knobs on the right. On a panel with only the built-in Origin preset, the keys and slots match exactly. Back up your library before replacing any modules. If the three patterns are already on the device, skip installation.
+
+1. Connect the hub with **USB** or **Wi-Fi** in **Panels**. Open **Perform → Panel sync**, pick a physical panel and click **Read patterns**.
+2. Check the assignments for that panel. Pattern numbers can differ between devices. Pick an installed alternative or **Keep pattern** for each key. Choose **Link panel** and repeat for the other targets.
+3. To include the audience PC, use **Screen options** to reconnect a saved screen or add one to the hub. Wait for **Online**, reopen **Panel sync** and choose **Link screen**. The screen uses the lowest-numbered linked panel's assignments.
+4. Select **Sync current**. **Sent** means Ensemble issued the command. **Confirmed** means the target reported the requested pattern. Click **Done** and change sets. Linked panels switch halfway through the fade, or when a set opens while stopped.
+
+With Perform open and the dialog closed, sending a new slot number from the hub to the linked screen also selects the matching PC set if exactly one key matches. Knob input and return controls are independent of these pattern links.
+
+**If you need the modules**, choose **Review 3 in Patterns** to prepare the tree with right-hand knobs, Saturn and Neon. Origin needs no installation. **Installing replaces existing custom modules on the selected panels.** Verify targets and include everything you want to keep. Reading and switching sets never install files.
+
+Pattern links last for the current connection only. Read and link again after staging files, disconnecting or changing the panel's pattern count. After **Rescan**, check the new list and choose **Link panel** again. Re-link the screen if it disconnects or its reference panel changes.
 
 ## Project editor
 
@@ -14,9 +40,11 @@ The screen version of [Saturn Eclipse by @engmung](https://community.patternflow
 
 Ride through a city at 108 BPM. Press Play and then V to cue an eight-bar Express run. Turn a control to take over. The four controls pair speed with bass, the skyline palette with synth tone, traffic with drums and the boost effect with rising arpeggios and echoes. The project includes an optional portrait panel module with the knobs on the right.
 
-[Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas)
+[Open Origin](https://engmung.github.io/patternflow-exhibition-2026/#origin) · [Download the visual-only project](app/public/examples/Origin.pfensemble) · [Screen GLSL](app/public/art/Origin.glsl)
 
-For an offline computer, download **[Ensemble-Portable.zip](Ensemble-Portable.zip)**, extract the entire folder and open **Ensemble/Open Ensemble.html**. The files in [examples](app/public/examples) are portable and editable. Choose **Share → Export** to carry your own work to another computer. The browser library stays on the current device.
+Origin brings the panel's built-in tile pattern to the PC. Turn K2 to zero to pause the motion. K3 selects one of five layouts.
+
+The files in [examples](app/public/examples) are portable and editable. Choose **Share → Export** to carry your own work to another computer. The browser library stays on the current device.
 
 For a first rehearsal, start in Demo. Select Christmas Eve and press Play. The footer begins on Local only. To use the actual panel, connect its hub in Panels and choose the panel in that footer menu. Visit **Nodes → Connections** to learn inputs and **Create → Create with AI** to test a generated response privately. Save to keep the results. See the [operator guide](app/public/START%20HERE.txt), [development notes](app/README.md), [AI workshop](app/docs/visual-workshop.md) and [interchange example](app/public/authoring/example.json).
 

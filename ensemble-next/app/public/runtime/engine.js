@@ -82,6 +82,7 @@ class Transport {
    pass:Math.floor(t/n)%repeats+1,repeats};
  }
  async buffersFor(i){
+  if(this.visualOnly)return [];
   if(this.buffers.has(i))return this.buffers.get(i);
   const clips=this.pack.scenes[i].clips,rev=this.rev;
   const job=(async()=>{
@@ -111,6 +112,7 @@ class Transport {
  }
  makeGroup(i,buffers,at){
   const ctx=this.ctx,group={i,at,nodes:[]};
+  if(this.visualOnly)return group;
   this.mixer.sync?.(at);
   // Roll per launch, not per timer tick. A sparse row can never go silent
   // by accident. If all rolls miss, retain the most likely enabled part.
@@ -155,6 +157,14 @@ class Transport {
   if(this.mixer)this.mixer.setKnobs(this.knobs);
  }
  apply(){if(this.mixer)this.mixer.setMix(this.pack.mix);}
+ setAudible(on){
+  this.muted=!on;
+  if(!this.monitor)return;
+  const level=this.monitor.gain,now=this.ctx.currentTime;
+  const v=level.value;
+  level.cancelScheduledValues(now);level.setValueAtTime(v,now);
+  level.linearRampToValueAtTime(on?1:0,now+.35);
+ }
  async prime(pack,i=0,knobs=pack.knobs||this.knobs){
   if(this.busy||this.playing||!this.ctx)throw Error('A free player and audio clock are required.');
   const rev=++this.rev;
@@ -164,8 +174,13 @@ class Transport {
  async prepare(pack,i,knobs,rev){
   this.busy=true;this.pack=pack;this.idx=i;this.turn=0;this.failed=new Set();
   this.departing=false;this.knobs=knobs.slice();this.onState();
-   this.master=this.ctx.createGain();this.master.connect(this.ctx.destination);
-   this.master.gain.value=1;
+   this.master=this.ctx.createGain();this.master.gain.value=1;
+   this.monitor=this.ctx.createGain();this.monitor.gain.value=this.muted?0:1;
+   this.master.connect(this.monitor).connect(this.ctx.destination);
+   // A project with no clips still owns a clock for cueing, beat uniforms
+   // and two-screen dissolves. It creates no audio sources or effects.
+   this.visualOnly=!pack.scenes.some(s=>s.clips.some(Boolean));
+   if(this.visualOnly){this.stems=[];this.first=[];return true;}
    this.mixer=new PFMixer(this.ctx,pack.tracks,pack.bpm,this.master,pack.mix?.profile);
    this.stems=pack.tracks.map((track,j)=>{
     if(!rhythmic(track,pack.mix?.profile))return null;
@@ -227,25 +242,25 @@ class Transport {
  }
  stop(){
   this.rev++;clearInterval(this.timer);
-  const m=this.mixer,master=this.master,stems=this.stems||[];
+  const m=this.mixer,master=this.master,monitor=this.monitor,stems=this.stems||[];
   if(this.ctx){
    const now=this.ctx.currentTime;
    this.fade(this.group,now,true);this.fade(this.queued?.group,now,true);
    if(master){
     const level=master.gain,v=level.value;
     level.cancelScheduledValues(now);level.setValueAtTime(v,now);level.setTargetAtTime(0,now,.024);
-    setTimeout(()=>{m?.dispose();master.disconnect();for(const node of stems)node?.disconnect();},165);
+    setTimeout(()=>{m?.dispose();master.disconnect();monitor?.disconnect();for(const node of stems)node?.disconnect();},165);
    }
   }
   this.group=this.master=this.next=this.queued=this.manual=this.mixer=null;
-  this.first=this.stems=null;this.departing=false;
+  this.first=this.stems=this.monitor=null;this.departing=this.visualOnly=false;
   this.playing=this.busy=false;this.last=-1;this.buffers.clear();this.onState();
  }
  choose(){
   const p=this.pack,n=p.scenes.length,mode=follow(p,this.idx);
   if(mode==='hold'||n===1)return null;
   const choices=p.scenes.map((s,i)=>i).filter(i=>i!==this.idx&&!this.failed.has(i)&&
-   playable(p.scenes[i])&&(p.scenes[i].probability??1)>0);
+   (this.visualOnly||playable(p.scenes[i]))&&(p.scenes[i].probability??1)>0);
   if(!choices.length)return null;
   const eligible=choices.filter(i=>(p.scenes[i].probability??1)===1||Math.random()<p.scenes[i].probability);
   if(!eligible.length)return this.idx; // stay one more phrase and roll again
@@ -281,7 +296,7 @@ class Transport {
   this.plan();
  }
  select(i){
-  if(!this.playing||!playable(this.pack.scenes[i]))return;
+  if(!this.playing||(!this.visualOnly&&!playable(this.pack.scenes[i])))return;
   this.plan(i,true);
  }
  tick(){

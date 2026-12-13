@@ -1,0 +1,20 @@
+.cue-routing{display:grid;gap:10px}
+.cue-routing p{margin:0;font-size:13px;line-height:1.44;color:#b8c5ce}
+.cue-routing .bad{color:#ffbba1}
+.cue-routing button,.cue-routing select{padding:6px 10px;min-height:30px;font-size:12px}
+.cue-callout,.cue-panel,.cue-monitor{display:grid;gap:9px;padding:13px;border-radius:12px;background:#20262a;border:1px solid #343e45}
+.cue-callout button{justify-self:start;color:var(--mint)}
+.cue-panels{display:grid;gap:9px}
+.cue-actions{position:sticky;bottom:-24px;background:#191d21;padding:10px 0}
+dialog:has(.cue-routing){max-height:94vh;width:min(555px,96vw)}
+#body:has(.cue-routing){margin-top:12px}
+@media(max-height:760px){.cue-routing{gap:6px}.cue-routing :is(.cue-callout,.cue-panel,.cue-monitor){padding:9px;gap:6px}.cue-routing .cue-explain{display:none}}
+.cue-panels>button{justify-self:start}
+.cue-fields{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 16px;align-items:center}
+.cue-fields span{font-size:13px;color:#e1e7ed}
+.cue-fields select{min-width:0;width:100%}
+.cue-monitor{grid-template-columns:1fr auto;align-items:center}
+.cue-monitor p{grid-column:1/-1}
+.cue-routing [aria-pressed=true],#panelSync[data-active=true]{color:var(--mint);border-color:#54987e}
+#panelSync{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.origin-note{padding:14px 15px;border-radius:12px;background:#222a30;color:#cedbe1;font-size:13px;line-height:1.55}

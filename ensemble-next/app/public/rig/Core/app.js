@@ -345,13 +345,18 @@
     sim(uid) { return this.uidToSim.has(uid) ? this.uidToSim.get(uid) : -1; }
   }
 
+  // In the portable edition Web Serial belongs to the top-level file, which
+  // also owns the Start show click. Use its regular browser chooser and the
+  // same Navigator for discovery, connection events and port selection.
+  const usbHost = location.href === 'about:srcdoc' && window.parent.location.protocol === 'file:'
+    ? window.parent.navigator : navigator;
   class SerialTransport {
     // With a port: one the browser already lets this page use, opened
     // without asking. Without: the person picks one in the browser's chooser.
     constructor(port) { this.name = 'usb'; this.port = port || null; this.buffer = { text: '' }; }
     async find() {
-      if (!('serial' in navigator)) throw new Error('This browser has no Web Serial. Open this file in Chrome or Edge.');
-      if (!this.port) this.port = await navigator.serial.requestPort();
+      if (!('serial' in usbHost)) throw new Error('This browser has no Web Serial. Open this file in Chrome or Edge.');
+      if (!this.port) this.port = await usbHost.serial.requestPort();
     }
     async start() {
       await this.port.open({ baudRate: 115200 });
@@ -552,9 +557,12 @@
   const USB_KEY = 'preferred-usb', WIFI_KEY = 'preferred-wifi';
 
   // The ports the browser lets this page use without asking, that are on a cable now.
-  async function usbKnown() {
-    if (!('serial' in navigator) || typeof navigator.serial.getPorts !== 'function') return [];
-    try { return await navigator.serial.getPorts(); } catch (_) { return []; }      // a frame that may not ask
+  async function usbKnown(report = false) {
+    if (!('serial' in usbHost) || typeof usbHost.serial.getPorts !== 'function') return [];
+    try { return await usbHost.serial.getPorts(); } catch (e) {
+      if (report) throw e;
+      return [];      // a frame that may not ask
+    }
   }
   // Which of them is the hub: the one a hub answered on last, else the hub's own USB jack (hub_config.h:
   // 303A:8E50). No other port is opened without being asked: a page opened from a file shares the browser's
@@ -572,7 +580,7 @@
     const b = $('conn-usb');
     const on = S.mode === 'usb' && S.connected;
     b.classList.toggle('here', LINK.usbHere && !on);
-    b.title = !('serial' in navigator) ? 'Needs a browser with Web Serial (Chrome, Edge), with this file opened directly'
+    b.title = !('serial' in usbHost) ? 'Needs a browser with Web Serial (Chrome, Edge), with this file opened directly'
       : on ? 'Connected. Press to pick another port'
       : LINK.usbHere ? 'The hub is on the cable. Press to connect'
       : 'Pick the hub\'s port: Patternflow Ensemble';
@@ -713,24 +721,44 @@
     return connect('usb', usbPick(await usbKnown()) || undefined);
   }
 
+  function usbFailure(e, choosing) {
+    if (e.name === 'SecurityError' || e.name === 'NotAllowedError') return 'permission';
+    if (choosing && (e.name === 'NotFoundError' || e.name === 'AbortError')) return 'cancelled';
+    if (e.name === 'NetworkError' || e.name === 'InvalidStateError') return 'port-busy';
+    return 'failed';
+  }
+  // Never replace a live link or one that is still waiting for its first
+  // hello. An unanswered port stays open for a late reply or a manual retry.
+  function showLink() {
+    if (LINK.going) return 'busy';
+    if (S.mode === 'demo' || !S.connected) return '';
+    if (S.quiet || LINK.deaf) return 'silent';
+    return LINK.heard ? 'connected' : 'busy';
+  }
   // Only a Start show click may claim a previously authorised hub. An unknown
   // or ambiguous port still needs Chrome's picker and a dedicated user click.
   async function showUsb(choose) {
-    if (S.mode !== 'demo' && S.connected) return 'connected';
-    if (!navigator.serial) return 'unavailable';
-    if (LINK.going) return 'busy';
-    if (choose) return await linkUsb(true) ? 'connected' : 'failed';
-    const seq = LINK.seq;
-    const ports = await usbKnown(), picked = usbPick(ports);
-    if (seq !== LINK.seq || LINK.going) return 'busy';
-    if (!picked) return 'choose';
-    const info = picked.getInfo();
-    const matching = ports.filter(port => {
-      const other = port.getInfo();
-      return other.usbVendorId === info.usbVendorId && other.usbProductId === info.usbProductId;
-    });
-    if (matching.length !== 1) return 'choose';
-    return await connect('usb', picked) ? 'connected' : 'failed';
+    const current = showLink();
+    if (current) return current;
+    let picked;
+    try {
+      if (!usbHost.serial) return 'unavailable';
+      if (!choose) {
+        const seq = LINK.seq, ports = await usbKnown(true);
+        if (seq !== LINK.seq || LINK.going) return 'busy';
+        picked = usbPick(ports);
+        if (!picked) return 'choose';
+        const info = picked.getInfo();
+        const matching = ports.filter(port => {
+          const other = port.getInfo();
+          return other.usbVendorId === info.usbVendorId && other.usbProductId === info.usbProductId;
+        });
+        if (matching.length !== 1) return 'choose';
+      }
+    } catch (e) { return usbFailure(e,false); }
+    let result = 'busy'; // A newer connection attempt may supersede this one.
+    const ok = await connect('usb', picked, {onFailure:reason => { result = reason; }});
+    return ok ? showLink() || 'failed' : result;
   }
 
   // Go to a hub: 'demo', 'usb' (arg: a port the browser already lets this page use; none: the person picks)
@@ -762,6 +790,7 @@
       show(false);
       try { await t.stop(); } catch (_) { /* never started */ }
       if (my !== LINK.seq) return false;
+      if (mode === 'usb') how.onFailure?.(usbFailure(e,!t.port));
       if (mine) {
         // A page inside a preview frame is refused the serial port outright;
         // a person who closes the port chooser picked nothing.
@@ -861,7 +890,9 @@
         // In pieces: `at` is where this one starts, `of` how many there are.
         const at = m.at || 0;
         if (!at) S.names = [];
-        (m.n || []).forEach((name, i) => { S.names[at + i] = name; });
+        (m.n || []).forEach((name, i) => {
+          S.names[at + i] = S.mode === 'demo' ? demoPatterns[at + i]?.name || name : name;
+        });
         for (let i = 0; i < (m.of || 0); i++) if (S.names[i] == null) S.names[i] = '';
         renderInspector();
         renderAllPanels();
@@ -888,6 +919,7 @@
         break;
       case 'p': {
         if (LINK.heard && m.uid && Array.isArray(m.k)) linkHeard();
+        if (S.mode === 'demo') m.pn = demoPatternName(m);
         rig?.seen(m);
         const prev = S.panels.get(m.i);
         if (prev && m.hands !== prev.hands) S.flash.set(m.i, performance.now());
@@ -3773,6 +3805,7 @@
     const piece = S.transport.name === 'wifi' ? 720 : 1080;     // a WebSocket line has to fit one packet
     const tmo = opt.timeout || 15000;
     try {
+      opt.check?.(); // A queued read may have outlived the selected panel or USB session.
       return await new Promise((resolve, reject) => {
         const r = { status: 0, parts: [], sent: 0, timer: 0, holding: false, asking: false, over: false };
         const letGo = () => { if (r.holding) { r.holding = false; bodyLineDone(); } };
@@ -3839,11 +3872,25 @@
 
   // The demo has no panels with web servers. These stand in for them: a
   // status, a pattern list, and a store that takes what is sent.
+  // The simulator has eight numbered slots. Its virtual web server and the
+  // console share the same default labels, including the example projects.
+  const demoPatterns = [
+    {name:'Origin'}, {name:'Wave Saw'}, {name:'Lattice'}, {name:'Bloom'},
+    {name:'NOEL SPIRE R', module:'noel_portrait'}, {name:'NOEL SPIRE L', module:'noel_flip'},
+    {name:'Saturn Eclipse', module:'saturn_eclipse'}, {name:'Neon Shift', module:'neon_shift'}
+  ];
+  const demoPresets = demoPatterns.filter(p => !p.module);
   const fakePanels = new Map();
+  function demoPatternName({uid,pat}) {
+    const panel = fakePanels.get(uid);
+    if (!panel || pat < demoPresets.length) return demoPatterns[pat]?.name || '';
+    const slug = panel.modules[pat - demoPresets.length];
+    return panel.names.get(slug) || slug || '';
+  }
   function fakePanel(uid) {
     if (!fakePanels.has(uid)) {
-      const modules = ['ember_tide', 'paper_lanterns', 'slow_orbit'];
-      fakePanels.set(uid, { modules, staged: new Map(), names: new Map(modules.map((s) => [s, s.replace(/_/g, ' ')])), born: performance.now(),
+      const names = new Map(demoPatterns.filter(p => p.module).map(p => [p.module, p.name]));
+      fakePanels.set(uid, { modules:[...names.keys()], staged: new Map(), names, born: performance.now(),
                             shows: new Map([['demo_loop', { title: 'Demo loop', length: 12, cues: 6 }]]), playing: '', loop: false, startedAt: 0 });
     }
     return fakePanels.get(uid);
@@ -3856,10 +3903,9 @@
     if (m.m === 'GET' && path === '/api/status')
       return json(200, { uptime: Math.round((performance.now() - p.born) / 1000), heapLargest: 150000, variant: 'ensemble' });
     if (m.m === 'GET' && path === '/api/patterns') {
-      const presets = ['Origin', 'Tide', 'Weave'];
       return json(200, { mounted: true, patterns: [
-        ...presets.map((name, index) => ({ index, name })),
-        ...p.modules.map((slug, n) => ({ index: presets.length + n, name: p.names.get(slug) || slug, module: slug })),
+        ...demoPresets.map(({name}, index) => ({ index, name })),
+        ...p.modules.map((slug, n) => ({ index: demoPresets.length + n, name: p.names.get(slug) || slug, module: slug })),
       ] });
     }
     if (m.m === 'POST' && path === '/api/patterns/delete') {
@@ -4413,11 +4459,13 @@
     return rows.length > 0 && rows.every((r) => r.have && sameList(r.have, setOrder())) && setOrder().includes(slug);
   }
 
-  async function panelList(uid) {
-    const res = await panelHttp(uid, 'GET', '/api/patterns', { timeout: 8000 });
+  async function panelList(uid, check) {
+    const res = await panelHttp(uid, 'GET', '/api/patterns', { timeout: 8000, check });
     if (res.status !== 200 || !res.json || !Array.isArray(res.json.patterns)) throw new Error('Could not get the pattern list');
     const entries = [...res.json.patterns].sort((a, b) => (a.index || 0) - (b.index || 0));
-    return { mounted: res.json.mounted !== false, presets: entries.filter((p) => !p.module).map((p) => p.name || ''),
+    return { mounted: res.json.mounted !== false, active:res.json.active,
+             items: entries.map(({index,name,module}) => ({index,name,module:module ?? ''})),
+             presets: entries.filter((p) => !p.module).map((p) => p.name || ''),
              modules: entries.filter((p) => p.module).map((p) => p.module),
              names: new Map(entries.filter((p) => p.module).map((p) => [p.module, p.name || p.module])) };
   }
@@ -4777,6 +4825,7 @@
     const plan = installPlan(panels);       // what the numbers meant, before the panels forget it
     let sending = false;
     P.running = true;
+    rig?.invalidateCatalog();
     P.job = null;
     comparing++;
     for (const p of panels) { const row = panelRow(p.uid); row.over = false; row.done = 0; row.total = 0; row.text = 'Waiting …'; row.tone = ''; }
@@ -5034,6 +5083,7 @@
     const nets = SU.nets.filter((n) => suRow(n.ssid).checked);
     if (!nets.length) return;
     SU.busy = true;
+    rig?.invalidateCatalog();
     suSay('');
     let ok = 0;
     for (const net of nets) {
@@ -5063,6 +5113,7 @@
     const panels = patPanels().filter((p) => suRow(p.uid).checked);
     if (!panels.length) return;
     SU.busy = true;
+    rig?.invalidateCatalog();
     let ok = 0;
     for (const p of panels) {
       const row = suRow(p.uid);
@@ -5208,6 +5259,7 @@
     const items = suLanList().filter((it) => suRow('lan:' + it.host).checked);
     if (!items.length) return;
     SU.busy = true;
+    rig?.invalidateCatalog();
     let ok = 0;
     for (const item of items) {
       const row = suRow('lan:' + item.host);
@@ -7193,9 +7245,9 @@
     $('conn-port').addEventListener('click', () => linkUsb(true));
     $('stage-lost-port').addEventListener('click', () => linkUsb(true));
     $('stage-lost-demo').addEventListener('click', toDemo);
-    if ('serial' in navigator && typeof navigator.serial.addEventListener === 'function') {
-      navigator.serial.addEventListener('connect', usbMark);
-      navigator.serial.addEventListener('disconnect', (ev) => {
+    if ('serial' in usbHost && typeof usbHost.serial.addEventListener === 'function') {
+      usbHost.serial.addEventListener('connect', usbMark);
+      usbHost.serial.addEventListener('disconnect', (ev) => {
         const t = S.transport;
         if (t && t.name === 'usb' && ev.target === t.port) dropped(t, 'The USB connection dropped: the port is gone');
         usbMark();
@@ -7468,7 +7520,7 @@
   let rig, overview, midi;
   function initWorkspaces() {
     const shared={state:()=>S,go:setPage,toast,isScreen,send,panels:patPanels,
-      connected:()=>!!(S.connected&&!LINK.lost&&!S.quiet)};
+      connected:()=>!!(S.connected&&!LINK.lost&&!S.quiet&&(S.mode==='demo'||LINK.heard))};
     midi=window.PFMidiDesk($('midi-page'),{...shared,graph:()=>NG.hub});
     overview=window.PFEnsemble({...shared,solo:isSolo,graph:()=>NG.hub,issues:()=>S.hub?hubTrouble():[],
       display:()=>rig?.display?.(),requestScreen:uid=>rig?.requestScreen(uid),
@@ -7479,7 +7531,8 @@
       scenes:()=>{setPage('stage');if(!S.scn.edit)$('scn-edit').click();$('scn-box').scrollIntoView({block:'nearest'});}
     });
     rig=window.PFRigBridge({...shared,pages,NG,P,L,PFS,PFG,ngSave,ngRender,ngApplyView,ngStatus,linkWatch,showUsb,
-      addFiles,effective,b64,wireList,pfsInfo,scnSetDrawing,
+      addFiles,effective,b64,wireList,pfsInfo,scnSetDrawing,panelList,
+      uploading:()=>P.running || L.busy || SU.busy || REC.busy,
       watch:on=>{hostWatch=on;syncWatch();},
       keepGraph:()=>{clearTimeout(NG.timer);NG.staged=true;NG.unsent=true;
         NG.sel.clear();NG.learn=NG.drag=NG.open=null;NG.pending=0;NG.live=null;
