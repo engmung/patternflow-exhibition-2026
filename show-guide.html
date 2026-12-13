@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ensemble · Show setup / 공연 준비</title>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:dark;background:#101516;color:#f0f4f3;font:16px/1.5 system-ui,"Malgun Gothic",sans-serif;--green:#8dffd0;--dim:#b8c7c6;--line:#344143;--warn:#ffcf90}
+html[lang=en] [lang=ko],html[lang=ko] [lang=en],[hidden]{display:none!important}
+html[lang=ko]{word-break:keep-all}
+body{margin:auto;padding:26px 28px 44px;max-width:970px}
+header,nav,.links,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:-.03em}
+.brand img{width:32px;height:32px}
+a{color:var(--green);text-underline-offset:4px;text-decoration-thickness:1px}
+nav a,.links a{display:inline-block;color:inherit;font-size:.88rem;font-weight:600;border:1px solid var(--line);padding:7px 13px;border-radius:7px;text-decoration:none}
+nav a[aria-current],.links a:first-child{background:var(--green);color:#10221d;border-color:var(--green)}
+a:hover{outline:2px solid var(--green);outline-offset:2px}
+h1{margin:24px 0 5px;font-size:clamp(30px,5vw,48px);letter-spacing:-.045em;line-height:1.16}
+h2{font-size:1.12rem;letter-spacing:-.022em;margin:0 0 6px;color:inherit}
+p{margin:4px 0;color:var(--dim)}
+b,strong{color:#f6faf9;font-weight:650}
+.covers{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:21px 0 16px}
+figure{margin:0;position:relative}
+figure img{width:100%;height:clamp(68px,10vw,95px);display:block;object-fit:cover;border-radius:8px;background:#212628}
+figcaption{font-size:.96rem;font-weight:650;margin-top:6px}
+small{display:block;color:var(--dim);font-size:.82rem;font-weight:450}
+kbd,.n{display:inline-grid;place-items:center;width:1.68em;height:1.68em;border:1px solid var(--line);border-radius:6px;font:bold .94rem ui-monospace,monospace}
+figure kbd{position:absolute;top:7px;left:7px;color:#fff;background:#0b1014df;border-color:#ffffff60}
+section{border-top:1px solid var(--line);padding:17px 0 14px;display:grid;grid-template-columns:35px 1fr;gap:6px}
+.n{border:0;color:var(--green);background:#203631}
+.path{color:var(--green);font-weight:620;line-height:1.6;overflow-wrap:anywhere}
+.warn{color:var(--warn)}
+.links{margin-bottom:22px}
+footer{border-top:1px solid var(--line);padding-top:16px;font-size:.85rem;color:var(--dim)}
+details{margin:9px 0 0;font-size:.94rem}
+summary{color:var(--green);cursor:pointer}
+@media(max-width:620px){body{padding:18px 16px 30px}.covers{grid-template-columns:1fr 1fr}section{grid-template-columns:29px 1fr}figure img{height:80px}nav a,.links a{padding:7px 9px}}
+@page{size:A4;margin:13mm}
+@media print{
+ html{color-scheme:light;background:#fff;color:#121b20;--green:#005947;--dim:#354449;--line:#becdca;--warn:#843b04;font-size:10pt}
+ body{padding:0}h1{font-size:23pt;margin-top:10px}section{padding:9px 0}
+ .covers{grid-template-columns:repeat(4,1fr);margin:12px 0}figure img{height:17mm}
+ .links,nav,details,footer a{display:none}b,strong{color:#101618}
+ .n{color:#005947;background:none;border:1px solid}section,figure{break-inside:avoid}
+ figure kbd{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><img src="./mark.svg" alt="">Patternflow Ensemble</div>
+ <nav aria-label="Language"><a href="#en" hreflang="en">English</a><a href="#ko" hreflang="ko">한국어</a></nav>
+</header>
+<main>
+<h1 lang="en">Four sets, one panel</h1><h1 lang="ko">한 패널로 네 작품 공연하기</h1>
+<p lang="en">Origin is built in. Install the three scored patterns only if missing. The laptop plays the music.</p>
+<p lang="ko">Origin은 기기에 내장돼요. 세 작품이 이미 있으면 설치를 건너뛰세요. 음악은 노트북에서 나와요.</p>
+<div class="covers">
+ <figure><img src="./art/origin.webp" alt=""><kbd>0</kbd><figcaption>Origin<small lang="en">Built in · Silent</small><small lang="ko">내장 · 무음</small></figcaption></figure>
+ <figure><img src="./art/winter.webp" alt=""><kbd>1</kbd><figcaption>Christmas Eve<small>NOEL SPIRE R</small></figcaption></figure>
+ <figure><img src="./art/saturn.webp" alt=""><kbd>2</kbd><figcaption>Saturn Eclipse<small lang="en">Cinematic · 80 BPM</small><small lang="ko">시네마틱 · 80 BPM</small></figcaption></figure>
+ <figure><img src="./art/neon.webp" alt=""><kbd>3</kbd><figcaption>Neon Shift<small lang="en">Synthwave · 108 BPM</small><small lang="ko">신스웨이브 · 108 BPM</small></figcaption></figure>
+</div>
+<div class="links">
+ <a id="launch" href="./index.html#origin"><span lang="en">Open Origin</span><span lang="ko">Origin 열기</span> ↗</a>
+ <a id="kit" href="https://raw.githubusercontent.com/engmung/patternflow-exhibition-2026/refs/heads/studio/ensemble-projects/ensemble-next/Ensemble-Portable.zip"><span lang="en">Laptop ZIP</span><span lang="ko">노트북용 ZIP</span> ↓</a>
+ <a href="./Ensemble-Panel-Trio.zip" download><span lang="en">Panel ZIP</span><span lang="ko">패널용 ZIP</span> ↓</a>
+</div>
+<section><span class="n">1</span><div>
+ <h2 lang="en">Start quietly on the laptop</h2><h2 lang="ko">노트북에서 무음으로 시작</h2>
+ <p lang="en">Extract the entire laptop ZIP. Open <b>Open Ensemble.html</b> in desktop Chrome or Edge. Plug in the hub by USB, power up the panel and close other hub consoles. Select <b>Origin → Internal → Start show</b>. Allow the audience window and choose <b>Patternflow Ensemble</b> if prompted.</p>
+ <p lang="ko">노트북 ZIP을 전부 풀고 Chrome이나 Edge로 <b>Open Ensemble.html</b>을 여세요. 허브를 USB로 연결하고 패널을 켜세요. 허브를 쓰는 다른 콘솔을 닫고 <b>Origin → Internal → Start show</b>를 누르세요. 팝업을 허용하고 포트 선택 창에서 <b>Patternflow Ensemble</b>을 고르세요.</p>
+ <p class="path">USB · 1 panel + 1 screen　 /　 Screen #2 · Online</p>
+ <details><summary><span lang="en">No panel or no screen?</span><span lang="ko">패널이나 화면이 안 보이면</span></summary>
+ <p lang="en">Use <b>Panels → USB</b> if you see Demo. A new panel needs compatible Ensemble firmware and must join this hub. Before showtime, use <b>Settings → Device setup → Look for new panels</b> for a panel advertising its own hotspot. On room Wi-Fi, use <b>Panels on this computer’s Wi-Fi</b>. Check the target and any selected firmware before onboarding. This kit contains no firmware.</p>
+ <p lang="ko">Demo라면 <b>Panels → USB</b>로 연결하세요. 새 기기는 앙상블 호환 펌웨어로 이 허브에 참여해야 해요. 자체 핫스팟이 뜨면 <b>Settings → Device setup → Look for new panels</b>, 노트북과 같은 Wi-Fi에 있으면 <b>Panels on this computer’s Wi-Fi</b>에서 찾으세요. 등록 전 대상과 선택된 펌웨어를 확인하세요. 공연 ZIP에는 펌웨어가 없어요.</p>
+ <p lang="en">For an offline screen, use <b>Connect screen</b> in the footer. On a new hub choose <b>Screen options → Add new screen to hub</b>. Numbers can differ.</p>
+ <p lang="ko">화면이 오프라인이면 아래 <b>Connect screen</b>으로 기존 화면에 다시 연결하세요. 새 허브라면 <b>Screen options → Add new screen to hub</b>를 사용하세요. 번호는 달라질 수 있어요.</p>
+ </details>
+</div></section>
+<section><span class="n">2</span><div>
+ <h2 lang="en">Check the panel before installing</h2><h2 lang="ko">설치 전 패널 목록 확인</h2>
+ <p class="path">Perform → Panel sync → Read patterns</p>
+ <p lang="en">If all four names above appear in the correct menus, skip to step 3. Otherwise choose <b>Review 3 in Patterns</b>. Check the list contains only NOEL SPIRE R, Saturn Eclipse and Neon Shift, in that order. Select only the intended panel.</p>
+ <p lang="ko">위 네 작품이 각 메뉴에 맞게 보이면 3단계로 가세요. 빠진 작품이 있으면 <b>Review 3 in Patterns</b>를 누르세요. 설치 목록에 NOEL SPIRE R, Saturn Eclipse, Neon Shift만 이 순서로 있는지 확인하고 대상 패널 한 대만 선택하세요.</p>
+ <p class="warn" lang="en">Ensemble replaces existing custom patterns. Back them up before choosing Install on 1 panel and confirming. Wait for completion, then repeat Read patterns.</p>
+ <p class="warn" lang="ko">앙상블 설치는 기존 사용자 패턴을 교체해요. 백업한 뒤 Install on 1 panel을 누르고 확인하세요. 설치가 끝나면 Read patterns를 다시 누르세요.</p>
+ <details><summary><span lang="en">Keep other patterns or use the panel ZIP</span><span lang="ko">다른 패턴을 보존하거나 패널 ZIP으로 바로 설치하려면</span></summary>
+ <p lang="en">If the panel’s own console is reachable, open <b>Patterns → Installed → Select all → Download ZIP</b> and note the original order. Under <b>Choose .pfm files or a .zip pack</b> choose <b>Ensemble-Panel-Trio.zip</b>. Upload begins immediately. Matching names are replaced. Other modules remain after the trio and their order can change.</p>
+ <p lang="ko">기기 자체 콘솔에 접속할 수 있다면 <b>Patterns → Installed → Select all → Download ZIP</b>으로 백업하고 원래 순서를 기록하세요. <b>Choose .pfm files or a .zip pack</b>에서 <b>Ensemble-Panel-Trio.zip</b>을 고르면 바로 업로드돼요. 같은 이름은 교체되고 나머지 모듈은 세 작품 뒤에 남아요. 순서가 바뀔 수 있어요.</p>
+ </details>
+</div></section>
+<section><span class="n">3</span><div>
+ <h2 lang="en">Link both targets after each reconnect</h2><h2 lang="ko">다시 연결할 때마다 패널과 화면 연결</h2>
+ <p class="path">Link panel → Link screen → Sync current → Done</p>
+ <p lang="en">Look for <b>Panel sync · 1 + PC</b>. Keep Perform and both windows open. Move the audience window to the 1920 × 1080 display and press <b>F</b>.</p>
+ <p lang="ko"><b>Panel sync · 1 + PC</b>를 확인하세요. Perform 탭과 두 창을 계속 열어두세요. 관객 창을 1920 × 1080 화면으로 옮기고 <b>F</b>를 누르세요.</p>
+</div></section>
+<section><span class="n">4</span><div>
+ <h2 lang="en">Test both directions at low volume</h2><h2 lang="ko">작은 음량으로 양방향 확인</h2>
+ <p lang="en">Use <b>Internal</b> and <b>Mono</b>. Press <b>1</b> and check music and tree. On the panel, long-press <b>K4</b> and select two patterns in quick succession. The PC follows the last selection. <b>Up next</b> waits for the current fade. Press <b>0</b> to fade to silence. <b>X</b> stops playback.</p>
+ <p lang="ko"><b>Internal</b>과 <b>Mono</b>를 확인하세요. <b>1</b>로 음악과 트리를 확인한 뒤 패널에서 <b>K4</b>를 길게 누르고 두 칸 연속 넘기세요. PC가 마지막 선택을 따라가요. <b>Up next</b>가 뜨면 현재 페이드가 끝나고 전환돼요. <b>0</b>은 무음 전환, <b>X</b>는 재생 정지예요.</p>
+ <p lang="en">For reverse control use <b>Panels → Map → Knob by knob → Pattern → Sync</b>. Keep K4 as <b>Fourth knob</b>, leave long-press menus unlocked and return to Perform. Use <b>Fade → 1 bar</b> for quicker changes.</p>
+ <p lang="ko">역방향 전환은 <b>Panels → Map → Knob by knob → Pattern → Sync</b>로 맞추세요. K4는 <b>Fourth knob</b>로 두고 길게 누르기 메뉴 잠금을 해제한 뒤 Perform으로 돌아오세요. 빠른 전환은 <b>Fade → 1 bar</b>로 설정하세요.</p>
+</div></section>
+</main>
+<footer><span>Ensemble　 /　 64 × 128　 /　 <span lang="en">Knobs on the right</span><span lang="ko">오른쪽 노브</span></span><a href="./START%20HERE.txt">Full instructions ↗</a></footer>
+<script>
+function language(){
+ const lang=location.hash==='#ko'?'ko':'en'
+ document.documentElement.lang=lang
+ for(const a of document.querySelectorAll('nav a')){
+  if(a.hreflang===lang)a.setAttribute('aria-current','true')
+  else a.removeAttribute('aria-current')
+ }
+}
+language()
+addEventListener('hashchange',language)
+if(location.protocol==='file:'){
+ document.getElementById('launch').href='./Open%20Ensemble.html#origin'
+ document.getElementById('kit').hidden=true
+}
+</script>
+</body>
+</html>

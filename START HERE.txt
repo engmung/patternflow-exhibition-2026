@@ -1,6 +1,10 @@
 PATTERNFLOW  /  ENSEMBLE
 Portable edition    •    December 2026
 
+For the one-page setup guide, open show-guide.html. Choose English or 한국어.
+Ensemble-Panel-Trio.zip is for a compatible panel's own Patterns page.
+The laptop already includes these three patterns and the built-in Origin visual.
+
 OPEN
 Extract the whole ZIP. Keep the folders together and open “Open Ensemble.html”
 in desktop Chrome or Edge. The kit works without an account or an internet
