@@ -1,0 +1,368 @@
+/* Studio · panel tools
+   The navigation, performance desk, transport and dialogs own separate themes.
+   Keep the original room canvas, signal graphs and node coordinates intact. */
+main:is(#stage-page,#setup-page,#pat-page,#show-page,#node-page) {
+  color-scheme: light dark;
+  --sans: var(--pf-sans,"Segoe UI",system-ui,sans-serif);
+  --mono: var(--pf-mono,"Cascadia Mono",Consolas,monospace);
+  --panel: light-dark(#fff,var(--pf-card,#181b1e));
+  --cream: light-dark(#f6f8f8,var(--pf-flat,#111416));
+  --ink: light-dark(#182123,var(--pf-ink,#f0f2f1));
+  --muted: light-dark(#46555c,#bcc4c7);
+  --faint: light-dark(#56666d,#a1acb2);
+  --rule: light-dark(#d5dddf,var(--pf-edge,#363b40));
+  --ghost: light-dark(#e5eaeb,#2c3135);
+  --led: light-dark(#086c54,var(--pf-mint,#82efc3));
+  --led-ink: light-dark(#07644d,#92efcc);
+  --ok: light-dark(#126746,#8ae2b1);
+  --warn: light-dark(#8a5100,#efc282);
+  --bad: light-dark(#a52e2b,#ffa49e);
+  --pt-face: light-dark(#f5f7f8,var(--pf-btn,#25292d));
+  --pt-over: light-dark(#ebeff1,#30363b);
+  --pt-border: light-dark(#c6d0d3,#41484e);
+  --pt-active: light-dark(#dff5ec,#1d372f);
+  --pt-active-edge: light-dark(#82bba9,#427764);
+  --pt-on-accent: light-dark(#fff,#0a231a);
+  --pt-alert: light-dark(#fff5dc,#352d20);
+  --pt-danger: light-dark(#a9302d,#ffada5);
+  --pt-on-danger: light-dark(#fff,#381511);
+  --pt-radius: var(--pf-radius,12px);
+  font:14px/1.45 var(--sans);
+  font-variant-numeric:tabular-nums;
+  color:var(--ink);
+  min-width:0;
+  accent-color:var(--led);
+  scrollbar-color:var(--pt-border) transparent;
+}
+html[data-theme="light"] main:is(#stage-page,#setup-page,#pat-page,#show-page,#node-page) { color-scheme:light; }
+html[data-theme="dark"] main:is(#stage-page,#setup-page,#pat-page,#show-page,#node-page) { color-scheme:dark; }
+
+/* Shared type and controls. :where keeps state-specific rules in the console
+   (recording, disconnected, pending edits and disabled actions) in control. */
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .col {
+  border-radius:var(--pt-radius);
+  scrollbar-width:thin;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) h2 {
+  font:650 11.5px/1.35 var(--sans);
+  letter-spacing:.105em;
+  color:var(--ink);
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .note {
+  font-size:12.5px;
+  line-height:1.52;
+  overflow-wrap:anywhere;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn {
+  background-color:var(--pt-face);
+  border-color:var(--pt-border);
+  font-size:13px;
+  line-height:1.35;
+  font-weight:540;
+  min-height:32px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn.small {
+  font-size:12.5px;
+  min-height:28px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn.quiet { color:var(--muted); }
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn.primary {
+  background:var(--led);
+  color:var(--pt-on-accent);
+  border-color:transparent;
+  font-weight:650;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn:not(.primary,[aria-pressed="true"],:disabled,[aria-disabled="true"]):hover {
+  background-color:var(--pt-over);
+  border-color:var(--faint);
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) .btn.primary:enabled:hover {
+  background:color-mix(in srgb,var(--led) 92%,var(--ink));
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :is(button,summary,select,input,a,[tabindex]):focus-visible {
+  outline:2px solid var(--led);
+  outline-offset:2px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :is(.seg,.scr-mode-seg) button:focus-visible {
+  outline-offset:-2px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :is(input[type="checkbox"],input[type="range"],select,summary):not(:disabled) {
+  cursor:pointer;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) input[type="range"]:enabled { cursor:ew-resize; }
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :is(input,select):disabled { cursor:not-allowed; }
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :where(.col,.node-bar,.remote,.rules-body,.log-form) :is(select,input[type="text"],input[type="password"],input[type="number"]) {
+  min-height:32px;
+  color:var(--ink);
+  background:var(--cream);
+  border-color:var(--pt-border);
+  border-radius:6px;
+  font-size:13px;
+  text-overflow:ellipsis;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page,#node-page) :is(select,input[type="text"],input[type="password"],input[type="number"]):enabled:hover {
+  border-color:var(--faint);
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page) :is(.field > span,.field > label) {
+  font-weight:550;
+  color:var(--muted);
+  font-size:12px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page) .check { gap:7px; }
+:where(#stage-page,#setup-page,#pat-page,#show-page) .check input[type="checkbox"] {
+  margin:0;
+  width:15px;
+  height:15px;
+  flex:none;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page) details.more > summary {
+  padding-block:4px;
+  font-weight:530;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page) details.more[open] > summary { color:var(--led-ink); }
+:where(#stage-page,#setup-page,#pat-page,#show-page) .pat-head { flex-wrap:wrap; gap:7px 12px; }
+:where(#stage-page,#setup-page,#pat-page,#show-page) :is(.col,.remote,.rules-body) > .group:not([hidden]) ~ .group:not([hidden]) {
+  border-top:1px solid var(--ghost);
+  padding-top:15px;
+}
+:where(#stage-page,#setup-page,#pat-page,#show-page) :is(.group,.pat-in,.sh-body,.pat-head) { min-width:0; }
+
+/* Stage · leave the map, its tool positions and the original mobile fold alone. */
+#stage-page .stage, #stage-page .log, #stage-page .remote, #stage-page .rules-rest { border-radius:var(--pt-radius); }
+#stage-page .stage-tools :is(.btn,select,.seg button) { min-height:28px; font-weight:520; font-size:12.5px; }
+#stage-page .stage-tools select { color:var(--ink); background:var(--panel); }
+#stage-page .stage-tools .btn:not([aria-pressed="true"]):not(:hover) { background:var(--panel); }
+#stage-page .stage-lost > div { border-left-color:var(--warn); }
+#stage-page .stage-lost .actions { justify-content:flex-start; }
+#stage-page .demo-play { border-color:var(--pt-border); }
+#stage-page :is(.log-open,.fold-open) { color:var(--led-ink); font-weight:600; }
+#stage-page .log-line:hover { background:var(--cream); }
+#stage-page .step .btn { padding-inline:0; }
+#stage-page .seg button { font-weight:530; line-height:1.35; min-height:29px; }
+#stage-page .seg.small button { font-size:12px; }
+#stage-page :is(.seg,.scr-mode-seg) button:not([aria-pressed="true"]):enabled:hover { background:var(--pt-over); color:var(--ink); }
+#stage-page :is(.seg button,.scr-mode-seg button,.btn.toggle,.step .btn)[aria-pressed="true"] {
+  color:var(--led-ink);
+  background:var(--pt-active);
+}
+#stage-page .btn.toggle[aria-pressed="true"] { border-color:var(--pt-active-edge); }
+#stage-page .btn.rec[aria-pressed="true"] { background:var(--pt-danger); color:var(--pt-on-danger); }
+#stage-page .scn-go { background:var(--pt-face); padding-inline:8px; gap:6px; }
+#stage-page .scn-go.empty { background:transparent; }
+#stage-page .scn-go:not(.cur):enabled:hover { background:var(--pt-over); }
+#stage-page .scn-go .scn-go-num { font-size:15px; }
+#stage-page .scn-go:not(.empty) .scn-go-name { font-weight:570; }
+#stage-page .scn-go.cur, #stage-page .scn.cur, #node-page .scn-chip.cur {
+  background:var(--pt-active);
+  color:var(--ink);
+  border-color:var(--pt-active-edge);
+}
+#stage-page .scn-go.cur .scn-go-num, #stage-page .scn.cur .scn-n, #node-page .scn-chip.cur b { color:var(--led-ink); }
+#stage-page .scn-go.cur .scn-marks .scn-n { color:var(--muted); }
+#stage-page .scn-go.cur .scn-marks .warn { color:var(--warn); }
+#stage-page .scn-head { flex-wrap:wrap; gap:6px; }
+#stage-page .scn-head .note { font-size:12px; }
+#stage-page .scn-head #scn-now { flex-basis:64px; }
+#stage-page .insp-head > div { min-width:0; overflow-wrap:anywhere; }
+#stage-page .insp-head .pill { flex:none; }
+#stage-page .insp-head .big { color:var(--led-ink); font:600 23px/1 var(--mono); }
+#stage-page .insp-head h3 { font-size:15px; letter-spacing:-.01em; }
+#stage-page .insp-head .mono { font-size:11.5px; color:var(--faint); }
+#stage-page #insp-set .seg button { min-height:31px; }
+#stage-page .knob { min-height:23px; }
+#stage-page :is(.knob,.hand) .lab {
+  font:600 12px/1 var(--mono);
+  color:var(--muted);
+  letter-spacing:.02em;
+}
+#stage-page :is(.knob,.row) .val { font:12.5px/1.25 var(--mono); color:var(--ink); }
+#stage-page #p-bright-row { border-top:1px solid var(--ghost); margin-top:10px; padding-top:10px; }
+#stage-page .diag { gap:6px 12px; }
+#stage-page .diag dd { text-align:right; }
+#stage-page .scn input[type="text"] { min-height:27px; font-size:12px; }
+#stage-page #scn-rows .btn { min-height:27px; }
+#stage-page .scn.cur.due .scn-n { color:var(--warn); }
+
+/* Setup and content management · compact heads, airy explanatory text. */
+:where(#setup-page,#pat-page,#show-page) .col {
+  padding:clamp(15px,1.25vw,24px);
+  gap:19px;
+}
+:where(#setup-page,#pat-page,#show-page) .pat-head h2,
+#show-page .sh-body > h2 {
+  color:var(--ink);
+  font:630 16px/1.35 var(--sans);
+  letter-spacing:-.018em;
+  text-transform:none;
+}
+:where(#setup-page,#pat-page,#show-page) .group { gap:11px; }
+:where(#setup-page,#pat-page,#show-page) .empty {
+  color:var(--faint);
+  font-size:13px;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+}
+:where(#setup-page,#pat-page,#show-page) .pat-panels li { padding-block:8px; }
+:where(#setup-page,#pat-page,#show-page) .pat-panels label b { font:600 13px/1.4 var(--mono); color:var(--ink); }
+:where(#setup-page,#pat-page,#show-page) .pat-panels label:has(input:checked) .name { color:var(--ink); font-weight:550; }
+:where(#setup-page,#pat-page,#show-page) .pat-panels .state { overflow-wrap:anywhere; }
+:where(#setup-page,#pat-page,#show-page) .pat-panels .holds { line-height:1.55; }
+:where(#setup-page,#pat-page,#show-page) .pat-panels .holds:hover {
+  -webkit-line-clamp:unset;
+  line-clamp:unset;
+  max-height:9em;
+  overflow-y:auto;
+}
+:where(#setup-page,#pat-page,#show-page) .btn.primary:not(.small) { min-height:36px; }
+:where(#setup-page,#pat-page,#show-page) :is(.note,.pat-says) b { color:var(--ink); font-weight:590; }
+:where(#setup-page,#pat-page,#show-page) :is(.note,.pat-says) code {
+  font:12px/1.4 var(--mono); color:var(--ink);
+  background:var(--cream); border-radius:4px; padding:1px 4px;
+}
+#setup-page .group > .note { max-width:86ch; font-size:13px; }
+#setup-page .group > .row { flex-wrap:wrap; }
+#setup-page .group > .row .note { min-width:0; }
+#setup-page #su-pass { width:100%; min-width:0; padding:6px 9px; border:1px solid var(--pt-border); }
+#setup-page #cal-box { padding-bottom:0; border-bottom:0; }
+#setup-page #cal-panel { flex:1 1 184px; font-weight:550; }
+#setup-page #cal-readout:not(:empty) {
+  background:var(--cream);
+  border-radius:6px;
+  padding:9px 11px;
+  line-height:1.5;
+  font-size:12px;
+}
+#setup-page #cal-display { min-height:34px; }
+#setup-page #cal-value { font-size:13px; min-width:38px; text-align:right; color:var(--ink); }
+#setup-page #cal-editor { min-width:0; gap:12px; }
+#setup-page #cal-table { table-layout:fixed; border-collapse:separate; border-spacing:0; }
+#setup-page #cal-table th, #setup-page #cal-table td {
+  border-color:var(--ghost);
+  padding:7px 6px;
+  vertical-align:middle;
+  overflow-wrap:anywhere;
+}
+#setup-page #cal-table thead th { font-size:12px; color:var(--muted); font-weight:590; }
+#setup-page #cal-table thead th:first-child { width:13%; }
+#setup-page #cal-table thead th:nth-child(2) { width:22%; }
+#setup-page #cal-table thead th:nth-child(3) { width:30%; }
+#setup-page #cal-table tbody th { font:600 13px/1.4 var(--mono); }
+#setup-page #cal-table td.mono { color:var(--ink); font-size:12px; }
+#setup-page #cal-table .raw { display:block; font-size:11.5px; color:var(--faint); line-height:1.25; }
+#setup-page #cal-table tbody tr:first-child { background:var(--pt-active); color:var(--led-ink); }
+#setup-page #cal-table tbody tr:first-child th { border-radius:6px 0 0 6px; }
+#setup-page #cal-table tbody tr:first-child td:last-child { border-radius:0 6px 6px 0; }
+#setup-page #cal-table tbody tr:not(:first-child):focus-within { background:var(--cream); }
+#setup-page #cal-table select { width:100%; min-width:0; padding:5px 7px; }
+#setup-page #cal-box select[data-change] { border-color:var(--led); box-shadow:inset 3px 0 var(--led); }
+#setup-page #cal-editor .check { margin-left:auto; }
+#setup-page #cal-note:not([data-error]):not(:empty) { color:var(--muted); }
+#setup-page #cal-note[data-error] { color:var(--bad); font-weight:550; }
+#setup-page .scr-steps li { padding-block:11px; }
+#setup-page .scr-steps li > div { gap:2px; }
+#setup-page .scr-steps li > div span { font-size:12.5px; }
+#setup-page .scr-steps .lamp { width:9px; height:9px; }
+#setup-page .scr-steps .done .lamp { box-shadow:0 0 0 3px var(--pt-active); }
+#setup-page #su-file-info { flex:1 1 130px; }
+
+/* Pattern order, installation confirmation and show selection. */
+#pat-page .pat-list li { min-height:44px; padding-block:6px; }
+#pat-page .pat-list li:is(:hover,:focus-within) { background:var(--cream); }
+#pat-page .pat-list .n, #pat-page .pat-list .size { font:12px/1.4 var(--mono); }
+#pat-page .pat-list .btn { padding:2px 0; }
+#pat-page .pat-list .acts { gap:5px; }
+#pat-page .pat-plan { padding:12px; line-height:1.5; }
+#pat-page .pat-plan.ask { background:var(--pt-alert); border-color:var(--warn); }
+#pat-page #pat-yes { background:var(--pt-danger); color:var(--pt-on-danger); }
+#pat-page #pat-yes:enabled:hover { filter:brightness(.94); }
+#show-page .lib-list { gap:5px; }
+#show-page .lib-list li { padding:10px 12px; border:1px solid transparent; gap:3px; }
+#show-page .lib-list li:hover { background:var(--pt-face); }
+#show-page .lib-list li[aria-selected="true"] {
+  background:var(--pt-active); color:var(--led-ink); border-color:var(--pt-active-edge);
+}
+#show-page .lib-list li[aria-selected="true"] .meta { opacity:1; color:var(--muted); }
+#show-page .sh-body > h2 { margin-top:6px; padding-top:16px; border-top:1px solid var(--ghost); }
+#show-page .sh-grid .field { gap:5px; }
+#show-page .sh-grid .field .row { flex-wrap:wrap; }
+#show-page .sh-body .actions { gap:8px; }
+#show-page #sh-delete, #stage-page #p-forget, #node-page #ng-clear { color:var(--bad); }
+
+/* Nodes · inherit colours for the editor without altering pin hit boxes,
+   wire paths, camera transforms or the dimensions of the minimap. */
+#node-page .node-stage {
+  background-color:var(--cream);
+  background-image:radial-gradient(var(--pt-border) 1px,transparent 1px);
+  border-radius:var(--pt-radius);
+}
+#node-page .node-bar { gap:7px; }
+#node-page .node-bar .btn.power[aria-pressed="true"] { background:var(--led); color:var(--pt-on-accent); }
+#node-page .node-hint { color:var(--muted); }
+#node-page .node-hint strong { color:var(--ink); font-size:16px; }
+#node-page .node-hint .btn { background:var(--panel); color:var(--led-ink); border-color:var(--pt-active-edge); }
+#node-page #ng-wires path:not(.cut,.loose) { stroke:var(--faint); }
+#node-page #ng-wires .cut { stroke:var(--bad); }
+#node-page :is(.gn,.gn-pop), #node-page #ng-scn {
+  background:var(--panel); color:var(--ink); border-color:var(--pt-border);
+  box-shadow:0 4px 12px #07151a14;
+}
+#node-page .gn.sel { border-color:var(--led); box-shadow:0 0 0 2px var(--led); }
+#node-page .gn.bad { border-color:var(--bad); box-shadow:0 0 0 2px var(--bad); }
+#node-page .gn-row :is(input[type="number"],input[type="text"],select,.gn-pick) {
+  background:var(--cream); color:var(--ink); border-color:var(--pt-border);
+}
+#node-page .gn-row.param > span,#node-page .gn-row :is(.gn-val,.check,.gn-cc-v),#node-page .gn-pick::after { color:var(--muted); }
+#node-page .gn-pop .check { color:var(--ink); }
+#node-page .sock { border-color:var(--panel); background:var(--pt-border); box-shadow:0 0 0 1px var(--faint); }
+#node-page .sock.in.wired,#node-page .sock:hover { background:var(--led); }
+#node-page #ng-scn { max-width:calc(100% - 20px); }
+#node-page .node-menu h3 { color:var(--muted); }
+#node-page .node-menu button:is(:hover,:focus-visible) { background:var(--pt-active); color:var(--led-ink); }
+
+@media (min-width:1041px) {
+  #stage-page #rules-box { padding-top:15px; border-top:1px solid var(--ghost); }
+  #stage-page .col { padding-inline:13px; }
+}
+@media (max-height:780px) and (min-width:1041px) {
+  :where(#stage-page,#setup-page,#pat-page,#show-page) .col { gap:14px; padding-block:12px; }
+  :where(#stage-page,#setup-page,#pat-page,#show-page) .group { gap:8px; }
+  #stage-page .scn-go { height:40px; }
+  #setup-page #cal-table td, #setup-page #cal-table th { padding-block:5px; }
+}
+@media (max-width:1040px) {
+  #stage-page .rules-body { gap:16px; }
+  #stage-page .remote, #stage-page .rules-rest { border-color:var(--rule); background:var(--panel); }
+  #stage-page .remote .step .btn, #stage-page .hand .btn { min-height:37px; }
+  #stage-page .knob { min-height:30px; }
+  #stage-page .scn-go { min-height:46px; }
+  #stage-page .fold-line:focus-visible { outline-offset:-3px; }
+  #setup-page .group > .note { max-width:none; }
+}
+@media (max-width:620px) {
+  :where(#setup-page,#pat-page,#show-page) .col { padding:13px; gap:15px; }
+  :where(#setup-page,#pat-page,#show-page) .pat-panels li { gap:6px 9px; }
+  :where(#setup-page,#pat-page,#show-page) .pat-panels .state { max-width:35vw; }
+  :where(#setup-page,#pat-page,#show-page) .pat-panels .holds { -webkit-line-clamp:unset; line-clamp:unset; }
+  #stage-page .stage-tools { gap:5px; }
+  #stage-page .stage-tools :is(.btn,select,.seg button) { padding:3px 6px; font-size:12px; }
+  #stage-page .stage-lost > div { max-height:100%; overflow-y:auto; }
+  #setup-page #cal-panel { flex-basis:100%; }
+  #setup-page #cal-table :is(th,td) { padding:6px 3px; }
+  #setup-page #cal-table thead th { font-size:11.5px; }
+  #setup-page #cal-table thead th:first-child { width:14%; }
+  #setup-page #cal-table thead th:nth-child(2) { width:19%; }
+  #setup-page #cal-table select { font-size:12px; padding-inline:2px; }
+  #setup-page #cal-editor .check { margin-left:0; }
+  #setup-page .scr-steps li { gap:7px; }
+  #show-page #sh-loop { flex:none; }
+  #show-page .sh-body > .row { flex-wrap:wrap; }
+  #node-page .node-bar .grow { flex-basis:100%; }
+}
+@media (max-width:390px) {
+  #setup-page .scr-steps li { grid-template-columns:12px minmax(0,1fr); }
+  #setup-page .scr-steps li .btn { grid-column:2; justify-self:start; }
+  #setup-page #cal-editor { overflow-x:auto; }
+  #setup-page #cal-table { min-width:315px; }
+  #stage-page #insp .insp-head { flex-wrap:wrap; }
+  #stage-page #insp .insp-head > div { flex:1 1 115px; }
+}
