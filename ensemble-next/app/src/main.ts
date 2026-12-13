@@ -244,7 +244,8 @@ async function openBytes(bytes:Uint8Array){
  const raw=await decode(unpack(bytes));await replaceProject(raw)
 }
 const example=(name:string)=>busy('Opening '+name+'…',async()=>{
- const bytes=W.__KITS?.[name]?unbase(W.__KITS[name]):await loadURL(new URL('./examples/'+name+'.pfensemble',location.href))
+ const root=document.body.dataset.examples||'./examples/'
+ const bytes=W.__KITS?.[name]?unbase(W.__KITS[name]):await loadURL(new URL(root+name+'.pfensemble',location.href))
  await openBytes(bytes)
 })
 async function loadURL(url:URL){
@@ -708,13 +709,24 @@ function perform(){
  const input=button('Choose input',inputDialog);input.id='performInput'
  $('performBottom').append(input,button('Assets  ↗',()=>go('assets')))
  inputInfo()
+ const timbres=['Groove','Room','Keys','Bells']
+ const hints=['Soft brush to syncopated steps','Close piano to a long hall','Warm felt to bright keys and reeds','Soft chimes to cascading sleigh bells']
  const dials=p.visual.labels.map((title,i)=>{
   const card=el('div','dial'),v=el('output'),wheel=el('div','ring'),knob=range(title,0,1000,ctrl.k[i]*1000,x=>ctrl.move(i,x/1000))
   wheel.append(v);card.style.setProperty('--paint',['#8dffd0','#90bcff','#ffbba1','#ffdf8c'][i])
   wheel.onpointerdown=e=>{wheel.setPointerCapture(e.pointerId);const k=ctrl.k[i],y=e.clientY;wheel.onpointermove=ev=>ctrl.move(i,k+(y-ev.clientY)/(ev.shiftKey?1000:170))}
   wheel.onlostpointercapture=()=>wheel.onpointermove=null
   wheel.ondblclick=()=>ctrl.move(i,p.sound.knobs[i])
-  card.append(row(el('small','mono','K'+(i+1)),el('b','',title)),wheel,knob)
+  const heading=row(el('small','mono','K'+(i+1)),el('b','',title))
+  const sound=p.bindings.find(b=>b.source==='k'+(i+1)&&/^a[1-4]$/.test(b.target))
+  if(p.sound.mix.profile==='carol'&&sound){
+   const j=Number(sound.target[1])-1
+   const tag=el('span','dial-tone',timbres[j])
+   heading.append(tag)
+   card.title=hints[j]
+   knob.setAttribute('aria-label',title+' · '+timbres[j])
+  }
+  card.append(heading,wheel,knob)
   $('dials').append(card);return {knob,wheel,v}
  })
  let view

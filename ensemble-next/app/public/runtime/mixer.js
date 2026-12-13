@@ -43,6 +43,14 @@
     [0,-4,2], [1,-13,3.8], [2,-1.8,1], [3,-24,3.2], [2,1,-.95],
     null, null, [3,-25,2.8], [0,-19,6.2], [1,-19,6.4], [2,-18,5.6]
   ];
+  // Winter live. The two lead voices trade places while the fundamental
+  // and the melody stay present at both ends of every control.
+  const carolRanges = [
+    [0,-2.6,1.8], [1,-7,3.7], [2,-3,2.4], [3,-10,6.4], [2,1.7,-2.1],
+    [0,-4.8,2.4], null, [3,-10,4.9], [0,-8.5,9.5], [1,-6.5,8.5], [2,-5,6.2]
+  ];
+  const carolColor = [890,530,410,0,745,0,0,0,0,880,630];
+  const pulseDepth = [.47,.28,.44,0,.36,0,0,0,0,.35,0];
 
   function bend(k, i, below, above) {
     const h = HOME[i], x = k[i];
@@ -98,13 +106,15 @@
   }
 
   class PFMixer {
-    constructor(ctx, tracks, bpm, output) {
+    constructor(ctx, tracks, bpm, output, profile='classic') {
       if (!ctx || !Array.isArray(tracks) || !output || output.context !== ctx)
         throw new TypeError('PFMixer requires tracks and an output AudioNode in the same context');
       this.ctx = ctx;
       this.beat = 60 / limit(bpm, 35, 300, 116);
       this.nodes = [];
       this.osc = [];
+      this.carol = profile === 'carol';
+      this.pulses = [];
       this.targets = new WeakMap();
       this.knobs = HOME.slice();
       this.mix = { master:-3, mono:true, room:.35, echo:.25, tone:.5, drive:.2 };
@@ -113,6 +123,10 @@
       this.sum = this.gain(1, 2);
       this.roomIn = this.gain(1, 1);
       this.echoIn = this.gain(1);
+      if(this.carol){
+        this.danceIn=this.gain(1,1);
+        this.bellsIn=this.gain(1,1);
+      }
       this.strips = tracks.map(t => this.strip(t || {}));
       this.inputs = this.strips.map(s => s.input);
       this.buildReturns();
@@ -120,6 +134,27 @@
       this.refresh();
       this.initial = false;
       for (const o of this.osc) o.start();
+    }
+
+    // Start the modulation on the same clock edge as the first loop.
+    // It never connects to the audible bus, only to strip gain parameters.
+    sync(at) {
+      if(!this.carol||this.synced)return;
+      this.synced=true;
+      for(const o of this.pulses)if(o)o.start(at);
+    }
+
+    beatPulse(src,s,division) {
+      let o=this.pulses[division-1];
+      if(!o){
+        o=this.keep(this.ctx.createOscillator());
+        o.frequency.value=division/this.beat;
+        this.pulses[division-1]=o;
+      }
+      s.depth=this.gain(0);
+      const level=src.connect(this.gain());
+      o.connect(s.depth).connect(level.gain);
+      return level;
     }
 
     keep(n) { this.nodes.push(n); return n; }
@@ -181,10 +216,19 @@
         input:this.gain(), fader:this.gain(), room:this.gain(), echo:this.gain()
       };
       let n = eq[role] ? this.contour(s.input,...eq[role]) : s.input;
-      if ([0,1,2,4].includes(role)) {
+      // Soften the pitched overtones in the long mallet sustain. Keep the
+      // attack on the unpitched percussion and the base note intact.
+      if(this.carol && role===0)n=this.filter(n,'peaking',1476,-4.6,6);
+      if(this.carol && role===3)n=this.filter(n,'peaking',890,-2,4);
+      if (this.carol && carolColor[role]) {
+        s.voicing=n=this.filter(n,'highshelf',role===0?1210:630);
+        s.color=n=this.filter(n,'lowpass',6500);
+      } else if ([0,1,2,4].includes(role)) {
         s.color = n = this.filter(n,'lowpass',12000);
       }
-      if ([0,1,4].includes(role)) {
+      if (this.carol && pulseDepth[role]) {
+        n=this.beatPulse(n,s,(role===0||role===9)?2:1);
+      } else if (!this.carol && [0,1,4].includes(role)) {
         // One LFO for both channels. No panning or polarity inversion.
         s.lfo = this.keep(this.ctx.createOscillator());
         this.osc.push(s.lfo);
@@ -207,7 +251,17 @@
       s.fader.connect(s.room).connect(this.roomIn);
       s.fader.connect(s.echo).connect(this.echoIn);
       s.meter = this.tap(s.fader, 1024);
-      if (role === 8) {
+      if (this.carol) {
+        // Derive replies from the actual played notes, never from an
+        // independent oscillator. Post-fader routing respects mute and solo.
+        const dance=role===8?1:role===5?.36:0;
+        const bells=role===3?1:role===9?.57:role===0?.32:role===7?.13:0;
+        if(dance||bells){
+          s.accent=this.gain(0);
+          s.amount=dance||bells;
+          s.fader.connect(s.accent).connect(dance?this.danceIn:this.bellsIn);
+        }
+      } else if (role === 8) {
         const tick = this.delay(s.echo, this.beat / 4);
         const band = this.filter(this.filter(tick,'highpass',460),'lowpass',4600);
         s.reply = this.gain();
@@ -219,16 +273,36 @@
     }
 
     buildReturns() {
-      const echo = this.delay(this.echoIn,this.beat*.75);
+      const soften=src=>this.filter(this.filter(this.filter(src,'peaking',880,-7,5),'peaking',1175,-5.5,6),'peaking',1475,-4.5,5);
+      const echo = this.delay(this.carol?soften(this.echoIn):this.echoIn,this.beat*.75);
       const m = this.filter(this.filter(echo,'highpass',390),'lowpass',5150);
       this.feedback = this.gain(.17);
       this.echoWet = this.gain();
-      m.connect(this.feedback).connect(echo);
+      if(this.carol){
+        // Acyclic, tempo-locked reflections. No feedback route exists even
+        // with the sends fully open. Only the dry taps feed the next tap.
+        const tap=(input,beats,level,cutoff,bus)=>{
+          const d=this.delay(input,beats*this.beat);
+          this.filter(d,'lowpass',cutoff).connect(this.gain(level)).connect(bus);
+        };
+        this.danceWet=this.gain(0);
+        this.bellsWet=this.gain(0);
+        this.danceWet.connect(this.sum);
+        this.bellsWet.connect(this.sum);
+        const feet=this.filter(this.danceIn,'highpass',520);
+        tap(feet,.25,1,4500,this.danceWet);
+        tap(feet,.75,.43,3300,this.danceWet);
+        const bells=this.filter(soften(this.bellsIn),'highpass',1160);
+        tap(bells,.5,1,5150,this.bellsWet);
+        tap(bells,1.25,.54,3800,this.bellsWet);
+        tap(bells,1.5,.26,2900,this.bellsWet);
+        tap(m,.75,.32,3250,this.echoWet);
+      }else m.connect(this.feedback).connect(echo);
       this.shape(m.connect(this.gain(.25)),kit).connect(this.echoWet).connect(this.sum);
 
       // No reverb output is routed back to a delay or to its own input.
       // Crossfade two finite responses without reloading impulse buffers.
-      const tail=this.contour(this.roomIn,235,[415,-1.6,1.04],[5100,-1.7]);
+      const tail=this.contour(this.carol?soften(this.roomIn):this.roomIn,235,[415,-1.6,1.04],[5100,-1.7]);
       this.roomColor=this.filter(tail,'lowpass',4650);
       this.roomWet=this.gain();
       const chamber=large=>{
@@ -252,7 +326,15 @@
       this.sum.connect(this.fold).connect(bus);
       this.sum.connect(this.wide).connect(bus);
       const eqBus = this.contour(bus,25,[272,-.6,.79],[3200,-.45,1.1]);
-      this.tilt = this.filter(eqBus,'highshelf',3850);
+      let clean=eqBus;
+      if(this.carol){
+        // The bells, felt piano and reed share upper partials in this score.
+        // Ease only those narrow bands as tone, drive or returns approach
+        // their extremes. At the home mix both bands are flat.
+        this.presence=clean=this.filter(clean,'peaking',1474,0,11);
+        this.ring=clean=this.filter(clean,'peaking',880,0,13);
+      }
+      this.tilt = this.filter(clean,'highshelf',3850);
       this.body = this.filter(this.tilt,'lowshelf',220);
       this.driveIn = this.gain(.25);
       this.driveOut = this.gain(1);
@@ -318,18 +400,27 @@
     refresh() {
       const k = this.knobs, m = this.mix, anySolo = this.strips.some(s => s.solo);
       for (const s of this.strips) {
-        const r = s.role, map = ranges[r];
+        const r = s.role, map = (this.carol?carolRanges:ranges)[r];
         const delta = map ? bend(k,...map) : r < 0 && s.macro>=0 ? bend(k,s.macro,-6,2.5) : 0;
         const open = !(s.mute || (anySolo && !s.solo));
         this.write(s.fader.gain,open && s.gain > -60 ? db(Math.min(15,s.gain+delta)) : 0,.013);
         this.write(s.room.gain, s.send*(spaces[r] ?? .72));
         this.write(s.echo.gain, s.send*(repeats[r] ?? .52));
-        if (s.lfo) {
+        if (s.accent)this.write(s.accent.gain,s.send*s.amount);
+        if (this.carol && s.depth) {
+          this.write(s.depth.gain,pulseDepth[r]*k[0]**1.45,.026);
+        } else if (s.lfo) {
           const rate = .5 * 16**k[0];
           this.write(s.lfo.frequency,rate*(r===0 ? 1 : r===1 ? .5 : .75),.032);
           this.write(s.depth.gain,(r===0 ? .34 : r===1 ? .15 : .23)*k[0]**1.65);
         }
-        if (s.color) {
+        if (s.voicing) {
+          const x=k[2], bottom=carolColor[r];
+          // Most energy in the printed keys sits between 120 and 900 Hz.
+          // A moving shelf keeps the upper half of the dial audible too.
+          this.write(s.voicing.gain,(x-.5)*(r===0?4.6:7.4),.028);
+          this.write(s.color.frequency,Math.min(this.ctx.sampleRate*.44,bottom*13**x),.026);
+        } else if (s.color) {
           const min = r===4 ? 910 : 680;
           const hz = k[2] < .5 ? min*(9700/min)**(2*k[2]) : 9700+8600*(k[2]-.5);
           this.write(s.color.frequency,Math.min(this.ctx.sampleRate*.46,hz),.028);
@@ -340,13 +431,25 @@
         }
       }
       const bloom=bend(k,1,0,1);
-      const space=Math.PI*.5*(.07+.8*k[1]);
+      const space=Math.PI*.5*(this.carol?.04+.92*k[1]:.07+.8*k[1]);
       this.write(this.nearRoom.gain,Math.cos(space),.05);
       this.write(this.farRoom.gain,Math.sin(space),.05);
       this.write(this.roomColor.frequency,Math.min(this.ctx.sampleRate*.42,3000+3150*k[2]),.05);
-      this.write(this.feedback.gain,.06+.355*k[0],.041);
-      this.write(this.echoWet.gain,m.echo*(.64+.73*k[0]),.025);
-      this.write(this.roomWet.gain,m.room*(.84+.18*k[1]),.031);
+      if(this.carol){
+        const echo=m.echo/(.67+.72*m.echo);
+        const bright=bend(k,2,0,1);
+        const push=Math.max(0,(m.drive-.28)/.72,(m.room-.46)/.54,(m.echo-.34)/.66);
+        this.write(this.presence.gain,-4.9*bright-1.4*push,.042);
+        this.write(this.ring.gain,-2.3*bright-6.9*push,.042);
+        this.write(this.danceWet.gain,echo*2.22*k[0]**1.25,.018);
+        this.write(this.bellsWet.gain,echo*1.85*k[3]**1.42,.019);
+        this.write(this.echoWet.gain,echo*(.07+1.13*k[1]+.27*k[0]),.028);
+        this.write(this.roomWet.gain,m.room/(.52+.86*m.room)*(.12+1.56*k[1]**.91),.04);
+      }else{
+        this.write(this.feedback.gain,.06+.355*k[0],.041);
+        this.write(this.echoWet.gain,m.echo*(.64+.73*k[0]),.025);
+        this.write(this.roomWet.gain,m.room*(.84+.18*k[1]),.031);
+      }
       this.write(this.tilt.gain,(m.tone-.5)*8.4);
       this.write(this.body.gain,(.5-m.tone)*3.2);
       const drive = db((m.drive-.2)*9);
@@ -355,7 +458,9 @@
       this.write(this.fold.gain,m.mono ? 1 : 0,.014);
       this.write(this.wide.gain,m.mono ? 0 : 1,.014);
       const extra = .35*bend(k,0,0,1)+.4*bloom+.25*bend(k,3,0,1);
-      this.write(this.master.gain,m.master<=-60 ? 0 : db(m.master+3-.6*extra*extra));
+      const trim=this.carol?
+        1.05*bend(k,0,0,1)+1.02*bloom+.41*bend(k,2,0,1)+.52*bend(k,3,0,1):.6*extra*extra;
+      this.write(this.master.gain,m.master<=-60 ? 0 : db(m.master+3-trim));
     }
 
     meters() {
@@ -388,6 +493,7 @@
       const now = this.ctx.currentTime;
       if (running) this.gate.gain.setTargetAtTime(0,now,.005);
       for (const o of this.osc) o.stop(now + (running ? .05 : 0));
+      if(this.synced)for(const o of this.pulses)if(o)o.stop(now + (running ? .05 : 0));
       if (running) setTimeout(close,70);
       else close();
     }

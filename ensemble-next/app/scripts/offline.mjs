@@ -17,18 +17,31 @@ const consolePath='./rig/'+consoleId+'/index.html'
 const children=await fs.readdir(rigDir)
 await fs.mkdir(rigDir+consoleId)
 for(const name of children)await fs.rename(rigDir+name,rigDir+consoleId+'/'+name)
-const html=String(await read('index.html')).replace('id="rig"','id="rig" data-console="'+consolePath+'"')
+// The performance, mixer and offline check must read the same revision
+// even during a hard reload with an older cache-first worker in control.
+const version=async dir=>{
+ const names=(await fs.readdir(out+dir)).sort(),digest=createHash('sha256')
+ for(const name of names)digest.update(name).update(await read(dir+'/'+name))
+ const id=digest.digest('hex').slice(0,14)
+ await fs.mkdir(out+dir+'/'+id)
+ for(const name of names)await fs.rename(out+dir+'/'+name,out+dir+'/'+id+'/'+name)
+ return './'+dir+'/'+id+'/'
+}
+const runtime=await version('runtime')
+const html=String(await read('index.html')).replace('id="rig"','id="rig" data-console="'+consolePath+'"').replaceAll('./runtime/',runtime)
 if(!html.includes(consolePath))throw Error('Missing versioned device console')
 const scripts=[...html.matchAll(/<script type="module" crossorigin src="\.\/(assets\/[^"]+)"><\/script>/g)]
 if(scripts.length!==1)throw Error('Unexpected Vite entry')
 const portable=html.replace(scripts[0][0],'').replace(/<link rel="manifest"[^>]*>/g,'').replaceAll(' crossorigin','').replace('</body>','<script src="./kits.js"></script><script src="./portable.js"></script></body>')
 const kits={}
 for(const f of await fs.readdir(out+'examples'))if(f.endsWith('.pfensemble'))kits[f.split('.')[0]]=(await read('examples/'+f)).toString('base64')
+const exampleDir=await version('examples')
+await save('Soundcheck.html',String(await read('Soundcheck.html')).replaceAll('./runtime/',runtime).replaceAll('./examples/',exampleDir))
 await save('kits.js','window.__KITS='+JSON.stringify(kits)+';')
 await build({entryPoints:['src/main.ts'],bundle:true,format:'iife',minify:true,define:{'import.meta.env.PROD':'false'},target:'es2022',outfile:out+'portable.js'})
 await fs.unlink(out+'portable.css')
 await save('Open Ensemble.html',portable)
-await save('index.html',html.replace('<head>', `<head><script>if(location.protocol==='file:')location.replace('./Open%20Ensemble.html'+location.hash)</script>`))
+await save('index.html',html.replace('<body>','<body data-examples="'+exampleDir+'">').replace('<head>', `<head><script>if(location.protocol==='file:')location.replace('./Open%20Ensemble.html'+location.hash)</script>`))
 await build({stdin:{contents:"import {unpack,decode} from './src/archive.ts';window.pfRead=b=>decode(unpack(b))",resolveDir:process.cwd()},bundle:true,format:'iife',minify:true,outfile:out+'read.js'})
 // Render the app's simple waveform mark as install icons, including PNG checksums.
 function icon(n){

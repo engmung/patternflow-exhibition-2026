@@ -12,6 +12,8 @@ The portable distribution is the entire dist folder, including the runtime and b
 
 ### App boundaries
 
+Christmas Eve uses the Winter live mixer profile. Its four knobs control groove, room depth, keyboard tone and bells. Projects without a mixer profile use the original processing. Open Soundcheck.html for a silent A/B comparison or Soundcheck.html#full for the full length of each Christmas scene. The performance clock starts the modulation on the first downbeat. The room and delay paths in Winter live have finite tails.
+
 Production builds give the embedded device console its own versioned folder. Keep its path intact when deploying. This prevents an older offline cache from supplying an incompatible console to a new performance window.
 
 - Project state is validated independently of the active rig. The archive format and browser persistence are described in [Project format](docs/project-format.md).

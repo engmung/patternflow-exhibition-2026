@@ -89,6 +89,7 @@ class Transport {
  }
  makeGroup(i,buffers,at){
   const ctx=this.ctx,group={i,at,nodes:[]};
+  this.mixer.sync?.(at);
   // Roll per launch, not per timer tick. A sparse row can never go silent
   // by accident. If all rolls miss, retain the most likely enabled part.
   const enabled=buffers.map(c=>c&&((c.chance??1)===1||Math.random()<c.chance));
@@ -140,7 +141,7 @@ class Transport {
    await this.unlock();if(rev!==this.rev)return;
    this.master=this.ctx.createGain();this.master.connect(this.ctx.destination);
    this.master.gain.value=1;
-   this.mixer=new PFMixer(this.ctx,pack.tracks,pack.bpm,this.master);
+   this.mixer=new PFMixer(this.ctx,pack.tracks,pack.bpm,this.master,pack.mix?.profile);
    this.apply();this.mixer.setKnobs(this.knobs);
    const first=await this.buffersFor(i);if(rev!==this.rev)return;
    if(!first.some(Boolean))throw Error('Empty scene. Add a clip with a nonzero chance in Sound.');

@@ -182,6 +182,7 @@
     const source = pack.mix === undefined ? {} : object(pack.mix, 'the mixer');
     const levels = source.tracks === undefined ? tracks : array(source.tracks, 'the mixer', tracks.length);
     const mix = {
+      profile: option(source.profile ?? 'classic', ['classic','carol'], 'mixer profile'),
       tracks: Array.from(levels, (raw, i) => {
         const path = 'Mixer track ' + (i + 1);
         const { gain: db = tracks[i].gain, mute = false, solo = false, send = .35 } = object(raw, path);

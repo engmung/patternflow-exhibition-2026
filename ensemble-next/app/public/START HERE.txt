@@ -20,6 +20,14 @@ START A SHOW
 If music is already running, Connect show finishes setup without restarting.
 Use X to stop audio. Press Play to rehearse without connecting a hub.
 
+CHRISTMAS EVE  /  FOUR LIVE CONTROLS
+K1   Spin     Groove    Brushed rhythm to syncopated steps and pulsing keys.
+K2   Bloom    Room      Close piano to a long hall with harp reflections.
+K3   Palette  Keys      Soft felt piano to bright keys and reeds.
+K4   Spark    Bells     Distant chimes to sleigh bells and cascading replies.
+The bass stays centered. Use Recall in Perform to return to the opening mix.
+The names on the right of the four dials show the sound controls.
+
 REHEARSE WITHOUT HARDWARE
 1. Choose Christmas Eve on Home. Set the room level low before you press Play.
 2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.

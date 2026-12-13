@@ -122,6 +122,8 @@ hr{border:none;border-top:1px solid var(--border);width:100%;margin:4px 0}
 .dial .row{flex-wrap:nowrap}
 .dial b{font-size:13px;font-weight:550;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .dial small{color:var(--paint);font-size:11px}
+.dial-tone{margin-left:auto;color:var(--paint);font-weight:550;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:960px){.dial .row{gap:5px}.dial .dial-tone{font-size:11px}.dial{padding-inline:8px}}
 .dial input{width:100%;accent-color:var(--paint)}
 .ring{width:clamp(54px,9vh,98px);aspect-ratio:1;border-radius:50%;align-self:center;background:conic-gradient(from 225deg,var(--paint) var(--angle,0deg),#383d41 var(--angle,0deg) 270deg,transparent 270deg);display:grid;place-items:center;cursor:ns-resize;touch-action:none;user-select:none}
 .ring output{border-radius:50%;display:grid;place-items:center;background:#191d21;width:calc(100% - 9px);aspect-ratio:1;font:600 14px var(--mono);letter-spacing:-.05em}

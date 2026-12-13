@@ -119,6 +119,44 @@ test('explicit DSP roles survive rename/reorder, neutral stays neutral even in s
   assert.equal(s.fader.gain.value,0);assert.equal(s.cutoff.frequency.value,12000)
   m.dispose();assert.equal(m.nodes.length,0)
 })
+test('Winter live uses beat-locked modulation, safe output and independent knob targets',()=>{
+  const {w,L}=setup(),ctx=new Context()
+  const tracks=L.roles.slice(1).map(role=>({role,gain:0}))
+  const d=new w.PFMixer(ctx,tracks,120,ctx.destination,'carol')
+  assert.equal(d.pulses.length,2)
+  d.sync(.25);d.sync(8)
+  for(const [index,osc] of d.pulses.entries()){
+    near(osc.startTime,.25)
+    near(osc.frequency.value,2*(index+1))
+  }
+  const dry=d.strips[6].fader.gain.value
+  d.setKnobs([0,0,0,0])
+  const groove=d.strips[8].fader.gain.value,room=d.roomWet.gain.value
+  const tone=d.strips[2].color.frequency.value,spark=d.strips[7].fader.gain.value
+  near(d.bellsWet.gain.value,0);near(d.danceWet.gain.value,0)
+  d.setKnobs([1,0,0,0]);assert(d.strips[8].fader.gain.value>groove*4)
+  assert(d.danceWet.gain.value>0);near(d.roomWet.gain.value,room)
+  d.setKnobs([1,1,0,0]);assert(d.roomWet.gain.value>room*8)
+  d.setKnobs([1,1,1,0]);assert(d.strips[2].color.frequency.value>tone*10)
+  d.setKnobs([1,1,1,1]);assert(d.strips[7].fader.gain.value>spark*4)
+  near(d.strips[6].fader.gain.value,dry)
+  assert(d.bellsWet.gain.value>0)
+  assert(d.strips.every(s=>s.fader.gain.value>0))
+  d.setMix({echo:0,room:0})
+  for(const fx of [d.echoWet,d.roomWet,d.bellsWet,d.danceWet])near(fx.gain.value,0)
+  d.dispose();assert.equal(d.nodes.length,0)
+  for(const o of d.pulses)assert(Number.isFinite(o.stopTime))
+  const single=new w.PFMixer(ctx,[{role:'vibes'}],120,ctx.destination,'carol')
+  single.sync(1);single.dispose()
+})
+test('Mixer choice survives sound export and untagged sessions keep their original sound',async()=>{
+  const {L,V}=setup(),p=fixture(V)
+  assert.equal(L.clean(p).mix.profile,'classic')
+  p.mix={profile:'carol'}
+  const q=L.clean(p)
+  assert.equal((await L.importPack(new Blob([JSON.stringify(q)]))).mix.profile,'carol')
+  p.mix.profile='unknown';assert.throws(()=>L.clean(p))
+})
 test('imported channel gains remain absolute, with no jump from silence to full volume',()=>{
   const {w}=setup(),ctx=new Context()
   const m=new w.PFMixer(ctx,[{role:'neutral',gain:-60},{role:'neutral',gain:-6}],120,ctx.destination)
