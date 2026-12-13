@@ -4,6 +4,15 @@ window.PFRigBridge = function PFRigBridge(io) {
   const ports = io.pages;
   const S = io.state;
   const panels = () => Array.from(S().panels.values());
+  let session = 0;
+  const arrivals = new WeakMap();
+  // The hub republishes idle devices every two seconds. An old snapshot
+  // retained in the map after a cable drop is not a live macro source.
+  function fresh(p) {
+    if (S().mode === 'demo') return true;
+    const row = arrivals.get(p);
+    return row?.session === session && performance.now() - row.at < 6000;
+  }
   const live = uid => typeof uid === 'string' && uid && uid !== 'all' && io.connected() &&
     panels().find(p => p.on && p.uid === uid);
   const integer = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
@@ -26,10 +35,11 @@ window.PFRigBridge = function PFRigBridge(io) {
     if (!port || now - last < 100) return;
     const s = S(), m = s.midiOut || {};
     const data = {
-      type:'status', mode:s.mode, connected:io.connected(), k4:!!s.cfg?.k4, display:screen.display(),
+      type:'status', mode:s.mode, session, total:s.hub?.panels ?? -1,
+      connected:io.connected(), k4:!!s.cfg?.k4, display:screen.display(),
       midi:{sent:m.sent || 0, queued:m.queued || 0, wait:m.wait || 0, on:!!m.on},
       panels:panels().map(p => ({
-        uid:p.uid, id:p.id, n:p.n || '', on:!!p.on, k:Array.from(p.k || []),
+        uid:p.uid, id:p.id, n:p.n || '', on:!!p.on && io.connected() && fresh(p), k:Array.from(p.k || []),
         hands:p.hands || 0, screen:io.isScreen(p), pn:p.pn || '', fps:p.fps || 0
       }))
     };
@@ -40,9 +50,10 @@ window.PFRigBridge = function PFRigBridge(io) {
     post(data);
   }
 
-  function knobs({uid, k}) {
+  function knobs({uid, k, session:from}) {
     const p = live(uid);
-    if (!p || !Array.isArray(k) || k.length !== 4) return;
+    if (!p || io.isScreen(p) || !fresh(p) || (S().mode !== 'demo' && from !== session) ||
+        !Array.isArray(k) || k.length !== 4) return;
     const values = Array.from(k, (v, i) =>
       integer(v, 0, 1000) && !(i === 3 && S().cfg?.k4) ? v : null);
     if (values.some(v => v !== null)) io.send({c:'set', to:p.uid, k:values});
@@ -302,6 +313,11 @@ window.PFRigBridge = function PFRigBridge(io) {
   let queue = Promise.resolve();
   function receive({data:m}) {
     if (!m) return;
+    if (m.type === 'show-usb' && Number.isSafeInteger(m.request)) {
+      const reply = result => post({type:'show-usb', request:m.request, result});
+      io.showUsb(m.choose === true).then(reply, () => reply('failed'));
+      return;
+    }
     if (m.type === 'screen-frame') { screen.frame(m.fps); return; }
     if (m.type === 'screen') {
       if (m.on === false) screen.stop();
@@ -334,7 +350,10 @@ window.PFRigBridge = function PFRigBridge(io) {
     // simulator responsive to parent controls without polling a real hub.
     setInterval(() => {
       const now = performance.now();
-      if (now - lastFrame > 150 && S().mode === 'demo') S().transport?.tick?.();
+      if (now - lastFrame > 150) {
+        if (S().mode === 'demo') S().transport?.tick?.();
+        else io.linkWatch(now);
+      }
       tick(now);
     },125);
   }
@@ -343,8 +362,9 @@ window.PFRigBridge = function PFRigBridge(io) {
     if (e.key?.toLowerCase() === 'x' && !e.repeat && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey &&
         !e.target?.closest?.('input:not([type=range]),textarea,select,[contenteditable=true]')) post({type:'stop'});
   });
-  const reset = () => { dismiss(); previous = ''; screen.stop(); };
+  const reset = () => { session++; dismiss(); previous = ''; screen.stop(); };
   return {tick:now => {lastFrame=now; tick(now);}, reset, stageGraph, graphChanged,
+    seen:p => arrivals.set(p,{session,at:performance.now()}),
     drop:uid => { dismiss(); previous=''; screen.drop(uid); },
     display:screen.display, screenLine:screen.line,
     requestScreen:(uid = '') => post({type:'request-screen',uid}),

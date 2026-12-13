@@ -9,6 +9,17 @@ connection. Windows may hide the .html extension.
 The hosted edition is at https://engmung.github.io/patternflow-exhibition-2026/
 The concert is at https://engmung.github.io/patternflow-exhibition-2026/#christmas
 
+START A SHOW
+1. Plug in your hub and turn on the panel. Close other hub consoles.
+2. Open Christmas Eve and click Start show in Perform. The button starts
+   the music, connects USB and opens the audience window. On a new laptop
+   allow pop-ups and choose the Ensemble USB port when asked.
+3. Move the audience window to the display and press F. Turn a knob.
+   Look for Panel #1 → Screen #2 above the scenes. Numbers can differ.
+
+If music is already running, Connect show finishes setup without restarting.
+Use X to stop audio. Press Play to rehearse without connecting a hub.
+
 REHEARSE WITHOUT HARDWARE
 1. Choose Christmas Eve on Home. Set the room level low before you press Play.
 2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.
@@ -25,9 +36,13 @@ Choose Wi-Fi instead if the hub is reachable on your network. Allow the local
 network permission when prompted. A browser may restrict hardware in local
 files. Use the hosted app for hardware access when necessary.
 
-The footer starts on Local only. Click it and choose a specific physical panel.
-Turns now control sound and graphics. On-screen changes go to that panel too.
-When K4 selects panel patterns, its software macro stays local.
+Perform automatically listens to a single physical panel. With several,
+choose the input panel. A brief dropout shows Waiting and the same panel
+resumes on return. Your choice stays in this tab across project changes.
+Choose Local only to ignore hardware. Click Auto to restore automatic input.
+To send Perform changes back, check the box and select the numbered panel.
+Return control turns off on reconnect or when opening a different project.
+When K4 selects panel patterns, the fourth software macro stays local.
 
 To bring the PC display online, click Connect screen #2 in the footer
 (the number may differ). You can also select the offline screen in Panels
@@ -39,7 +54,6 @@ Screen options lets you switch between Follow performance and direct screen
 knob control from the hub. A standalone window does not join the hub.
 Closing the window takes its saved slot offline after a few seconds.
 Reconnect that same slot on a different laptop to keep its position and links.
-Select the physical input again after loading a different project.
 
 Use Panels → Map for linking and arrangement. Choose a panel's Settings for
 sensitivity. Nodes → Hub graph edits physical routing. Connections controls

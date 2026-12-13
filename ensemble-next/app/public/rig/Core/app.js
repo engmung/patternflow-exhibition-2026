@@ -668,7 +668,7 @@
       return;
     }
     if (!S.quiet && now - S.lastHubLineAt > 4000) {
-      S.quiet = true; linkSay();
+      S.quiet = true; rig?.reset(); linkSay();
       if (S.page === 'stage' && isScreen(S.panels.get(S.sel))) renderInspector();
     }
     // A socket stays open on a device that slept, with no hub at the other end any more. A new one finds it.
@@ -711,6 +711,26 @@
     
     if (choose || !LINK.usbHere || (S.mode === 'usb' && S.connected)) return connect('usb');      // straight from the press: the chooser needs one
     return connect('usb', usbPick(await usbKnown()) || undefined);
+  }
+
+  // Only a Start show click may claim a previously authorised hub. An unknown
+  // or ambiguous port still needs Chrome's picker and a dedicated user click.
+  async function showUsb(choose) {
+    if (S.mode !== 'demo' && S.connected) return 'connected';
+    if (!navigator.serial) return 'unavailable';
+    if (LINK.going) return 'busy';
+    if (choose) return await linkUsb(true) ? 'connected' : 'failed';
+    const seq = LINK.seq;
+    const ports = await usbKnown(), picked = usbPick(ports);
+    if (seq !== LINK.seq || LINK.going) return 'busy';
+    if (!picked) return 'choose';
+    const info = picked.getInfo();
+    const matching = ports.filter(port => {
+      const other = port.getInfo();
+      return other.usbVendorId === info.usbVendorId && other.usbProductId === info.usbProductId;
+    });
+    if (matching.length !== 1) return 'choose';
+    return await connect('usb', picked) ? 'connected' : 'failed';
   }
 
   // Go to a hub: 'demo', 'usb' (arg: a port the browser already lets this page use; none: the person picks)
@@ -867,6 +887,8 @@
         renderStats();
         break;
       case 'p': {
+        if (LINK.heard && m.uid && Array.isArray(m.k)) linkHeard();
+        rig?.seen(m);
         const prev = S.panels.get(m.i);
         if (prev && m.hands !== prev.hands) S.flash.set(m.i, performance.now());
         const mine = held.get(m.i);               // being moved or turned here right now
@@ -7456,7 +7478,7 @@
       inspect:p=>{setPage('stage');pickNone();pick(p.i,false);},
       scenes:()=>{setPage('stage');if(!S.scn.edit)$('scn-edit').click();$('scn-box').scrollIntoView({block:'nearest'});}
     });
-    rig=window.PFRigBridge({...shared,pages,NG,P,L,PFS,PFG,ngSave,ngRender,ngApplyView,ngStatus,
+    rig=window.PFRigBridge({...shared,pages,NG,P,L,PFS,PFG,ngSave,ngRender,ngApplyView,ngStatus,linkWatch,showUsb,
       addFiles,effective,b64,wireList,pfsInfo,scnSetDrawing,
       watch:on=>{hostWatch=on;syncWatch();},
       keepGraph:()=>{clearTimeout(NG.timer);NG.staged=true;NG.unsent=true;

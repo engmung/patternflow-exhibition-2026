@@ -55,6 +55,9 @@ hr{border:none;border-top:1px solid var(--border);width:100%;margin:4px 0}
 #display[data-live=true]{color:var(--mint);border-color:#396454;background:#192c26}
 #display[data-reconnect=true]{color:#ffdf9c;border-color:#745d37;background:#302819}
 #display:hover{background:#283139}
+:is(#route,#performInput)[data-source=live]{background:#192c26;border-color:#396454;color:var(--mint)}
+:is(#route,#performInput)[data-source=waiting]{background:#302819;border-color:#745d37;color:#ffdf9c}
+#body input[type=checkbox]{width:17px;height:17px;accent-color:var(--mint)}
 @media(max-width:1320px){#bar #signal{display:none}#bar button{padding-inline:9px}}
 #signal{font-size:11px}
 #clock,#db{padding:0 8px;font-size:12px;white-space:pre}
@@ -99,6 +102,12 @@ hr{border:none;border-top:1px solid var(--border);width:100%;margin:4px 0}
 #preview{min-height:0;background:black;border-radius:12px;overflow:hidden}
 .setlist{display:flex;gap:15px;flex-direction:column;min-height:0;overflow:auto}
 .setlist h2{font-size:27px}
+.launch{display:grid;gap:7px}
+#startShow{width:100%;font-size:15px;min-height:43px;letter-spacing:.01em}
+#showHint{font-size:12px;line-height:1.45;color:#b6c4c9}
+#startShow.outline{background:#15312a;color:var(--mint);font-size:14px}
+#startShow.outline:hover{background:#214539}
+@media(max-height:850px){.setlist{gap:10px;padding:15px}.setlist h2{font-size:22px}#startShow{min-height:36px}}
 #songs{display:flex;flex-direction:column;gap:7px;flex:1;overflow:auto;min-height:173px}
 #mode select{min-width:0;flex:1}
 .cue{justify-content:start;padding:0 15px;gap:12px;min-height:42px;flex:1 0 42px;max-height:64px;background:#23282e}

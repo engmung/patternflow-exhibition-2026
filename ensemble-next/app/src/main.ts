@@ -3,6 +3,7 @@ import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,unbase,safeAsset} f
 import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from './project'
 import {Control} from './control'
 import {ScreenLink} from './display'
+import {nextStep,liveStatus} from './show'
 import {createVisual,mountVisual,validateVisual,presets} from './visual'
 import {mountAI} from './ai'
 import {mountSound} from './sound'
@@ -65,13 +66,10 @@ const player=new W.PFTransport({
 })
 const ctrl=new Control(player,send,notify);ctrl.reset(p)
 const output=new ScreenLink(send)
-function resetEdits(){
- const source=ctrl.panel?.uid
- ctrl.reset(p)
- if(source)ctrl.bind(source)
-}
+function resetEdits(){ctrl.reset(p,true)}
 const isLive=()=>player.playing||player.busy||ctrl.external
 function stop(){
+ endSetup()
  if(ctrl.external)notify('External sync stopped. Stop the DAW separately.')
  ctrl.external=false;ctrl.resetTime();player.stop();transport()
 }
@@ -153,7 +151,8 @@ function transport(){
  $('mono').textContent=p.sound.mix.mono?'Mono':'Stereo'
  $('level').value=p.sound.mix.master;$('db').textContent=p.sound.mix.master+' dB'
  $('level').disabled=$('mono').disabled=untitled
- $('route').textContent=ctrl.panel?'Input · #'+ctrl.panel.id:'Local only'
+ inputInfo()
+ showStatus()
  $('clock').textContent=p.sound.bpm+' BPM'
  document.title=(untitled?'':p.name+' · ')+'Ensemble'
 }
@@ -165,7 +164,8 @@ let graphStaged=false,capturePending=false
 rig.onload=()=>{
  const pair=new MessageChannel();port=pair.port1;ready=true
  port.onmessage=({data:m})=>{
-  if(m.type==='status'){ctrl.report(m);output.report(m,performance.now());deviceInfo()}
+  if(m.type==='status'){ctrl.report(m);output.report(m,performance.now());advanceSetup();deviceInfo()}
+  if(m.type==='show-usb')usbResult(m)
   if(m.type==='request-screen'&&!rig.hidden&&typeof m.uid==='string')screenAction(m.uid)
   if(m.type==='stop')stop()
   if(m.type==='cc')ctrl.midi(m.ch,m.cc,m.v)
@@ -198,7 +198,8 @@ function deviceInfo(){
  display.dataset.live=String(online);display.dataset.reconnect=String(!!available&&!output.requested)
  if($('external'))$('external').textContent=output.requested?'Screen options':available?label:'Screen ↗'
  $('status').textContent=title;$('status').dataset.live=String(s.connected&&s.mode!=='demo')
- $('route').textContent=ctrl.panel?'Input · #'+ctrl.panel.id:'Local only'
+ inputInfo()
+ showStatus()
  if($('devtitle')){
   $('devtitle').textContent=title
   $('devnote').textContent=s.mode==='demo'?'Try the simulated panels or connect a hub.':'Hub MIDI · '+(s.midi?.sent??'—')+' sent · '+(s.midi?.queued??'—')+' queued'
@@ -207,12 +208,35 @@ function deviceInfo(){
   live.forEach((x,i)=>{bars.children[i].style.setProperty('--k',((x.k?.[0]||0)*.068+18)+'%')})
  }
 }
+function inputInfo(){
+ const panel=ctrl.panel,waiting=ctrl.waiting
+ const pick=ctrl.hardware&&ctrl.state.connected&&ctrl.state.panels.some(p=>!p.screen&&p.on)
+ const text=panel?'Input · #'+panel.id:waiting!=null?'Waiting · #'+waiting:pick&&ctrl.policy==='auto'?'Choose input':'Local only'
+ for(const b of [$('route'),$('performInput')]){
+  if(!b)continue
+  const caption=b.id==='performInput'&&panel?'Panel #'+panel.id+' · Live':text
+  if(b.textContent!==caption)b.textContent=caption
+  b.dataset.source=panel?'live':waiting!=null||pick?'waiting':'local'
+  b.title=panel?(panel.n||panel.pn||'Panel')+' · '+(ctrl.selected?'Two-way':'Input only')+(ctrl.state.k4?' · K4 selects patterns':'')
+   :waiting!=null?'The same panel will resume automatically. Click to choose another input.':'Choose a panel for sound and visuals'
+ }
+}
 function inputDialog(){
- const s=ctrl.state,panels=s.panels.filter(x=>!x.screen&&x.on)
- const line=el('div','stack')
- for(const q of panels)line.append(button('#'+pad(q.id)+'  '+(q.n||'Panel')+'   ·   '+(q.pn||'Ready'),()=>{ctrl.bind(q.uid);deviceInfo();close()}))
- modal('Macro input',note('One panel can control this performance. On-screen turns also go back to that panel. '+(s.k4?'K4 selects patterns and stays local.':'')),
- button('Local only',()=>{ctrl.bind('');deviceInfo();close()},'mint'),line,button('Open Panels',()=>{close();go('panels')}))
+ const s=ctrl.state,panels=s.panels.filter(x=>s.connected&&!x.screen&&x.on)
+ const line=el('div','stack'),route=ctrl.panel
+ const done=()=>{deviceInfo();close()}
+ const back=el('input');back.type='checkbox';back.checked=!!ctrl.selected
+ const toggle=el('label','row');toggle.append(back,'Also send Perform changes to the selected panel')
+ const warning=note('A panel controls sound and visuals. '+(s.k4?'K4 selects patterns on the hub. The fourth macro stays local.':'All four knobs follow the input.'))
+ if(ctrl.hardware)line.append(button('Auto · one physical panel',()=>{ctrl.auto();done()},ctrl.policy==='auto'?'mint':''))
+ for(const q of panels)line.append(button('#'+pad(q.id)+'  '+(q.n||'Panel')+'   ·   '+(q.pn||'Ready'),()=>{
+   if(ctrl.state.session!==s.session||ctrl.state.mode!==s.mode||!ctrl.bind(q.uid,back.checked)){inputDialog();notify('The panel changed. Choose an available input.');return}
+   done()
+ },ctrl.policy==='panel'&&route?.uid===q.uid?'mint':''))
+ line.append(button('Local only',()=>{ctrl.bind('');done()},ctrl.policy==='local'?'mint':''))
+ modal('Perform input',warning,line,...(panels.length?[toggle]:[]),
+ note('Auto and reconnected inputs receive only. To send changes back, check the box and choose a numbered panel. The input choice stays in this tab.'),
+ button('Open Panels',()=>{close();go('panels')}))
 }
 $('route').onclick=inputDialog
 
@@ -381,12 +405,16 @@ function learn(target:string,manual=false){
  const k=el('div','row'),src=field('Knob or CC',old?.source||'k1')
  const min=field('Start',String(Math.round(100*(old?.min??0)))),max=field('End',String(Math.round(100*(old?.max??1)))),smooth=field('Smooth',String(old?.smooth??60))
  const message=note('Turn a panel knob, send a CC to the hub, or choose K1–K4. You can also enter cc:1:21.')
- ctrl.learn=(source:string)=>{src.value=source;message.textContent='Detected '+source+'. Choose Connect to use it.';ctrl.learn=null}
- for(let i=1;i<=4;i++)k.append(button('K'+i,()=>{src.value='k'+i;ctrl.learn=null}))
+ let learned=''
+ src.oninput=()=>{learned='';ctrl.learn=null}
+ ctrl.learn=(source:string,uid='')=>{learned=uid;src.value=source;message.textContent='Detected '+source+'. Choose Connect to use it.';ctrl.learn=null}
+ for(let i=1;i<=4;i++)k.append(button('K'+i,()=>{learned='';src.value='k'+i;ctrl.learn=null}))
  function connect(){
   const b={source:src.value.trim().toLowerCase(),target,min:+min.value/100,max:+max.value/100,smooth:+smooth.value,id:old?.id||id()}
   try{
-   p.bindings=cleanBindings([...p.bindings.filter(x=>x.target!==target),b],p.sound)
+   const bindings=cleanBindings([...p.bindings.filter(x=>x.target!==target),b],p.sound)
+   if(learned&&learned!==ctrl.panel?.uid&&!ctrl.bind(learned,false))throw Error('The learned panel is offline. Try Learn again.')
+   p.bindings=bindings
    changed(false,true);close();if(current==='links')go(current);notify('Connected '+b.source+' to '+labelText)
   }catch(e){message.textContent=msg(e)}
  }
@@ -447,6 +475,7 @@ function capture(){
 }
 function stageRig(){if(!p.layout)return;go('panels');send({type:'stage',layout:p.layout,scenes:p.scenes})}
 function stopScreen(){
+ endSetup()
  output.stop();screen?.destroy();screen=null
  const old=win;win=null
  if(old&&!old.closed)old.close()
@@ -544,6 +573,105 @@ function screenAction(uid?:string,fromPerform=false){
  modal('Audience screen',...items)
 }
 $('display').onclick=()=>screenAction()
+let run=0,settingUp=false,setupNote='',attemptedScreen=false,setupTimer=0,setupSession:number
+function showStatus(){
+ const b=$('startShow'),hint=$('showHint')
+ if(!b)return
+ const live=liveStatus(ctrl.state,ctrl.panel,output,player.playing||ctrl.external)
+ const running=player.playing||ctrl.external
+ const title=settingUp?'Connecting…':live?'●  '+live+'  ↗':running?'Connect show ↗':'▶  Start show'
+ if(b.textContent!==title)b.textContent=title
+ b.disabled=settingUp||!ready||locked
+ b.className=live?'outline':'mint'
+ const tip=settingUp?setupNote:live?output.display.asleep?'Screen asleep. Wake it in Panels → Map.':
+   'Turn a knob for sound and visuals. Press F in the screen window to fill the display.':
+   setupNote||(ctrl.waiting!=null?'Waiting for panel #'+ctrl.waiting+'. It will resume automatically.':
+   running?'Connect your knobs and screen without restarting playback.':
+   'Connect your USB hub, open the audience screen and play. Use Play below for a solo preview.')
+ if(hint.textContent!==tip)hint.textContent=tip
+}
+function endSetup(note=''){
+ run++;settingUp=false;clearTimeout(setupTimer);setupNote=note;showStatus()
+}
+function setupHelp(text:string){
+ endSetup(text);window.focus();notify(text)
+}
+function startShow(choose=false){
+ if(settingUp||locked)return
+ if(liveStatus(ctrl.state,ctrl.panel,output,player.playing||ctrl.external)){
+  win?.focus();return
+ }
+ // Open the popup and unlock Web Audio during the click, before serial I/O.
+ if(!win||win.closed||!screen){
+  const opened=openScreen()
+  if(!opened){
+   if(opened===null)modal('Allow the screen window',note('Allow pop-ups for Ensemble in the address bar, then try again.'),button('Start show',()=>{close();startShow()},'mint'))
+   return
+  }
+ }
+ if(!isLive())play()
+ const request=++run
+ settingUp=true;attemptedScreen=false;setupSession=undefined
+ setupNote='Looking for your hub…';showStatus()
+ setupTimer=window.setTimeout(()=>{
+  if(run!==request)return
+  const step=nextStep(ctrl.state,!!ctrl.panel,output)
+  setupHelp(step==='occupied'?'The screen is in use. Close its previous window, then try again.':
+   step==='wait'?'Turn on your panel, then choose Connect show.':
+   step==='joining'?'The screen did not answer. Try Connect show again.':
+   'Check the USB cable and close other hub consoles. Try again or connect in Panels.')
+ },choose?60000:12000)
+ if(!ctrl.hardware||!ctrl.state.connected)send({type:'show-usb',request,choose})
+ else advanceSetup()
+}
+function usbResult(m:any){
+ if(!settingUp||m.request!==run)return
+ if(m.result==='connected'||m.result==='busy'){advanceSetup();return}
+ endSetup('Music and visuals are running locally. Connect a hub when ready.')
+ window.focus()
+ const canPick=m.result!=='unavailable'
+ modal('Connect your hub',note(!canPick?'Use desktop Chrome or Edge with USB, or set up Wi-Fi in Panels.':
+  m.result==='choose'?'Plug in the Ensemble hub. Choose its USB port in the browser to finish setup.':
+  'Close other tabs using the hub, then choose the Ensemble USB port.'),
+  ...(canPick?[button('Choose USB hub',()=>{close();startShow(true)},'mint')]:[]),
+  row(button('Open Panels',()=>{close();go('panels')}),button('Keep playing locally',close)))
+}
+function advanceSetup(){
+ if(!settingUp)return
+ const s=ctrl.state
+ if(setupSession!==undefined&&(!s.connected||s.session!==setupSession))return setupHelp('The hub changed. Choose Connect show to try again.')
+ const step=nextStep(s,!!ctrl.panel,output)
+ if(step==='usb')return
+ setupSession=s.session
+ if(step==='input'||step==='choose'){
+  endSetup();window.focus()
+  const screens=step==='choose',choices=el('div','stack')
+  const list=screens?output.view(s).saved:s.panels.filter(q=>q.on&&!q.screen)
+  for(const q of list)choices.append(button((screens?'Screen #':'Panel #')+q.id+'   '+(q.n||q.pn||''),()=>{
+   close()
+   if(s.session!==ctrl.state.session||s.mode!==ctrl.state.mode||!ctrl.state.connected||!win||win.closed)return setupHelp('The connection changed. Choose Connect show to try again.')
+   const ok=screens?output.join(q.uid,ctrl.state,performance.now()):ctrl.bind(q.uid,false)
+   if(!ok)return setupHelp('The device changed. Try again.')
+   deviceInfo();startShow()
+  }))
+  modal(screens?'Choose the audience screen':'Which panel should control the show?',
+   note(screens?'Reuse a saved screen to keep its position and links.':'Turn its knobs to control sound and visuals.'),choices)
+  return
+ }
+ if(step==='ready'){
+  endSetup();notify('Connected · Panel #'+ctrl.panel.id+' and Screen #'+output.display.id+' · Press F in the screen window for full screen')
+  return
+ }
+ if(step==='add'||step==='reuse'){
+  if(attemptedScreen)return setupHelp('The screen could not join. Check the hub and try again.')
+  attemptedScreen=true
+  const uid=step==='add'?'':output.view(s).available.uid
+  if(!output.join(uid,s,performance.now()))return setupHelp('The screen is unavailable. Try again.')
+ }
+ setupNote=step==='wait'?'Waiting for your physical panel…':step==='scan'?'Finding panels and saved screens…':
+  step==='occupied'?'Waiting for the previous screen to disconnect…':'Connecting the audience screen…'
+ showStatus()
+}
 function toggleLink(){p.sceneLink=!p.sceneLink;ctrl.take();changed(false,true)}
 function perform(){
  page.innerHTML=`<div class="concert">
@@ -553,17 +681,18 @@ function perform(){
  <div id="dials"></div>
  </section>
  <aside class="card setlist">
- <div class="row"><div class="tag">PERFORMANCE</div><div class="spacer"></div><button id="remix">Remix</button></div>
- <h2 id="songTitle"></h2><div id="songdesc" class="muted"></div>
+ <div class="row"><h2 id="songTitle"></h2><div class="spacer"></div><button id="remix">Remix</button></div>
+ <div class="launch"><button class="mint" id="startShow" aria-describedby="showHint">▶  Start show</button><p id="showHint" aria-live="polite"></p></div>
  <div class="row" id="mode"></div><div class="row"><h3>Scenes</h3><span id="transportBeat" class="mono"></span></div>
  <div id="songs"></div><div id="performBottom"></div>
  </aside></div>`
  $('concertTitle').textContent=p.visual.name;$('songTitle').textContent=p.name
- $('songdesc').textContent=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
+ $('songTitle').title=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
+ $('startShow').onclick=()=>attempt(()=>startShow())
  $('remix').onclick=()=>details(true)
  $('external').onclick=()=>screenAction(undefined,true)
  deviceInfo()
- $('lock').onclick=()=>{locked=!locked;document.body.classList.toggle('locked',locked);$('lock').textContent=locked?'Unlock':'Lock'}
+ $('lock').onclick=()=>{locked=!locked;document.body.classList.toggle('locked',locked);$('lock').textContent=locked?'Unlock':'Lock';showStatus()}
  const follow=select('Scene follow',[['wander','Wander'],['cycle','In order'],['shuffle','Shuffle'],['hold','Hold']],p.sound.follow,v=>{p.sound.follow=v;changed();if(player.playing)player.plan()})
  const ext=select('Audio source',[['internal','Internal'],['live','Live MIDI']],ctrl.external?'live':'internal',v=>{stop();ctrl.external=v==='live';if(ctrl.external)notify('Listening for hub CH 16 · CC 85, values 32–63.');transport()})
  $('mode').append(ext,follow)
@@ -576,7 +705,9 @@ function perform(){
  if(p.voyage.length)$('cues').append(voyage)
  const link=button('Scene link',toggleLink)
  $('cues').append(link,button('Recall',()=>ctrl.glide(p.sound.knobs)),button('Capture',()=>{p.sound.looks[playingScene]=ctrl.k.slice();changed(false,true);notify('Macros captured for '+p.sound.scenes[playingScene].name)}),el('div','spacer'),button('Connections',()=>go('links')))
- $('performBottom').append(button('Choose panel',inputDialog),button('Assets  ↗',()=>go('assets')))
+ const input=button('Choose input',inputDialog);input.id='performInput'
+ $('performBottom').append(input,button('Assets  ↗',()=>go('assets')))
+ inputInfo()
  const dials=p.visual.labels.map((title,i)=>{
   const card=el('div','dial'),v=el('output'),wheel=el('div','ring'),knob=range(title,0,1000,ctrl.k[i]*1000,x=>ctrl.move(i,x/1000))
   wheel.append(v);card.style.setProperty('--paint',['#8dffd0','#90bcff','#ffbba1','#ffdf8c'][i])
@@ -672,7 +803,7 @@ function preferences(){
  const info=note('Checking local storage…');wrap.append(info)
  local.space().then(s=>info.textContent=s||'Export a file to back up your work.').catch(()=>info.textContent='Local storage is not available.')
  wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Star Voyage   ·   T  Scene link   ·   F  Full screen in the audience window'))
- wrap.append(el('h2','','On this computer'),note('Demo starts with virtual panels. Choose USB or Wi-Fi under Panels to connect your equipment, then use Local only in the footer to select a panel input.'))
+ wrap.append(el('h2','','On this computer'),note('Connect USB or Wi-Fi in Panels. Perform follows a single physical panel automatically. With several panels, select an input in the footer. Choose Local only to ignore hardware knobs.'))
  const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
  wrap.append(hint);page.append(wrap)
  if(location.protocol!=='file:')caches.keys().then(keys=>hint.textContent=keys.some(x=>x.startsWith('ensemble-'))?'Offline files cached. Reopen after closing the other Ensemble windows to apply updates.':'The offline cache has not finished downloading.').catch(()=>{})

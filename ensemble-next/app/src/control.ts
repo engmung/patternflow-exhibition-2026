@@ -1,52 +1,112 @@
-// The device transport owns hardware. These controls never reconnect or broadcast on load.
+// The transport owns hardware. Remember the input, never permission to send.
 const clamp=(n:number)=>Math.min(1,Math.max(0,n))
+type Choice='auto'|'local'|{uid:string,id:number}
+const preference='ensemble.perform.input.v1'
+function savedChoice():Choice{
+ try{
+  const v=JSON.parse(sessionStorage.getItem(preference))
+  if(v==='local'||(typeof v?.uid==='string'&&v.uid.length>0&&v.uid.length<=64&&Number.isInteger(v.id)))return v
+ }catch{}
+ return 'auto'
+}
 export class Control {
  project:any; player:any; send:(m:any)=>void; notify:(s:string)=>void
  state:any={panels:[],mode:'demo',connected:false}
- selected=''; k=[.5,.2,.45,.55]; visual=[...this.k]; audio=[...this.k]
+ // selected is the explicitly enabled return path. Receiving needs no write access.
+ selected=''; private source=''; private choice:Choice=savedChoice()
+ private pinned:{uid:string,id:number}|null=null
+ k=[.5,.2,.45,.55]; visual=[...this.k]; audio=[...this.k]
  cc=new Map<string,number>(); smooth=new Map<string,number>()
  private guard=[0,0,0,0]; private lastFrame=0; private lastWrite=0
  private lastBeat=-Infinity; private lastBar=-Infinity; private scene=-1
  private tween:any=null;private beatSerial=0
- journey:any=null; learn:((source:string)=>void)|null=null
+ journey:any=null; learn:((source:string,uid?:string)=>void)|null=null
  external=false;extSeen='';extIdx=0;extAt=-Infinity;monitor=''
  constructor(player:any,send:any,notify:any){this.player=player;this.send=send;this.notify=notify}
- reset(p:any){
-  this.project=p;this.selected='';this.external=false;this.extSeen='';this.extAt=-Infinity
+ reset(p:any,edit=false){
+  this.project=p;this.external=false;this.extSeen='';this.extAt=-Infinity
+  if(!edit)this.selected=''
+  this.guard.fill(0)
   this.cc.clear();this.smooth.clear();this.k=p.sound.knobs.slice()
+  if(this.panel)this.accept(this.panel.k)
   this.audio=this.k.slice();this.visual=this.k.slice();this.resetTime()
  }
  resetTime(){
   this.take();this.lastBeat=this.lastBar=-Infinity;this.scene=-1;this.beatSerial=0
  }
  take(){this.journey=null;this.tween=null}
- get panel(){return this.state.panels.find(p=>p.on&&p.uid===this.selected&&!p.screen)}
- bind(uid:string){
-  this.take();this.guard.fill(0)
-  this.selected=uid;const p=this.panel
-  if(p)this.accept(p.k)
-  else this.selected=''
+ get hardware(){return this.state.mode==='usb'||this.state.mode==='wifi'}
+ get policy(){return this.hardware?typeof this.choice==='string'?this.choice:'panel':this.source?'panel':'local'}
+ get waiting(){return this.hardware&&!this.panel?this.pinned?.id:null}
+ get panel(){return this.state.connected&&this.source?this.state.panels.find(p=>p.on&&p.uid===this.source&&!p.screen):undefined}
+ private choose(choice:Choice){
+  this.choice=choice
+  this.pinned=typeof choice==='string'?null:choice
+  try{sessionStorage.setItem(preference,JSON.stringify(choice))}catch{}
  }
- private accept(k:any){
+ private resolve(){
+  const s=this.state
+  if(!s.connected)return
+  const physical=s.panels.filter(p=>!p.screen)
+  if(!this.hardware)return physical.find(p=>p.on&&p.uid===this.source)
+  if(this.choice==='local')return
+  if(typeof this.choice==='object')this.pinned=this.choice
+  // Wait for the full roster so the first report from a multi-panel rig
+  // cannot select an arbitrary input. Screens are never macro sources.
+  if(!this.pinned&&physical.length===1&&physical[0].on&&(s.total==null||s.total>0&&s.total<=s.panels.length)){
+   this.pinned={uid:physical[0].uid,id:physical[0].id}
+  }
+  const p=physical.find(p=>p.on&&p.uid===this.pinned?.uid)
+  if(p){
+   this.pinned={uid:p.uid,id:p.id}
+   if(typeof this.choice==='object'&&this.choice.id!==p.id)this.choose(this.pinned)
+  }
+  return p
+ }
+ private attach(p:any){
+  this.source=p?.uid||'';this.selected=''
+  this.guard.fill(0);this.take()
+  if(p)this.accept(p.k)
+ }
+ auto(){
+  if(!this.hardware)return
+  this.choose('auto');this.attach(this.resolve())
+ }
+ bind(uid:string,sendBack=true){
+  const p=this.state.connected&&this.state.panels.find(p=>p.on&&!p.screen&&p.uid===uid)
+  if(uid&&!p)return false
+  if(this.hardware)this.choose(uid?{uid,id:p.id}:'local')
+  this.attach(p)
+  if(sendBack)this.selected=this.source
+  return true
+ }
+ private accept(k:any,previous?:number[]){
   if(!Array.isArray(k))return
-  for(let i=0;i<4;i++)if(performance.now()>this.guard[i]&&Number.isFinite(k[i])&&!(i===3&&this.state.k4))this.k[i]=clamp(k[i]/1000)
+  for(let i=0;i<4;i++)if(k[i]!==previous?.[i]&&(!this.guard[i]||performance.now()>this.guard[i])&&Number.isFinite(k[i])&&!(i===3&&this.state.k4))this.k[i]=clamp(k[i]/1000)
  }
  report(s:any){
-  const prev=this.state;this.state=s
-  if(this.selected&&(!s.connected||prev.mode!==s.mode||!this.panel)){
-   this.bind('');this.notify('Panel disconnected. Controls are local. Select a device to reconnect.')
+  const prev=this.state,was=this.source
+  this.state=s
+  const changed=prev.mode!==s.mode||prev.session!==s.session
+  if(changed)this.source=''
+  const next=this.resolve()
+  if((changed&&was)||this.source!==(next?.uid||'')){
+   this.attach(next)
+   if(was&&!next&&this.waiting!=null)this.notify('Waiting for panel #'+this.waiting+'. Input resumes when it returns.')
   }
+  if(!s.connected)return
   for(const p of s.panels){
    if(!p.on||p.screen)continue
-   const old=prev.panels.find(x=>x.on&&x.uid===p.uid)
+   const old=!changed&&prev.connected&&prev.panels.find(x=>x.on&&x.uid===p.uid&&!x.screen)
    const hand=old&&old.hands!==p.hands
    if(hand&&this.learn&&p.k&&old.k){
     const deltas=p.k.map((v,i)=>i===3&&s.k4?0:Math.abs(v-old.k[i]))
-    if(Math.max(...deltas)>0){this.bind(p.uid);this.learn('k'+(deltas.indexOf(Math.max(...deltas))+1))}
+    if(Math.max(...deltas)>0)this.learn('k'+(deltas.indexOf(Math.max(...deltas))+1),p.uid)
    }
-   if(this.selected!==p.uid)continue
+   if(this.source!==p.uid)continue
    if(hand){this.take();this.guard.fill(0)}
-   if(!this.tween&&!this.journey)this.accept(p.k)
+   // For input-only routes, an unchanged report must not undo a local turn.
+   if(!this.tween&&!this.journey)this.accept(p.k,this.selected||s.k4!==prev.k4?undefined:old?.k)
   }
  }
  midi(ch:number,cc:number,v:number){
@@ -65,13 +125,13 @@ export class Control {
   this.take();this.k[i]=clamp(v);this.write(i)
  }
  write(index=-1){
-  if(!this.panel||!this.state.connected)return
+  if(!this.selected||this.panel?.uid!==this.selected)return
   const k=this.k.map((v,i)=>{
    if((index!==-1&&i!==index)||(i===3&&this.state.k4))return null
    this.guard[i]=performance.now()+300
    return Math.round(v*1000)
   })
-  if(k.some(v=>v!=null))this.send({type:'knobs',uid:this.selected,k})
+  if(k.some(v=>v!=null))this.send({type:'knobs',uid:this.selected,k,...(this.state.session!=null?{session:this.state.session}:{})})
  }
  glide(to:number[],ms=450){
   this.take();this.tween={from:this.k.slice(),to:to.slice(),ms,at:performance.now()}

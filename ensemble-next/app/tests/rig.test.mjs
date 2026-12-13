@@ -165,7 +165,8 @@ async function openRig(t, count, protocol = 'file:') {
     await until(() => received.slice(start).some(m => m.type === 'error'),'refusal')
     assert.match(latest('error').message,pattern)
   }
-  return {s, el, world, send, advance, commands, latest, received, transport, bridge, expectError}
+  return {s, el, world, send, advance, commands, latest, received, transport, bridge, expectError,
+    linkWatch:io.linkWatch}
 }
 
 test('Rig starts in Demo, follows seven workspaces and targets only named online devices', async t => {
@@ -404,5 +405,105 @@ test('PC display never migrates across transports or resumes after rejection and
   advance(1200)
   assert.equal(bridge.display(),null)
   assert.ok(!commands.some(m => ['dg','panel','forget','set'].includes(m.c)))
+})
+
+test('Hardware policy masks cached snapshots and rejects expired or previous-session knob commands', async t => {
+  const {s, send, commands, latest, bridge, world, linkWatch} = await openRig(t,3)
+  const target = s.panels.values().next().value
+  const uid = target.uid
+  const k = [125,750,null,null]
+  const write = session => ({type:'knobs',uid,k,session})
+  // Keep the WASM transport. Switch only the policy flag, then control time
+  // without ticking the simulator so no background panel packet can refresh it.
+  let now = world.performance.now()
+  world.performance.now = () => now
+  const publish = async (ms=150) => {
+    now += ms
+    bridge.tick(now)
+    await send()
+    return latest('status')
+  }
+  s.mode='usb'
+  bridge.reset()
+  let state = await publish()
+  assert.equal(state.total,3)
+  assert.ok(state.panels.every(p => !p.on))
+  const original = state.session
+  commands.length = 0
+  await send(write(original))
+  assert.equal(commands.length,0)
+  bridge.seen(target)
+  state = await publish()
+  assert.deepEqual(state.panels.filter(p => p.on).map(p => p.uid),[uid])
+  await send(write(undefined),write(original-1))
+  assert.equal(commands.length,0)
+  await send(write(original))
+  assert.deepEqual(commands.splice(0),[{c:'set',to:uid,k}])
+
+  s.lastHubLineAt = now
+  now += 4100
+  linkWatch(now)
+  assert.equal(s.quiet,true)
+  state = await publish()
+  assert.equal(state.connected,false)
+  assert.ok(state.panels.every(p => !p.on))
+  await send(write(original))
+  assert.equal(commands.length,0)
+  // The hub comes back before the six-second cache timeout. Its own health
+  // report is not a fresh packet from the panel and cannot re-enable writes.
+  s.quiet=false
+  state = await publish()
+  assert.ok(state.panels.every(p => !p.on))
+  assert.notEqual(state.session,original)
+  await send(write(original),write(state.session))
+  assert.equal(commands.length,0)
+  bridge.seen(target)
+  state = await publish()
+  assert.ok(state.panels.find(p => p.uid === uid).on)
+  await send(write(original))
+  assert.equal(commands.length,0)
+  state = await publish(6000)
+  assert.ok(state.panels.every(p => !p.on))
+  await send(write(state.session))
+  assert.equal(commands.length,0)
+
+  const retired = state.session
+  bridge.reset()
+  bridge.seen(target)
+  state = await publish()
+  assert.notEqual(state.session,retired)
+  assert.ok(state.panels.find(p => p.uid === uid).on)
+  await send(write(retired))
+  assert.equal(commands.length,0)
+  await send(write(state.session))
+  assert.deepEqual(commands.splice(0),[{c:'set',to:uid,k}])
+})
+
+test('Start show never prompts or opens an unrecognized or ambiguous serial device', async t => {
+  const {s, send, latest, world} = await openRig(t,3)
+  let prompts=0, opens=0, request=0
+  function port(usbVendorId,usbProductId) {
+    return {
+      getInfo:() => ({usbVendorId,usbProductId}),
+      async open() { opens++; throw Error('Unexpected serial open') }
+    }
+  }
+  async function check(ports,expected) {
+    if (ports) world.navigator.serial = {
+      async getPorts() { return ports },
+      async requestPort() { prompts++; throw Error('Unexpected port picker') }
+    }
+    const seq = ++request
+    await send({type:'show-usb',request:seq,choose:false})
+    await until(() => latest('show-usb')?.request === seq,'Start show USB response')
+    assert.equal(latest('show-usb').result,expected)
+    assert.equal(s.mode,'demo')
+    assert.equal(prompts,0)
+    assert.equal(opens,0)
+  }
+  await check(null,'unavailable')
+  await check([],'choose')
+  await check([port(0x303a,1),port(0x1111,2)],'choose')
+  await check([port(0x303a,0x8e50),port(0x303a,0x8e50)],'choose')
 })
 
