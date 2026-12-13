@@ -1,0 +1,15 @@
+/* Navigation and playback belong to the host. */
+.bar #en-pages[hidden], #project-dialog:not([open]) { display:none !important }
+#project-review p, #project-dialog p { margin:10px 0; color:var(--pf-dim); font-size:13px; line-height:1.5 }
+#project-dialog { box-sizing:border-box; width:min(570px,95vw); max-height:90vh; overflow:auto; padding:20px; background:var(--pf-card); color:var(--pf-ink); border:1px solid var(--pf-edge); border-radius:14px }
+#project-dialog::backdrop { background:rgb(0 0 0 / .65) }
+#project-dialog header,#project-dialog footer,#project-dialog label { display:flex; align-items:center; gap:12px; justify-content:space-between }
+#project-dialog h2 { margin:0; font-size:18px; letter-spacing:-.02em }
+#project-dialog label { min-height:38px; margin-block:4px; font-size:13px; overflow-wrap:anywhere }
+#project-dialog select { min-width:125px; max-width:52%; font:inherit; color:var(--pf-ink); background:var(--pf-flat); border:1px solid var(--pf-edge); border-radius:7px; padding:8px }
+#project-dialog input { accent-color:var(--pf-mint) }
+#project-dialog footer { justify-content:flex-end }
+#project-parts { margin-top:14px; border-block:1px solid var(--pf-edge); padding:8px 0 }
+#project-dialog #project-impact { min-height:3em; color:var(--pf-mint) }
+@media(max-width:480px) { #project-dialog { padding:12px } #project-dialog label { gap:6px } }
+

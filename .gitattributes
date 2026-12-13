@@ -1,0 +1,4 @@
+*.pfensemble binary
+*.webp binary
+*.png binary
+* text=auto eol=lf

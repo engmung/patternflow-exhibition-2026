@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:patternflow:ensemble:ai-response:1",
+  "title": "Patternflow Ensemble AI response",
+  "description": "A draft containing at least one complete visual, sound session or set of connections. Supplying a section replaces that section. Other sections stay as they are. Save as UTF-8 JSON up to 1 MiB.",
+  "$comment": "The workshop additionally validates GLSL, unique IDs and destinations, track references against the combined project, and the size of the rendered audio.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": { "$ref": "#/$defs/name", "description": "Optional project name." },
+    "visual": { "$ref": "#/$defs/visual" },
+    "sound": { "$ref": "#/$defs/sound" },
+    "bindings": { "$ref": "#/$defs/bindings" }
+  },
+  "anyOf": [
+    { "required": ["visual"] },
+    { "required": ["sound"] },
+    { "required": ["bindings"] }
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^(?=.*\\S)[^<>\\u0000-\\u001F]+$"
+    },
+    "soundName": {
+      "$ref": "#/$defs/name",
+      "not": { "pattern": "[\\u007F\\u202A-\\u202E\\u2066-\\u2069]" }
+    },
+    "visualName": {
+      "$ref": "#/$defs/name",
+      "not": { "pattern": "\\u007F" }
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "not": {
+        "enum": ["__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf"]
+      }
+    },
+    "unit": { "type": "number", "minimum": 0, "maximum": 1 },
+    "defaultUnit": {
+      "description": "Omit or use null to select the default.",
+      "anyOf": [{ "$ref": "#/$defs/unit" }, { "type": "null" }]
+    },
+    "gain": { "type": "number", "minimum": -60, "maximum": 12, "description": "Gain in dB." },
+    "eq": { "type": ["number", "null"], "minimum": -12, "maximum": 12, "default": 0, "description": "Equalizer band gain in dB." },
+    "knobs": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/unit" },
+      "description": "Normalized positions of K1, K2, K3 and K4 in that order."
+    },
+    "visual": {
+      "title": "Visual",
+      "oneOf": [
+        {
+          "title": "Built-in preset",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["preset"],
+          "properties": {
+            "preset": { "enum": ["after-rain", "lumen-weave"] }
+          }
+        },
+        {
+          "title": "Original GLSL",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "kind", "labels", "glsl"],
+          "properties": {
+            "name": { "$ref": "#/$defs/visualName" },
+            "kind": {
+              "enum": ["shader", "panel"],
+              "description": "Use shader for one pass or panel for Pattern Lab with optional mainState feedback."
+            },
+            "labels": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "$ref": "#/$defs/visualName", "maxLength": 32 }
+            },
+            "glsl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 131072,
+              "pattern": "\\bvoid\\s+main(?:Image)?\\s*\\(",
+              "description": "Write GLSL ES 3.00 functions including void mainImage(out vec4 color, in vec2 pixel). The host supplies uniforms uResolution, uTime, uFrame, uKnobNorm, uBtnHeld and uState. Use short, bounded integer for loops. No JavaScript, preprocessor directives or external resources."
+            }
+          },
+          "if": { "properties": { "kind": { "const": "panel" } } },
+          "then": { "properties": { "glsl": { "pattern": "\\bvoid\\s+mainImage\\s*\\(" } } },
+          "else": {
+            "properties": {
+              "glsl": {
+                "anyOf": [
+                  { "pattern": "\\bvoid\\s+mainImage\\s*\\(" },
+                  { "pattern": "\\bgl_FragColor\\b", "description": "Legacy wall fragment with void main()." }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "clip": {
+      "title": "One-bar step pattern",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["voice", "steps"],
+      "properties": {
+        "voice": { "enum": ["kick", "snare", "hat", "bass", "felt", "pluck", "bell"] },
+        "steps": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": { "type": "integer", "minimum": 0, "maximum": 108 },
+          "description": "Sixteen successive sixteenth notes. Zero is a rest. Other values are MIDI pitches."
+        },
+        "swing": { "$ref": "#/$defs/defaultUnit", "default": 0 },
+        "chance": { "$ref": "#/$defs/defaultUnit", "default": 1 }
+      }
+    },
+    "audibleSlot": {
+      "type": "object",
+      "required": ["steps"],
+      "properties": {
+        "steps": { "type": "array", "contains": { "type": "integer", "minimum": 1 } },
+        "chance": { "not": { "const": 0 } }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "color", "gain"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "Unique and stable within the session. Reuse this ID in track destinations." },
+        "name": { "$ref": "#/$defs/soundName" },
+        "color": { "type": "string", "pattern": "^#[A-Fa-f0-9]{6}$" },
+        "gain": { "$ref": "#/$defs/gain" },
+        "macro": { "type": ["integer", "null"], "minimum": 0, "maximum": 4, "default": 0, "description": "Audio macro number, or 0 for no assignment." },
+        "role": { "enum": ["neutral", "vibes", "silk", "rhodes", "stars", "felt", "kit", "bass", "sleigh", "steps", "harp", "reed", null], "default": "neutral" }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "bars", "clips"],
+      "properties": {
+        "name": { "$ref": "#/$defs/soundName" },
+        "bars": { "type": "integer", "minimum": 1, "maximum": 128 },
+        "repeats": { "type": ["integer", "null"], "minimum": 1, "maximum": 16, "default": 1 },
+        "probability": { "$ref": "#/$defs/defaultUnit", "default": 1 },
+        "follow": { "enum": ["inherit", "cycle", "shuffle", "hold", "wander", null], "default": "inherit" },
+        "clips": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/clip" }] },
+          "contains": { "$ref": "#/$defs/audibleSlot" },
+          "description": "Exactly one slot per track in track order. Use null for an empty slot. At least one slot must contain a note with a nonzero chance."
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gain": { "$ref": "#/$defs/gain", "description": "Defaults to the track gain." },
+        "mute": { "type": "boolean", "default": false },
+        "solo": { "type": "boolean", "default": false },
+        "send": { "$ref": "#/$defs/unit", "default": 0.35 },
+        "low": { "$ref": "#/$defs/eq" },
+        "mid": { "$ref": "#/$defs/eq" },
+        "high": { "$ref": "#/$defs/eq" },
+        "cutoff": { "type": ["number", "null"], "minimum": 120, "maximum": 20000, "default": 20000, "description": "Low-pass cutoff in Hz." }
+      }
+    },
+    "mix": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tracks": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/channel" }, "description": "One channel per track in track order." },
+        "master": { "$ref": "#/$defs/gain", "default": -3 },
+        "mono": { "type": "boolean", "default": true },
+        "room": { "$ref": "#/$defs/unit", "default": 0.35 },
+        "echo": { "$ref": "#/$defs/unit", "default": 0.25 },
+        "tone": { "$ref": "#/$defs/unit", "default": 0.5 },
+        "drive": { "$ref": "#/$defs/unit", "default": 0.2 }
+      }
+    },
+    "sound": {
+      "title": "Sound session",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "bpm", "tracks", "scenes"],
+      "properties": {
+        "name": { "$ref": "#/$defs/soundName" },
+        "bpm": { "type": "integer", "minimum": 45, "maximum": 220 },
+        "tracks": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "$ref": "#/$defs/track" } },
+        "scenes": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/scene" } },
+        "follow": { "enum": ["cycle", "shuffle", "hold", "wander"], "default": "cycle" },
+        "knobs": { "$ref": "#/$defs/knobs", "default": [0.5, 0.15, 0.5, 0.6] },
+        "looks": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/knobs" }] }, "description": "One optional macro snapshot per scene in scene order." },
+        "mix": { "$ref": "#/$defs/mix" }
+      },
+      "allOf": [
+        { "$ref": "#/$defs/trackCounts" },
+        { "$ref": "#/$defs/sceneCounts" }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "target"],
+      "properties": {
+        "id": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }], "description": "Unique binding ID. Omit to generate one in array order." },
+        "source": {
+          "type": "string",
+          "pattern": "^(?:k[1-4]|cc:(?:[1-9]|1[0-6]):(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7]))$",
+          "description": "A knob or MIDI CC on channel 1–16 with controller number 0–127."
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^(?:[va][1-4]|room|echo|tone|drive|track:[A-Za-z0-9_-]{1,96})$",
+          "description": "A visual or audio macro, mix parameter or track gain. Track targets must match an ID in the new or existing session. Each target accepts one source."
+        },
+        "min": { "$ref": "#/$defs/defaultUnit", "default": 0 },
+        "max": { "$ref": "#/$defs/defaultUnit", "default": 1 },
+        "smooth": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000, "default": 60, "description": "Smoothing time in milliseconds." }
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/binding" },
+      "description": "An empty array clears the connections. A source can drive multiple destinations. Reverse a range by making min larger than max. Track endpoints map to −60 through +6 dB.",
+      "allOf": [
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"v1"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"v2"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"v3"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"v4"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"a1"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"a2"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"a3"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"a4"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"room"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"echo"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"tone"}}},"minContains":0,"maxContains":1},
+        {"contains":{"type":"object","required":["target"],"properties":{"target":{"const":"drive"}}},"minContains":0,"maxContains":1}
+      ]
+    },
+    "trackCounts": {
+      "$comment": "Each scene and the optional mixer must have exactly as many slots as tracks. These finite cases use standard Draft 2020-12 keywords.",
+      "allOf": [
+        {"if":{"properties":{"tracks":{"minItems":1,"maxItems":1}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":1,"maxItems":1}}}},"mix":{"properties":{"tracks":{"minItems":1,"maxItems":1}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":2,"maxItems":2}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":2,"maxItems":2}}}},"mix":{"properties":{"tracks":{"minItems":2,"maxItems":2}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":3,"maxItems":3}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":3,"maxItems":3}}}},"mix":{"properties":{"tracks":{"minItems":3,"maxItems":3}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":4,"maxItems":4}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":4,"maxItems":4}}}},"mix":{"properties":{"tracks":{"minItems":4,"maxItems":4}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":5,"maxItems":5}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":5,"maxItems":5}}}},"mix":{"properties":{"tracks":{"minItems":5,"maxItems":5}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":6,"maxItems":6}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":6,"maxItems":6}}}},"mix":{"properties":{"tracks":{"minItems":6,"maxItems":6}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":7,"maxItems":7}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":7,"maxItems":7}}}},"mix":{"properties":{"tracks":{"minItems":7,"maxItems":7}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":8,"maxItems":8}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":8,"maxItems":8}}}},"mix":{"properties":{"tracks":{"minItems":8,"maxItems":8}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":9,"maxItems":9}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":9,"maxItems":9}}}},"mix":{"properties":{"tracks":{"minItems":9,"maxItems":9}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":10,"maxItems":10}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":10,"maxItems":10}}}},"mix":{"properties":{"tracks":{"minItems":10,"maxItems":10}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":11,"maxItems":11}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":11,"maxItems":11}}}},"mix":{"properties":{"tracks":{"minItems":11,"maxItems":11}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":12,"maxItems":12}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":12,"maxItems":12}}}},"mix":{"properties":{"tracks":{"minItems":12,"maxItems":12}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":13,"maxItems":13}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":13,"maxItems":13}}}},"mix":{"properties":{"tracks":{"minItems":13,"maxItems":13}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":14,"maxItems":14}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":14,"maxItems":14}}}},"mix":{"properties":{"tracks":{"minItems":14,"maxItems":14}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":15,"maxItems":15}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":15,"maxItems":15}}}},"mix":{"properties":{"tracks":{"minItems":15,"maxItems":15}}}}}},
+        {"if":{"properties":{"tracks":{"minItems":16,"maxItems":16}}},"then":{"properties":{"scenes":{"items":{"properties":{"clips":{"minItems":16,"maxItems":16}}}},"mix":{"properties":{"tracks":{"minItems":16,"maxItems":16}}}}}}
+      ]
+    },
+    "sceneCounts": {
+      "$comment": "If present, the looks array must have one entry per scene.",
+      "allOf": [
+        {"if":{"properties":{"scenes":{"minItems":1,"maxItems":1}}},"then":{"properties":{"looks":{"minItems":1,"maxItems":1}}}},
+        {"if":{"properties":{"scenes":{"minItems":2,"maxItems":2}}},"then":{"properties":{"looks":{"minItems":2,"maxItems":2}}}},
+        {"if":{"properties":{"scenes":{"minItems":3,"maxItems":3}}},"then":{"properties":{"looks":{"minItems":3,"maxItems":3}}}},
+        {"if":{"properties":{"scenes":{"minItems":4,"maxItems":4}}},"then":{"properties":{"looks":{"minItems":4,"maxItems":4}}}},
+        {"if":{"properties":{"scenes":{"minItems":5,"maxItems":5}}},"then":{"properties":{"looks":{"minItems":5,"maxItems":5}}}},
+        {"if":{"properties":{"scenes":{"minItems":6,"maxItems":6}}},"then":{"properties":{"looks":{"minItems":6,"maxItems":6}}}},
+        {"if":{"properties":{"scenes":{"minItems":7,"maxItems":7}}},"then":{"properties":{"looks":{"minItems":7,"maxItems":7}}}},
+        {"if":{"properties":{"scenes":{"minItems":8,"maxItems":8}}},"then":{"properties":{"looks":{"minItems":8,"maxItems":8}}}},
+        {"if":{"properties":{"scenes":{"minItems":9,"maxItems":9}}},"then":{"properties":{"looks":{"minItems":9,"maxItems":9}}}},
+        {"if":{"properties":{"scenes":{"minItems":10,"maxItems":10}}},"then":{"properties":{"looks":{"minItems":10,"maxItems":10}}}},
+        {"if":{"properties":{"scenes":{"minItems":11,"maxItems":11}}},"then":{"properties":{"looks":{"minItems":11,"maxItems":11}}}},
+        {"if":{"properties":{"scenes":{"minItems":12,"maxItems":12}}},"then":{"properties":{"looks":{"minItems":12,"maxItems":12}}}},
+        {"if":{"properties":{"scenes":{"minItems":13,"maxItems":13}}},"then":{"properties":{"looks":{"minItems":13,"maxItems":13}}}},
+        {"if":{"properties":{"scenes":{"minItems":14,"maxItems":14}}},"then":{"properties":{"looks":{"minItems":14,"maxItems":14}}}},
+        {"if":{"properties":{"scenes":{"minItems":15,"maxItems":15}}},"then":{"properties":{"looks":{"minItems":15,"maxItems":15}}}},
+        {"if":{"properties":{"scenes":{"minItems":16,"maxItems":16}}},"then":{"properties":{"looks":{"minItems":16,"maxItems":16}}}},
+        {"if":{"properties":{"scenes":{"minItems":17,"maxItems":17}}},"then":{"properties":{"looks":{"minItems":17,"maxItems":17}}}},
+        {"if":{"properties":{"scenes":{"minItems":18,"maxItems":18}}},"then":{"properties":{"looks":{"minItems":18,"maxItems":18}}}},
+        {"if":{"properties":{"scenes":{"minItems":19,"maxItems":19}}},"then":{"properties":{"looks":{"minItems":19,"maxItems":19}}}},
+        {"if":{"properties":{"scenes":{"minItems":20,"maxItems":20}}},"then":{"properties":{"looks":{"minItems":20,"maxItems":20}}}},
+        {"if":{"properties":{"scenes":{"minItems":21,"maxItems":21}}},"then":{"properties":{"looks":{"minItems":21,"maxItems":21}}}},
+        {"if":{"properties":{"scenes":{"minItems":22,"maxItems":22}}},"then":{"properties":{"looks":{"minItems":22,"maxItems":22}}}},
+        {"if":{"properties":{"scenes":{"minItems":23,"maxItems":23}}},"then":{"properties":{"looks":{"minItems":23,"maxItems":23}}}},
+        {"if":{"properties":{"scenes":{"minItems":24,"maxItems":24}}},"then":{"properties":{"looks":{"minItems":24,"maxItems":24}}}},
+        {"if":{"properties":{"scenes":{"minItems":25,"maxItems":25}}},"then":{"properties":{"looks":{"minItems":25,"maxItems":25}}}},
+        {"if":{"properties":{"scenes":{"minItems":26,"maxItems":26}}},"then":{"properties":{"looks":{"minItems":26,"maxItems":26}}}},
+        {"if":{"properties":{"scenes":{"minItems":27,"maxItems":27}}},"then":{"properties":{"looks":{"minItems":27,"maxItems":27}}}},
+        {"if":{"properties":{"scenes":{"minItems":28,"maxItems":28}}},"then":{"properties":{"looks":{"minItems":28,"maxItems":28}}}},
+        {"if":{"properties":{"scenes":{"minItems":29,"maxItems":29}}},"then":{"properties":{"looks":{"minItems":29,"maxItems":29}}}},
+        {"if":{"properties":{"scenes":{"minItems":30,"maxItems":30}}},"then":{"properties":{"looks":{"minItems":30,"maxItems":30}}}},
+        {"if":{"properties":{"scenes":{"minItems":31,"maxItems":31}}},"then":{"properties":{"looks":{"minItems":31,"maxItems":31}}}},
+        {"if":{"properties":{"scenes":{"minItems":32,"maxItems":32}}},"then":{"properties":{"looks":{"minItems":32,"maxItems":32}}}}
+      ]
+    }
+  }
+}
