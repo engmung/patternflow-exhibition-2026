@@ -36,10 +36,10 @@ h2{font-size:17px;margin-top:1.6em}.bad{color:#ffaf97}.scroll{overscroll-behavio
 </div>
 <p>Levels are dBFS. Peak is the largest sample, with a separate 4× windowed-sinc peak estimate. Tail is the maximum from 4 to 4.25 seconds after fade. L/R Δ is the largest absolute difference between channels.</p>
 <p>The 880 Hz column shows the median A5 spectral peak. High line shows the longest continuous narrow tone at 1.1–20 kHz, above −54 dBFS and 12 dB above nearby frequencies. The check flags two seconds of that tone or 2.5 seconds of steady A5 above −40 dBFS. Brief musical peaks are expected.</p>
-<script src="./runtime/ebdfab15777bd9/library.js"></script>
-<script src="./runtime/ebdfab15777bd9/engine.js"></script>
-<script src="./runtime/ebdfab15777bd9/mixer.js"></script>
-<script src="./runtime/ebdfab15777bd9/synth.js"></script>
+<script src="./runtime/5d59c87a0f9a64/library.js"></script>
+<script src="./runtime/5d59c87a0f9a64/engine.js"></script>
+<script src="./runtime/5d59c87a0f9a64/mixer.js"></script>
+<script src="./runtime/5d59c87a0f9a64/synth.js"></script>
 <script id="sound-metrics">
 'use strict';
 // Keep the analysis independent from the rendering path. The Node tests feed
@@ -152,7 +152,7 @@ const scanTones=(()=>{
       bytes=new Uint8Array(raw.length);
       for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
     }else{
-      const response=await fetch('./examples/66e15760a9c93b/Christmas%20Eve.pfensemble');
+      const response=await fetch('./examples/2925c40a71cd8d/Christmas%20Eve.pfensemble');
       requireTrue(response.ok,'Example unavailable · HTTP '+response.status);
       bytes=new Uint8Array(await response.arrayBuffer());
     }
