@@ -6,6 +6,8 @@ Turn **Bloom** slowly. Watch the branches loosen, the lights gather into a spira
 
 Open [Pattern Lab](https://community.patternflow.work/pattern-lab) and paste **[Noel-Spire-R.js](Noel-Spire-R.js)** into a new JavaScript pattern. This is a port of the 64 × 128 portrait LED artwork, with the knobs on the right. Keep the first two comment lines for the matrix and control ranges.
 
+For a hardware-ready post, choose **To hardware** and paste [Noel-Spire-R.h](Noel-Spire-R.h). The [community ZIP](Noel-Spire-R-Community.zip) contains both the JS and the header.
+
 | Control | Start | Gesture |
 | --- | --- | --- |
 | Spin | 0.50 | Turn the garland |
