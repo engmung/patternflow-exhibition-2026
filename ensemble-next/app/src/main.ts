@@ -1,0 +1,647 @@
+import './theme.css'
+import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,unbase,safeAsset} from './archive'
+import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from './project'
+import {Control} from './control'
+import {createVisual,mountVisual,validateVisual,presets} from './visual'
+import {mountAI} from './ai'
+import {mountSound} from './sound'
+import * as local from './storage'
+
+const W=window as any,$=(id:string):any=>document.getElementById(id)
+const el=(tag:string,cls='',text=''):any=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+const row=(...items:any[])=>{const r=el('div','row');r.append(...items);return r}
+const note=(s:string)=>el('p','muted',s)
+const msg=(err:any)=>err?.message||String(err)
+let timer=0
+function notify(s:string){
+ clearTimeout(timer);$('notice').textContent=s;$('notice').hidden=false
+ timer=window.setTimeout(()=>$('notice').hidden=true,4700)
+}
+function attempt(fn:any){
+ try{const r=fn();if(r?.catch)r.catch(e=>notify(msg(e)));return r}catch(e){notify(msg(e))}
+}
+const button=(label:string,fn:any,cls='')=>{const b=el('button',cls,label);b.type='button';b.onclick=()=>attempt(fn);return b}
+const field=(label:string,value:string)=>{const n=el('input');n.value=value;n.setAttribute('aria-label',label);n.placeholder=label;return n}
+const label=(s:string,input:any)=>{const l=el('label','field',s);l.append(input);return l}
+const pad=(n:number)=>String(n).padStart(2,'0')
+function select(title:string,pairs:string[][],value:string,change?:(v:string)=>void){
+ const s=el('select');s.setAttribute('aria-label',title)
+ for(const [v,l] of pairs)s.add(new Option(l,v))
+ s.value=value;s.onchange=()=>attempt(()=>change?.(s.value));return s
+}
+const range=(title:string,min:number,max:number,value:number,fn:(v:number)=>void,step=1)=>{
+ const b=field(title,'');b.type='range';b.min=min;b.max=max;b.step=step;b.value=value;b.oninput=()=>fn(+b.value);return b
+}
+const page=$('page'),dialog=$('dialog'),body=$('body'),rig=$('rig')
+function modal(title:string,...content:any[]){
+ $('dtitle').textContent=title;body.replaceChildren(...content)
+ if(!dialog.open)dialog.showModal()
+}
+function close(){dialog.close();ctrl.learn=null}
+$('dismiss').onclick=close;dialog.onclose=()=>{ctrl.learn=null}
+function download(name:string,data:any){
+ const a=el('a'),url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}))
+ a.href=url;a.download=name.replace(/[\\/:*?"<>|]/g,'_');document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)
+}
+let job=false
+async function busy(title:string,fn:any){
+ if(job)return
+ job=true;$('wait').hidden=false;$('task').textContent=title
+ try{await new Promise(ok=>setTimeout(ok,25));await fn()}catch(e){notify(msg(e))}
+ finally{job=false;$('wait').hidden=true}
+}
+let current='home',lastCreate='visual',lastPanel='panels',lastNode='nodes'
+let p:any=blank(),localId='',rev=0,dirty=false,untitled=true,statusText='Save',saveTimer=0
+let past:any[]=[],future:any[]=[],snapshot=copy(p),lastEdit=-Infinity
+let generation=0,cleanup:any,update:any,screen:any,win:Window,screenRaf=0
+let playingScene=0,locked=false
+let port:MessagePort,ready=false
+const send=(data:any)=>port?.postMessage(data)
+const player=new W.PFTransport({
+ onBeat:(index,beat,offset)=>ctrl.beat(index,beat,offset),
+ onState:()=>{if(player.busy||player.playing)playingScene=player.idx;transport()},
+ onError:e=>notify(msg(e))
+})
+const ctrl=new Control(player,send,notify);ctrl.reset(p)
+const isLive=()=>player.playing||player.busy||ctrl.external
+function stop(){
+ if(ctrl.external)notify('External sync stopped. Stop the DAW separately.')
+ ctrl.external=false;ctrl.resetTime();player.stop();transport()
+}
+function play(i=playingScene){
+ if(untitled){notify('Open a project or choose a performance on Home.');return}
+ if(ctrl.external){notify('Live MIDI is active. Switch to Internal in Perform.');return}
+ if(player.busy)return
+ if(player.playing)player.select(i)
+ else{playingScene=i;player.play(p.sound,i)}
+ transport()
+}
+let writeQueue=Promise.resolve()
+function persist(explicit=false){
+ if(untitled)return Promise.resolve()
+ clearTimeout(saveTimer)
+ localId||=id()
+ const key=localId,v=rev,data=copy(p)
+ data.sound.knobs=ctrl.k.slice()
+ statusText='Saving…';transport()
+ const task=async()=>{
+  try{
+   const snap=await encode(data)
+   await local.store(key,snap,explicit)
+   if(key===localId&&v===rev){
+    dirty=false;statusText=explicit?'Saved ✓':'Draft ✓';transport()
+    if(current==='home')recent()
+   }
+   if(explicit)notify('Checkpoint saved in this browser. Export a file to move it.')
+  }catch(e){
+   if(key===localId){dirty=true;statusText='Export now';transport()}
+   notify('Local save failed. Export a file. '+msg(e))
+  }
+ }
+ return writeQueue=writeQueue.then(task,task)
+}
+function changed(restart=false,forceStep=false){
+ untitled=false
+ if(restart){stop();playingScene=Math.min(playingScene,p.sound.scenes.length-1)}
+ p.bindings=p.bindings.filter(b=>!b.target.startsWith('track:')||p.sound.tracks.some(t=>'track:'+t.id===b.target))
+ const t=performance.now()
+ if(forceStep||t-lastEdit>340){past.push(snapshot);if(past.length>40)past.shift()}
+ snapshot=copy(p);lastEdit=t;future=[];rev++;dirty=true;statusText='Save •'
+ clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>persist(),1550);transport()
+}
+function historyStep(back:boolean){
+ const from=back?past:future,to=back?future:past
+ if(!from.length){notify(back?'Nothing to undo.':'Nothing to redo.');return}
+ to.push(copy(p));stop();p=from.pop();snapshot=copy(p);ctrl.reset(p);playingScene=0;graphStaged=false
+ rev++;statusText='Save •';dirty=true;lastEdit=-Infinity;clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>persist(),1000)
+ go(current);refreshScreen()
+}
+async function replaceProject(raw:any,key='',text='Save',target='perform'){
+ const candidate=cleanProject(raw)
+ if(dirty){await persist();if(dirty)throw Error('Export your current work first. Local storage could not save it.')}
+ stop();resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
+ p=candidate;ctrl.reset(p);playingScene=0;dirty=false;untitled=false;localId=key;rev++;lastEdit=-Infinity;statusText=text
+ if(win&&!win.closed){screen?.destroy();win.close();screen=null}
+ graphStaged=false
+ go(target)
+}
+function apply(partial:any){
+ const next={...p,...partial}
+ if(partial.sound&&!partial.bindings)next.bindings=p.bindings.filter(b=>!b.target.startsWith('track:')||partial.sound.tracks.some(t=>'track:'+t.id===b.target))
+ if(partial.visual&&partial.visual.glsl!==p.visual.glsl){
+  next.gallery=[p.visual,...(partial.gallery??p.gallery).filter(v=>v.glsl!==p.visual.glsl&&v.glsl!==partial.visual.glsl)].slice(0,40)
+  next.cover=undefined
+ }
+ const result=cleanProject(next)
+ stop();p=result;ctrl.reset(p);playingScene=0;changed(false,true)
+ const before=current
+ queueMicrotask(()=>{if(current===before)go(current==='ai'?'perform':current);refreshScreen()});return true
+}
+function transport(){
+ $('project').textContent=(untitled?'Project':p.name)+' ▾';$('save').textContent=statusText;$('save').disabled=untitled
+ $('share').disabled=untitled
+ $('play').textContent=player.busy?'Loading…':player.playing?'Playing':ctrl.external?'Live MIDI':'▶ Play'
+ $('play').disabled=untitled||isLive();$('stop').disabled=!isLive()
+ $('now').textContent=untitled?'Choose a project':p.sound.scenes[ctrl.external?ctrl.extIdx:playingScene]?.name||p.name
+ $('mono').textContent=p.sound.mix.mono?'Mono':'Stereo'
+ $('level').value=p.sound.mix.master;$('db').textContent=p.sound.mix.master+' dB'
+ $('level').disabled=$('mono').disabled=untitled
+ $('route').textContent=ctrl.panel?'Input · #'+ctrl.panel.id:'Local only'
+ $('clock').textContent=p.sound.bpm+' BPM'
+ document.title=(untitled?'':p.name+' · ')+'Ensemble'
+}
+$('play').onclick=()=>play();$('stop').onclick=stop
+$('save').onclick=()=>persist(true)
+$('level').oninput=()=>{p.sound.mix.master=+$('level').value;player.apply();changed()}
+$('mono').onclick=()=>{p.sound.mix.mono=!p.sound.mix.mono;player.apply();changed()}
+let graphStaged=false,capturePending=false
+rig.onload=()=>{
+ const pair=new MessageChannel();port=pair.port1;ready=true
+ port.onmessage=({data:m})=>{
+  if(m.type==='status'){ctrl.report(m);deviceInfo()}
+  if(m.type==='stop')stop()
+  if(m.type==='cc')ctrl.midi(m.ch,m.cc,m.v)
+  if(m.type==='page'&&!rig.hidden&&rigPages.has(m.page)&&current!==m.page)go(m.page,true)
+  if(m.type==='error')notify(m.message)
+  if(m.type==='staged')notify('Ready for review · '+m.what)
+  if(m.type==='graph'&&graphStaged&&!untitled){
+    attempt(()=>{const g=graphData(m.graph);if(JSON.stringify(g)!==JSON.stringify(p.graph)){p.graph=g;changed()}})
+  }
+  if(m.type==='capture'&&capturePending){
+    capturePending=false
+    attempt(()=>{
+     const files=new Map(p.files.map(f=>[f.name,f]));for(const f of m.files||[])files.set(f.name,f)
+     const candidate=cleanProject({...p,graph:m.graph||p.graph,files:[...files.values()],layout:m.layout,scenes:m.scenes})
+     modal('Capture panel setup',note('Copy the current hub graph, device layout, scenes and available pattern files into this project. Hardware settings stay on your computer.'),
+       note((m.layout?.panels?.length||0)+' roles · '+(m.scenes?.length||0)+' scenes · '+candidate.files.length+' files'),
+       button('Capture in project',()=>{close();p=candidate;ctrl.project=p;changed(false,true);go(current)},'mint'))
+    })
+  }
+ }
+ rig.contentWindow.postMessage({type:'pf-connect'},'*',[pair.port2])
+ if(!rig.hidden)send({type:'page',page:current})
+}
+function deviceInfo(){
+ const s=ctrl.state,live=s.panels.filter(x=>x.on&&!x.screen)
+ const title=!s.connected?'Offline':(s.mode==='demo'?'Demo':s.mode==='usb'?'USB':'Wi-Fi')+' · '+live.length+(live.length===1?' panel':' panels')
+ $('status').textContent=title;$('status').dataset.live=String(s.connected&&s.mode!=='demo')
+ $('route').textContent=ctrl.panel?'Input · #'+ctrl.panel.id:'Local only'
+ if($('devtitle')){
+  $('devtitle').textContent=title
+  $('devnote').textContent=s.mode==='demo'?'Try the simulated panels or connect a hub.':'Hub MIDI · '+(s.midi?.sent??'—')+' sent · '+(s.midi?.queued??'—')+' queued'
+  const bars=$('devbars')
+  if(bars.childElementCount!==live.length)bars.replaceChildren(...live.map(()=>el('i')))
+  live.forEach((x,i)=>{bars.children[i].style.setProperty('--k',((x.k?.[0]||0)*.068+18)+'%')})
+ }
+}
+function inputDialog(){
+ const s=ctrl.state,panels=s.panels.filter(x=>!x.screen&&x.on)
+ const line=el('div','stack')
+ for(const q of panels)line.append(button('#'+pad(q.id)+'  '+(q.n||'Panel')+'   ·   '+(q.pn||'Ready'),()=>{ctrl.bind(q.uid);deviceInfo();close()}))
+ modal('Macro input',note('One panel can control this performance. On-screen turns also go back to that panel. '+(s.k4?'K4 selects patterns and stays local.':'')),
+ button('Local only',()=>{ctrl.bind('');deviceInfo();close()},'mint'),line,button('Open Panels',()=>{close();go('panels')}))
+}
+$('route').onclick=inputDialog
+
+async function openBytes(bytes:Uint8Array){
+ const raw=await decode(unpack(bytes));await replaceProject(raw)
+}
+const example=(name:string)=>busy('Opening '+name+'…',async()=>{
+ const bytes=W.__KITS?.[name]?unbase(W.__KITS[name]):await loadURL(new URL('./examples/'+name+'.pfensemble',location.href))
+ await openBytes(bytes)
+})
+async function loadURL(url:URL){
+ const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(90000)})
+ assert(r.ok&&+r.headers.get('Content-Length')<=MAX,'Could not read this project. Download the file and use Open.')
+ const reader=r.body.getReader(),parts=[]
+ let length=0
+ while(true){const {done,value}=await reader.read();if(done)break
+  length+=value.length;if(length>MAX){reader.cancel();throw Error('Project is too large.')}parts.push(value)}
+ const out=new Uint8Array(length);let off=0;for(const v of parts){out.set(v,off);off+=v.length}return out
+}
+function urlFor(text:string){
+ const u=new URL(text)
+ assert(u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&!/^(?:localhost|[\d.]+|\[.*\])$|\.(?:local|localhost)$/i.test(u.hostname),'Use a public HTTPS download URL without query parameters.')
+ return u
+}
+function share(){
+ const url=field('Public .pfensemble file URL',''),out=field('Open link','')
+ out.readOnly=true;out.hidden=true
+ const link=button('Create open link',async()=>{
+  let asset:URL
+  try{asset=urlFor(url.value)}catch{out.hidden=false;out.value='Enter a direct public HTTPS file address.';return}
+  const app=new URL('./',location.href)
+  app.hash='open='+encodeURIComponent(asset.href);out.hidden=false;out.value=app.href;out.select()
+  try{await navigator.clipboard.writeText(app.href)}catch{out.focus();out.select()}
+ })
+ const hosted=location.protocol==='https:'&&!['localhost','127.0.0.1'].includes(location.hostname)
+ modal('Share '+p.name,note('The portable file includes sound, visuals, mappings and attached panel assets. Your device assignments stay here.'),
+  button('Export .pfensemble ↓',exportProject,'mint'),el('hr'),...(hosted?[el('h3','','Link to your hosted file'),
+  note('Upload the file to a public HTTPS host that allows cross-origin downloads, then paste the direct address here. No upload is made by Ensemble.'),url,link,out]:
+  [el('h3','','Portable edition'),note('Send the exported file. In Ensemble, choose Open file or drop the file on Home. Open links and app installation require an HTTPS deployment.')]))
+}
+$('share').onclick=share
+function exportProject(){
+ close();return busy('Collecting project files…',async()=>{
+  const data=copy(p);data.sound.knobs=ctrl.k.slice()
+  const bytes=pack(await encode(cleanProject(data)))
+  download(p.name+'.pfensemble',bytes);notify('Exported '+p.name+' · '+(bytes.length/1048576).toFixed(1)+' MB')
+ })
+}
+async function openFiles(files:File[]){
+ if(!files.length)return
+ close()
+ await busy('Reading files…',async()=>{
+  assert(files.reduce((t,f)=>t+f.size,0)<=MAX,'Selected files exceed 320 MiB.')
+  const f=files[0],ext=f.name.split('.').pop().toLowerCase()
+  if(files.length===1&&ext==='pfensemble')return openBytes(new Uint8Array(await f.arrayBuffer()))
+  if(files.length===1&&ext==='pfsound'){const sound=await W.PFLibrary.importPack(f);apply({name:sound.name,sound,bindings:defaultBindings()});go('sound');return}
+  if(files.length===1&&ext==='glsl'){
+   const glsl=await f.text();apply({visual:{name:f.name.slice(0,-5),glsl,kind:glsl.includes('mainState')?'panel':'shader',labels:['K1','K2','K3','K4']}});go('visual');return
+  }
+  if(files.length===1&&ext==='json'){
+   const data=JSON.parse(await f.text())
+   if(Array.isArray(data.nodes)&&Array.isArray(data.links)){apply({graph:graphData(data)});graphStaged=false;go('nodes');return}
+   if(data.patternflowScreenDeck&&Array.isArray(data.slots)){
+    const visuals=data.slots.flatMap(s=>{
+     const x=s?.pic;if(!x?.glsl&&!x?.frag)return []
+     try{return [validateVisual({kind:x.glsl?'panel':'shader',glsl:x.glsl||x.frag,name:x.name||s.label||'Picture',labels:x.labels||['K1','K2','K3','K4']})]}catch{return []}
+    })
+    assert(visuals.length,'No compatible GLSL pictures. Script-based pictures stay in the original console.')
+    apply({visual:visuals[0],gallery:visuals});go('visual');notify(visuals.length+' GLSL pictures imported. Scripts were skipped.');return
+   }
+  }
+  const map=new Map(p.files.map(f=>[f.name,f]))
+  for(const file of files){
+   assert(safeAsset(file.name),'Choose a project, compatible pattern, sound pack, show, Nodes JSON or GLSL file.')
+   map.set(file.name,{name:file.name,bytes:new Uint8Array(await file.arrayBuffer())})
+  }
+  apply({files:[...map.values()]});go('assets')
+ })
+}
+function chooseFiles(){close();$('pick').click()}
+$('pick').onchange=()=>{openFiles(Array.from($('pick').files));$('pick').value=''}
+window.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()})
+window.addEventListener('drop',e=>{
+ if(e.defaultPrevented||!e.dataTransfer.files.length||current==='sound'&&e.target instanceof HTMLElement&&e.target.closest('.snd'))return
+ e.preventDefault();openFiles(Array.from(e.dataTransfer.files))
+})
+function details(duplicate=false){
+ const name=field('Name',p.name+(duplicate?' · Remix':'')),author=field('Creator',duplicate?'':p.author),desc=field('Description',p.description),license=field('License',p.license)
+ modal(duplicate?'Remix a copy':'Project details',label('Name',name),label('Creator',author),label('Description',desc),label('License',license),note(p.source||'The project file includes attribution.'),
+ button(duplicate?'Save as new project':'Update',async()=>{
+  const data=cleanProject({...p,name:name.value,author:author.value,license:license.value,description:desc.value,source:duplicate?[p.name,p.author,p.license,p.source].filter(Boolean).join(' · '):p.source})
+  if(duplicate){await replaceProject(data,'','Save',current);await persist(true)}
+  else{Object.assign(p,{name:data.name,description:data.description,license:data.license,author:data.author});changed(false,true);go(current)}
+  close()
+ },'mint'))
+}
+function newDoc(){
+ const name=field('Project name','Untitled')
+ modal('Create a project',label('Project name',name),note('Start with four empty tracks and a live visual. You can also open an example and choose Remix.'),
+ button('Create project',async()=>{const doc=blank();doc.name=name.value||'Untitled';await replaceProject(doc,'','Save','visual');close();changed()},'mint'))
+ name.select()
+}
+async function versions(){
+ const r=(await local.list()).find(x=>x.id===localId)
+ const list=el('div','stack')
+ r?.history.forEach((h,i)=>list.append(button(h.head.name+'  ·  '+new Date(h.time).toLocaleString(),async()=>{
+  const {project}=await local.restore(localId,i);await replaceProject(project,'','Save');close();notify('Opened a copy. The original is unchanged.')
+ })))
+ modal('Checkpoints',note('Save keeps the latest ten checkpoints. Restoring opens an independent copy.'),list.childElementCount?list:note('Save a checkpoint first.'))
+}
+function projectMenu(){
+ const box=el('div','commands')
+ const cmds:any[]=[['New project',newDoc],['Open…',chooseFiles],['Project details',()=>details()],['Save checkpoint',()=>{close();persist(true)}],['Remix / Save as…',()=>details(true)],['Checkpoints',versions],['Undo',()=>{close();historyStep(true)}],['Redo',()=>{close();historyStep(false)}],['Export project',exportProject],['Share',share]]
+ cmds.forEach(([text,fn],i)=>{const b=button(text,fn);b.disabled=untitled&&i>1||i===6&&!past.length||i===7&&!future.length;box.append(b)})
+ modal(untitled?'Project':p.name,box,note('Ctrl+S saves here. Ctrl+Shift+S exports a portable file. Ctrl+O opens a file. X stops playback.'))
+}
+$('project').onclick=projectMenu
+async function recent(){
+ const list=$('recents');if(!list)return
+ try{
+  const items=await local.list()
+  if(!items.length){list.replaceChildren(note('Save a checkpoint and your projects will appear here.'));return}
+  list.replaceChildren(...items.map(r=>{
+   const b=button(r.name,async()=>{const x=await local.restore(r.id);await replaceProject(x.project,r.id,r.dirty?'Draft ✓':'Saved ✓')},'recent')
+   b.append(el('small','',new Date(r.time).toLocaleString()+(r.dirty?' · Recovery draft':'')))
+   return row(b,button('×',()=>modal('Remove local copy?',note(r.name+' and its local checkpoints will be removed. Exported files are unaffected.'),
+    button('Remove from this browser',async()=>{await local.remove(r.id);if(r.id===localId){localId='';statusText='Save';transport()}close();recent()},'danger')),'quiet'))
+  }))
+ }catch{list.replaceChildren(note('Browser storage unavailable. Open and export files to keep your work.'))}
+}
+function home(){
+ page.innerHTML=`<div class="home">
+ <div class="homeline"><div><small class="eyebrow">PATTERNFLOW  /  WORKSPACE</small><h1>Home</h1></div>
+ <div class="row" id="starts"></div></div>
+ <div class="homegrid">
+ <div><div class="sectionhead"><h2>Performances</h2><span>Open a playable example</span></div>
+ <div class="gallery">
+ <button class="art winter"><img alt="" src="./art/winter.webp"><div class="over"><small>01   /   WINTER SWING</small><h2>Christmas Eve</h2><span>120 BPM   ·   8 scenes   ·   11 tracks</span></div><i>↗</i></button>
+ <button class="art rain"><img alt="" src="./art/rain.webp"><div class="over"><small>02   /   ELECTRONIC</small><h2>After Rain</h2><span>96 BPM   ·   4 scenes   ·   7 tracks</span></div><i>↗</i></button>
+ </div>
+ <div class="sectionhead"><h2>Your projects</h2><span>On this device</span></div>
+ <div id="recents" class="card"></div>
+ </div>
+ <aside><div class="sectionhead"><h2>Connections</h2></div>
+ <div class="card stack"><div class="tag">PANEL HUB</div><h2 id="devtitle">Starting…</h2><div id="devbars"></div><div id="devnote"></div>
+ <div class="row"><button data-page="panels" class="outline">Open Panels →</button><button data-page="midi">MIDI monitor</button></div></div>
+ <div class="card poster"><img src="./art/weave.webp" alt=""><div class="tag">CREATOR TOOLS</div><h2>Build with AI</h2><p>Turn an idea into playable visuals and loops using your favorite AI.</p><button data-page="ai">Start creating ↗</button></div>
+ </aside></div></div>`
+ $('starts').append(button('Open file…',chooseFiles),button('+ New project',newDoc,'mint'))
+ if(!untitled)$('starts').prepend(button('Continue  →',()=>go('perform')))
+ page.querySelector('.winter').onclick=()=>example('Christmas Eve')
+ page.querySelector('.rain').onclick=()=>example('After Rain')
+ deviceInfo();recent()
+}
+
+function targets():string[][]{
+ return [...p.visual.labels.map((name,i)=>['v'+(i+1),'Visual · '+name]),
+ ...[1,2,3,4].map(i=>['a'+i,'Sound · Macro '+i]),...['room','echo','tone','drive'].map(n=>[n,'FX · '+n]),
+ ...p.sound.tracks.map(t=>['track:'+t.id,'Gain · '+t.name])]
+}
+function learn(target:string,manual=false){
+ const old=p.bindings.find(b=>b.target===target)
+ const labelText=targets().find(x=>x[0]===target)?.[1]
+ if(!labelText)return
+ const k=el('div','row'),src=field('Knob or CC',old?.source||'k1')
+ const min=field('Start',String(Math.round(100*(old?.min??0)))),max=field('End',String(Math.round(100*(old?.max??1)))),smooth=field('Smooth',String(old?.smooth??60))
+ const message=note('Turn a panel knob, send a CC to the hub, or choose K1–K4. You can also enter cc:1:21.')
+ ctrl.learn=(source:string)=>{src.value=source;message.textContent='Detected '+source+'. Choose Connect to use it.';ctrl.learn=null}
+ for(let i=1;i<=4;i++)k.append(button('K'+i,()=>{src.value='k'+i;ctrl.learn=null}))
+ function connect(){
+  const b={source:src.value.trim().toLowerCase(),target,min:+min.value/100,max:+max.value/100,smooth:+smooth.value,id:old?.id||id()}
+  try{
+   p.bindings=cleanBindings([...p.bindings.filter(x=>x.target!==target),b],p.sound)
+   changed(false,true);close();if(current==='links')go(current);notify('Connected '+b.source+' to '+labelText)
+  }catch(e){message.textContent=msg(e)}
+ }
+ modal(labelText,message,k,label('Source',src),row(label('Start %',min),label('End %',max),label('Smooth ms',smooth)),
+ row(button('Connect',connect,'mint'),button('Reverse',()=>{const x=min.value;min.value=max.value;max.value=x}),...(old?[button('Disconnect',()=>{p.bindings=p.bindings.filter(b=>b.target!==target);player.apply();changed(false,true);close();if(current==='links')go(current)})]:[])))
+ if(manual)ctrl.learn=null
+}
+function mappings(){
+ const wrap=el('div','mapping')
+ const opts=targets(),dest=select('Destination',opts,opts[0][0])
+ wrap.append(el('h1','','Connections'),note('These routes run on this computer. Use Hub graph to program panel-to-panel and MIDI behavior on the hub.'),
+ row(dest,button('Learn',()=>learn(dest.value),'mint'),button('Restore four macros',()=>{p.bindings=defaultBindings();player.apply();changed(false,true);go('links')})))
+ const group=el('div','maprows'),live=[]
+ for(const b of p.bindings){
+  const input=el('strong','',b.source.toUpperCase().replaceAll(':',' · ')),value=el('meter')
+  const r=el('div','wire')
+  r.append(input,value,el('span','mono',Math.round(b.min*100)+' → '+Math.round(b.max*100)+'%  ·  '+b.smooth+' ms'),
+  el('strong','',opts.find(x=>x[0]===b.target)?.[1]),button('Edit',()=>learn(b.target,true)),button('Learn',()=>learn(b.target)))
+  live.push([value,b]);group.append(r)
+ }
+ wrap.append(group);page.append(wrap)
+ update=()=>{for(const [meter,b] of live)meter.value=ctrl.smooth.get(b.target)??0}
+}
+function assets(){
+ const wrap=el('div','mapping')
+ wrap.append(el('h1','','Project assets'),note('Attach .pfm and .json pairs, .pfs shows, a GLSL deck or a sound pack. Review files before sending them to any panel.'),
+  row(button('Add files',chooseFiles,'mint'),button('Export sound pack',()=>W.PFLibrary.exportPack(p.sound)),button('Capture hub setup',capture)))
+ const items=el('div','stack card')
+ items.append(el('h2','','Panel files'))
+ const stage=(files:any[])=>{send({type:'assets',files});go('patterns')}
+ if(!p.files.length)items.append(note('No panel files attached.'))
+ for(const f of p.files){
+  const a=el('span','spacer',f.name)
+  items.append(row(a,note((f.bytes.length/1024).toFixed(1)+' KB'),button('Download',()=>download(f.name,f.bytes)),
+   button('Detach',()=>{p.files=p.files.filter(x=>x!==f);changed(false,true);go(current)})))
+ }
+ if(p.files.length){
+  const actions=row()
+  if(p.files.some(f=>f.name==='noel_portrait.pfm'))actions.append(button('Review tree · Right',()=>stage(p.files.filter(f=>f.name.startsWith('noel_portrait.'))),'mint'),
+   button('Review tree · Left',()=>stage(p.files.filter(f=>f.name.startsWith('noel_flip.')))))
+  actions.append(button('Review all in Patterns →',()=>stage(p.files)));items.append(actions)
+ }
+ wrap.append(items)
+ const layout=el('div','card stack')
+ layout.append(el('h2','','Hardware snapshot'),note((p.layout?.panels?.length||0)+' roles · '+p.scenes.length+' scenes · '+p.graph.nodes.length+' hub nodes'))
+ if(p.layout)layout.append(button('Review role assignments',stageRig))
+ layout.append(button('Review hub graph',()=>{graphStaged=false;go('nodes')}));wrap.append(layout)
+ if(p.gallery?.length){
+  const g=el('div','card stack');g.append(el('h2','','Visuals'))
+  for(const v of p.gallery)g.append(button(v.name,()=>{apply({visual:v});go('visual')}))
+  wrap.append(g)
+ }
+ page.append(wrap)
+}
+function capture(){
+ if(!ready)return notify('Waiting for the console.')
+ capturePending=true;send({type:'capture'})
+}
+function stageRig(){if(!p.layout)return;go('panels');send({type:'stage',layout:p.layout,scenes:p.scenes})}
+function refreshScreen(){
+ if(!win||win.closed)return
+ screen?.destroy();screen=null
+ try{screen=createVisual(win.document.body,p.visual)}catch(e){notify(msg(e))}
+}
+function openScreen(){
+ if(win&&!win.closed){win.focus();return}
+ win=window.open('','_blank','popup,width=1280,height=720')
+ if(!win){notify('Allow pop-ups for the audience window.');return}
+ const d=win.document;d.title='Ensemble · Screen';d.body.style.cssText='margin:0;background:black;color:white;width:100vw;height:100vh;overflow:hidden;cursor:none'
+ win.addEventListener('keydown',e=>{
+  if(e.repeat)return
+  switch(e.key.toLowerCase()){
+   case 'f':if(d.fullscreenElement)d.exitFullscreen();else d.documentElement.requestFullscreen();break
+   case 'v':if(p.voyage.length)ctrl.cue();break
+   case 't':toggleLink();break
+   case 'x':stop()
+  }
+ })
+ refreshScreen();const thisWindow=win
+ const render=()=>{
+  if(!win||win.closed||thisWindow!==win)return
+  const now=performance.now()
+  if(document.hidden)ctrl.tick(now)
+  try{screen?.frame(now,ctrl.visual,ctrl.pulses(now))}catch(e){notify(msg(e));screen?.destroy();screen=null}
+  screenRaf=win.requestAnimationFrame(render)
+ }
+ render();notify('Screen open · F full screen · V journey · T scene link · X stop')
+}
+function toggleLink(){p.sceneLink=!p.sceneLink;ctrl.take();changed(false,true)}
+function perform(){
+ page.innerHTML=`<div class="concert">
+ <section class="stagecol">
+ <div class="row stagehead"><h2 id="concertTitle"></h2><div class="spacer"></div><button id="lock">Lock</button><button id="external">Screen ↗</button></div>
+ <div id="preview"></div><div class="row" id="cues"></div>
+ <div id="dials"></div>
+ </section>
+ <aside class="card setlist">
+ <div class="row"><div class="tag">PERFORMANCE</div><div class="spacer"></div><button id="remix">Remix</button></div>
+ <h2 id="songTitle"></h2><div id="songdesc" class="muted"></div>
+ <div class="row" id="mode"></div><div class="row"><h3>Scenes</h3><span id="transportBeat" class="mono"></span></div>
+ <div id="songs"></div><div id="performBottom"></div>
+ </aside></div>`
+ $('concertTitle').textContent=p.visual.name;$('songTitle').textContent=p.name
+ $('songdesc').textContent=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
+ $('remix').onclick=()=>details(true)
+ $('external').onclick=openScreen
+ $('lock').onclick=()=>{locked=!locked;document.body.classList.toggle('locked',locked);$('lock').textContent=locked?'Unlock':'Lock'}
+ const follow=select('Scene follow',[['wander','Wander'],['cycle','In order'],['shuffle','Shuffle'],['hold','Hold']],p.sound.follow,v=>{p.sound.follow=v;changed();if(player.playing)player.plan()})
+ const ext=select('Audio source',[['internal','Internal'],['live','Live MIDI']],ctrl.external?'live':'internal',v=>{stop();ctrl.external=v==='live';if(ctrl.external)notify('Listening for hub CH 16 · CC 85, values 32–63.');transport()})
+ $('mode').append(ext,follow)
+ const rows=p.sound.scenes.map((s,i)=>{
+  const b=button('',()=>play(i),'cue')
+  b.append(el('small','',pad(i+1)),el('strong','',s.name),el('small','',s.bars+' bars'))
+  $('songs').append(b);return b
+ })
+ const voyage=button('✦ Star Voyage',()=>ctrl.cue(),'gold')
+ if(p.voyage.length)$('cues').append(voyage)
+ const link=button('Scene link',toggleLink)
+ $('cues').append(link,button('Recall',()=>ctrl.glide(p.sound.knobs)),button('Capture',()=>{p.sound.looks[playingScene]=ctrl.k.slice();changed(false,true);notify('Macros captured for '+p.sound.scenes[playingScene].name)}),el('div','spacer'),button('Connections',()=>go('links')))
+ $('performBottom').append(button('Choose panel',inputDialog),button('Assets  ↗',()=>go('assets')))
+ const dials=p.visual.labels.map((title,i)=>{
+  const card=el('div','dial'),v=el('output'),wheel=el('div','ring'),knob=range(title,0,1000,ctrl.k[i]*1000,x=>ctrl.move(i,x/1000))
+  wheel.append(v);card.style.setProperty('--paint',['#8dffd0','#90bcff','#ffbba1','#ffdf8c'][i])
+  wheel.onpointerdown=e=>{wheel.setPointerCapture(e.pointerId);const k=ctrl.k[i],y=e.clientY;wheel.onpointermove=ev=>ctrl.move(i,k+(y-ev.clientY)/(ev.shiftKey?1000:170))}
+  wheel.onlostpointercapture=()=>wheel.onpointermove=null
+  wheel.ondblclick=()=>ctrl.move(i,p.sound.knobs[i])
+  card.append(row(el('small','mono','K'+(i+1)),el('b','',title)),wheel,knob)
+  $('dials').append(card);return {knob,wheel,v}
+ })
+ let view
+ try{view=createVisual($('preview'),p.visual)}catch(e){$('preview').append(note('Preview unavailable · '+msg(e)))}
+ let last=0
+ update=(now:number)=>{
+  if(view)try{view.frame(now,ctrl.visual,ctrl.pulses(now))}catch(e){notify(msg(e));view.destroy();view=null}
+  if(now-last<38)return;last=now
+  const active=ctrl.external?ctrl.extIdx:playingScene
+  $('transportBeat').textContent=ctrl.external?(now-ctrl.extAt<1500?'Sync':'Waiting'):player.playing?'Bar '+player.position.bar+' · '+(player.position.beat+1):'Ready'
+  ext.value=ctrl.external?'live':'internal'
+  link.setAttribute('aria-pressed',String(p.sceneLink));voyage.setAttribute('aria-pressed',String(!!ctrl.journey))
+  rows.forEach((b,i)=>{b.classList.toggle('active',i===active);b.classList.toggle('queued',player.next?.i===i);b.style.setProperty('--progress',((player.playing&&i===active?player.position.progress:0)*100)+'%')})
+  dials.forEach(({knob,wheel,v},i)=>{knob.value=ctrl.k[i]*1000;v.textContent=Math.round(ctrl.k[i]*100)+'%';wheel.style.setProperty('--angle',(ctrl.k[i]*270)+'deg')})
+ }
+ return ()=>view?.destroy()
+}
+
+const tabs:any={
+ panels:[['panels','Overview'],['stage','Map']],
+ nodes:[['nodes','Hub graph'],['links','Connections'],['midi','MIDI monitor']],
+ visual:[['visual','Visual'],['sound','Sound'],['patterns','Patterns'],['shows','Shows'],['assets','Assets'],['ai','Create with AI']],
+ setup:[['setup','Device setup'],['preferences','App & diagnostics']]
+}
+const rigPages=new Set(['panels','stage','nodes','midi','patterns','shows','setup'])
+function group(name:string){return Object.keys(tabs).find(k=>tabs[k].some(([v])=>v===name))||name}
+function pageAPI(){return {project:p,pack:p.sound,player,changed,apply,stop,play,playing:isLive,notify,learn,knobs:()=>ctrl.k.slice(),visualKnobs:()=>ctrl.visual.slice(),pulses:()=>ctrl.pulses()}}
+function go(name:string,fromRig=false){
+ if(locked)return notify('Unlock Perform to switch workspaces.')
+ if(!name)return
+ if(untitled&&['visual','sound','assets','perform','links','ai'].includes(name)){untitled=false;statusText='Save'}
+ generation++;cleanup?.();cleanup=null;update=null;page.replaceChildren();page.scrollTop=0
+ current=name
+ const top=group(name)
+ if(top==='visual')lastCreate=name;if(top==='panels')lastPanel=name;if(top==='nodes')lastNode=name
+ document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-pressed',String(b.getAttribute('data-page')===top)))
+ const nav=$('tabs')
+ nav.hidden=!tabs[top];nav.replaceChildren()
+ for(const [k,title] of tabs[top]||[]){
+  const b=button(title,()=>go(k));b.setAttribute('aria-pressed',String(k===name));nav.append(b)
+ }
+ if(['panels','nodes'].includes(top)){
+  nav.append(el('div','spacer'))
+  if(name==='nodes')nav.append(button('Capture graph',capture))
+  if(top==='panels')nav.append(button('Capture setup',capture))
+  if(p.layout&&top==='panels')nav.append(button('Review setup',stageRig))
+ }
+ const showRig=rigPages.has(name)
+ if(!rig.hidden&&!showRig)send({type:'page',page:'panels'})
+ rig.hidden=!showRig;page.hidden=showRig
+ page.className='pane pane-'+name
+ if(showRig){
+  if(!fromRig)send({type:'page',page:name})
+  if(name==='nodes'&&!graphStaged&&!untitled&&ready){
+   send({type:'graph',graph:p.graph})
+   graphStaged=true
+  }
+ }else{
+  try{
+   switch(name){
+    case 'home':home();break
+    case 'perform':cleanup=perform();break
+    case 'links':mappings();break
+    case 'sound':cleanup=mountSound(page,pageAPI());break
+    case 'visual':cleanup=mountVisual(page,pageAPI());break
+    case 'ai':cleanup=mountAI(page,pageAPI());break
+    case 'assets':assets();break
+    case 'preferences':preferences();break
+   }
+  }catch(e){page.replaceChildren(note(msg(e)),button('Back home',()=>go('home')))}
+ }
+ transport()
+}
+let install:any
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();install=e})
+function preferences(){
+ const wrap=el('div','mapping')
+ wrap.append(el('h1','','App & diagnostics'),note('Patternflow Ensemble 0.1 · '+(location.protocol==='file:'?'Portable edition':'Web edition')))
+ if(install)wrap.append(button('Install Ensemble',async()=>{await install.prompt();install=null}))
+ const check=el('a','outline','Open Soundcheck ↗');check.href='./Soundcheck.html';check.target='_blank';check.rel='noopener'
+ wrap.append(check,note('Soundcheck uses offline audio rendering. It does not change the system volume.'))
+ const schema=el('a','outline','AI response schema ↗'),sample=el('a','outline','Example response ↗')
+ schema.href='./authoring/ai.schema.json';sample.href='./authoring/example.json'
+ for(const a of [schema,sample]){a.target='_blank';a.rel='noopener'}
+ wrap.append(row(schema,sample))
+ const info=note('Checking local storage…');wrap.append(info)
+ local.space().then(s=>info.textContent=s||'Export a file to back up your work.').catch(()=>info.textContent='Local storage is not available.')
+ wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Star Voyage   ·   T  Scene link   ·   F  Full screen in the audience window'))
+ wrap.append(el('h2','','On this computer'),note('Demo starts with virtual panels. Choose USB or Wi-Fi under Panels to connect your equipment, then use Local only in the footer to select a panel input.'))
+ const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
+ wrap.append(hint);page.append(wrap)
+ if(location.protocol!=='file:')caches.keys().then(keys=>hint.textContent=keys.some(x=>x.startsWith('ensemble-'))?'Offline files cached. Reopen after closing the other Ensemble windows to apply updates.':'The offline cache has not finished downloading.').catch(()=>{})
+}
+document.addEventListener('click',e=>{
+ const target=(e.target as Element).closest?.('[data-page]') as HTMLElement
+ if(target){let n=target.dataset.page;if(target.parentElement===$('nav'))n=n==='visual'?lastCreate:n==='panels'?lastPanel:n==='nodes'?lastNode:n;go(n)}
+})
+window.addEventListener('keydown',e=>{
+ if(dialog.open||e.isComposing||e.repeat)return
+ const editing=(e.target as Element).closest?.('textarea,input:not([type=range]),select,[contenteditable=true]')
+ const key=e.key.toLowerCase()
+ if(e.ctrlKey||e.metaKey){
+  if(key==='s'){e.preventDefault();if(!untitled)e.shiftKey?exportProject():persist(true)}
+  if(locked)return
+  if(key==='o'){e.preventDefault();chooseFiles()}
+  if(!editing&&['z','y'].includes(key)){e.preventDefault();historyStep(key==='z'&&!e.shiftKey)}
+ }else if(!editing&&!e.altKey){
+  if(key==='x')stop()
+  if(current==='perform'&&key==='v'&&p.voyage.length)ctrl.cue()
+  if(current==='perform'&&key==='t')toggleLink()
+ }
+})
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}})
+setInterval(()=>{if(document.hidden&&(!win||win.closed)&&isLive())ctrl.tick(performance.now())},45)
+window.addEventListener('pagehide',()=>{stop();screen?.destroy();if(win&&!win.closed)win.close()})
+let lastMeter=-100,lastWatch=''
+function tick(now:number){
+ requestAnimationFrame(tick)
+ if(!document.hidden||!win||win.closed)ctrl.tick(now)
+ if(!document.hidden)update?.(now)
+ if(now-lastMeter<130)return
+ lastMeter=now
+ const watch=!!(ctrl.external||ctrl.learn||p.bindings.some(b=>b.source.startsWith('cc:')))
+ if(ready&&String(watch)!==lastWatch){send({type:'watch',on:watch});lastWatch=String(watch)}
+ $('signal').textContent=ctrl.monitor
+ $('meter').value=player.mixer?.meters().peak||0
+ if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
+}
+function openLink(){
+ const addr=new URLSearchParams(location.hash.slice(1)).get('open')
+ if(!addr)return
+ attempt(()=>{
+  const u=urlFor(addr)
+  modal('Open shared project',note('Load a project from '+u.hostname+' for a local preview. Your hardware stays disconnected.'),
+   button('Load preview',()=>{close();busy('Checking project…',async()=>openBytes(await loadURL(u)))},'mint'),
+   note('If the host blocks direct downloads, download the .pfensemble file and use Open.'),button('Open file…',chooseFiles))
+ })
+}
+go('home');rig.src='./rig/index.html#demo';requestAnimationFrame(tick)
+window.addEventListener('hashchange',openLink);openLink()
+if(W.launchQueue?.setConsumer)W.launchQueue.setConsumer(async({files})=>{if(files?.length)await openFiles([await files[0].getFile()])})
+if(import.meta.env.PROD&&'serviceWorker' in navigator&&location.protocol!=='file:'){
+ navigator.serviceWorker.register('./sw.js').catch(()=>notify('Offline setup unavailable. Keep a portable copy.'))
+}
+

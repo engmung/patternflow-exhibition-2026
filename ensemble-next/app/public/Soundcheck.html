@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
+<title>Ensemble · Offline soundcheck</title>
+<style>
+body{background:#0e1013;color:#edf2f3;font:15px/1.55 system-ui,sans-serif;max-width:1000px;margin:5vh auto;padding:0 4vw}
+h1{font-size:clamp(19px,2.6vw,30px);line-height:1.24;letter-spacing:-.02em}
+h1[data-state=pass],strong{color:#8dffd0}h1[data-state=error]{color:#f4a699}
+p{color:#b1bcc6}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font:13px/1.4 Consolas,monospace}
+td,th{border-bottom:1px solid #30363b;text-align:right;padding:10px 9px;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac3}small{color:#b1bcc6}
+</style>
+<body>
+<small>ENSEMBLE / AUDIO</small>
+<h1 aria-live="polite" id="state">QA RUNNING · Opening Christmas Eve</h1>
+<p>Offline rendering uses memory only. No sound is sent to an output device. Each row checks the first four seconds of a scene and the signal after playback stops.</p>
+<p id="summary"></p>
+<div class="scroll">
+<table>
+<thead><tr><th>Scene / check</th><th>Clips</th><th>Dry RMS</th><th>Mix RMS</th><th>Peak</th><th>Tail</th><th>L/R Δ</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+<p>Levels are dBFS. Peak is the largest absolute sample. Tail is measured four seconds after the fade. L/R Δ is the largest absolute difference between output channels.</p>
+<script src="./runtime/library.js"></script>
+<script src="./runtime/engine.js"></script>
+<script src="./runtime/mixer.js"></script>
+<script src="./runtime/synth.js"></script>
+<script>
+(async()=>{
+  'use strict';
+  const status=document.getElementById('state'), summary=document.getElementById('summary');
+  const requireTrue=(value,message)=>{if(!value)throw Error(message)};
+  const db=x=>x<=1e-9?'−∞':(20*Math.log10(x)).toFixed(2);
+  const script=path=>new Promise((resolve,reject)=>{
+    const tag=document.createElement('script');tag.src=path;tag.onload=resolve;
+    tag.onerror=()=>reject(Error('Missing '+path+'. Run this check in the built distribution.'));
+    document.head.append(tag);
+  });
+  async function readExample(){
+    if(!window.pfRead)await script('./read.js');
+    let bytes;
+    if(location.protocol==='file:'){
+      if(!window.__KITS)await script('./kits.js');
+      const encoded=window.__KITS?.['Christmas Eve'];
+      requireTrue(typeof encoded==='string','Christmas Eve is missing from kits.js');
+      const raw=atob(encoded.slice(encoded.indexOf(',')+1));
+      bytes=new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    }else{
+      const response=await fetch('./examples/Christmas%20Eve.pfensemble');
+      requireTrue(response.ok,'Example unavailable · HTTP '+response.status);
+      bytes=new Uint8Array(await response.arrayBuffer());
+    }
+    const project=await window.pfRead(bytes);
+    return PFLibrary.clean(project.sound);
+  }
+  function report(title,count,measure){
+    const row=document.createElement('tr');
+    const {dry,wet,peak,tail,diff}=measure;
+    for(const text of [title,String(count),db(dry),db(wet),db(peak),db(tail),diff.toExponential(1)]){
+      const td=document.createElement('td');td.textContent=text;row.append(td);
+    }
+    document.getElementById('rows').append(row);
+  }
+  const rate=48000,lead=.125,span=4,tail=4.25;
+  const create=()=>new OfflineAudioContext(4,Math.round((lead+span+tail)*rate),rate);
+  let decoded=0,renders=0,maxDrift=0,maxPeak=0,maxMonoDelta=0;
+  async function check(pack,index,custom=false){
+    const scene=pack.scenes[index],title=(index+1)+' · '+scene.name;
+    status.textContent='QA RUNNING · '+title;
+    const player=new PFTransport();
+    player.pack=pack;player.ctx=create();
+    const clips=await player.buffersFor(index);
+    const count=clips.filter(Boolean).length;
+    requireTrue(count===scene.clips.filter(c=>c&&c.chance!==0).length&&count>0,title+' decode count');
+    decoded+=count;
+    for(const c of clips)if(c){
+      const delta=Math.abs(c.buf.duration-c.bars*240/pack.bpm);
+      maxDrift=Math.max(maxDrift,delta);
+      requireTrue(delta<.1,title+' unexpected source duration');
+    }
+    async function render(name,settings={},knobs=pack.knobs,next=null){
+      const ctx=player.ctx;
+      const out=ctx.createGain(), split=ctx.createChannelSplitter(2), join=ctx.createChannelMerger(4);
+      out.connect(split);split.connect(join,0,0);split.connect(join,1,1);
+      const dry=ctx.createGain();dry.channelCountMode='explicit';dry.channelCount=1;dry.connect(join,0,2);
+      join.connect(ctx.destination);
+      const desk=player.mixer=new PFMixer(ctx,pack.tracks,pack.bpm,out);
+      const mix={...pack.mix,mono:true,...settings};
+      try{
+        desk.setMix(mix);desk.setKnobs(knobs);
+        const group=player.makeGroup(index,clips,lead);
+        for(const {g} of group.nodes)g.connect(dry);
+        player.fade(group,lead+span);
+        const pause=next?ctx.suspend(lead+span/2):null;
+        const rendering=ctx.startRendering();
+        if(pause){
+          await pause;desk.setKnobs(next);await ctx.resume();
+        }
+        const result=await rendering,left=result.getChannelData(0),right=result.getChannelData(1),ref=result.getChannelData(2);
+        const m={dry:0,wet:0,peak:0,tail:0,diff:0};
+        for(let j=lead*rate;j<left.length;j++){
+          const l=left[j],r=right[j],peak=Math.max(Math.abs(l),Math.abs(r));
+          m.peak=Math.max(m.peak,peak);m.diff=Math.max(m.diff,Math.abs(l-r));
+          if(j<(lead+span)*rate){m.dry+=ref[j]*ref[j];m.wet+=.5*(l*l+r*r);}
+          if(j>=(lead+span+4)*rate)m.tail=Math.max(m.tail,peak);
+        }
+        m.dry=Math.sqrt(m.dry/(rate*span));m.wet=Math.sqrt(m.wet/(rate*span));
+        renders++;report(name,count,m);
+        requireTrue(Object.values(m).every(Number.isFinite),name+' non-finite values');
+        requireTrue(m.dry>.0008&&m.wet>.0008,name+' silent render');
+        requireTrue(m.peak<=10**(-2.49/20),name+' output exceeded the sample ceiling');
+        requireTrue(m.tail<.001,name+' residual signal after fade');
+        if(mix.mono){
+          maxMonoDelta=Math.max(maxMonoDelta,m.diff);
+          requireTrue(m.diff<1e-6,name+' mono channels differ');
+        }else requireTrue(m.diff>1e-6,name+' stereo room missing');
+        maxPeak=Math.max(maxPeak,m.peak);
+        return m;
+      }finally{
+        desk.dispose();player.mixer=null;player.ctx=null;
+      }
+    }
+    const main=await render(title);
+    if(!custom&&index===0){
+      player.ctx=create();
+      const motion=await render('Macro sweep',{},[.15,.2,.18,.05],[1,1,1,1]);
+      requireTrue(Math.abs(motion.wet-main.wet)>.000001,'No macro response');
+      player.ctx=create();
+      await render('EQ + output stress',{room:1,echo:1,drive:1,tone:1,master:6,
+        tracks:pack.mix.tracks.map(t=>({...t,gain:6,send:1,high:3,mid:-2,low:2,cutoff:9500}))},[1,1,1,1]);
+    }
+    if(custom){player.ctx=create();await render('Synth · stereo',{mono:false,room:.85});}
+    player.buffers.clear();
+  }
+  try{
+    requireTrue(window.OfflineAudioContext&&window.PFMixer&&window.PFTransport&&window.PFLibrary&&window.PFVoices,
+      'Web Audio or local runtime unavailable');
+    const pack=await readExample();
+    requireTrue(pack.scenes.length===8&&pack.tracks.length===11,'Unexpected Christmas Eve dimensions');
+    requireTrue(pack.tracks.every(t=>t.role!=='neutral'),'Missing role assignments');
+    for(let i=0;i<pack.scenes.length;i++)await check(pack,i);
+    const count=decoded;
+    requireTrue(count===88,'Expected 88 decoded Christmas Eve clips');
+    await check(PFLibrary.clean(PFVoices.after()),0,true);
+    summary.textContent='Maximum sample peak '+db(maxPeak)+' dBFS · Mono Δ '+maxMonoDelta.toExponential(1)+
+      ' · Longest source timing error '+(maxDrift*1000).toFixed(2)+' ms';
+    status.dataset.state='pass';
+    status.textContent='QA PASS · '+count+' Christmas Eve clips · '+(decoded-count)+' synth clips · '+renders+' renders · mono, stereo and ceiling';
+  }catch(e){
+    status.dataset.state='error';
+    status.textContent='QA ERROR · '+(e?.message||String(e));
+  }
+})();
+</script>
+</body>
+</html>
+
