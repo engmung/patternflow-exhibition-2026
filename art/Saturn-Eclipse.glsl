@@ -239,7 +239,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float aA = .03595 + .7854*k.y + lightDrift*(.2+3.2*k.y*(1.-k.y));
   // Portrait follows the original LED orientation. On the stage the camera
   // rolls with the whole system so the rings follow the long axis again.
-  float rA = PI*.5 - wide*1.16 + (k.w-.5)*1.91748 + rollDrift;
+  float cameraRoll = PI*.5 - wide*1.16 + rollDrift;
+  float rA = cameraRoll + (k.w-.5)*1.91748;
   float sT = sin(tA), cT = cos(tA);
   float sR = sin(rA), cR = cos(rA);
   float sA = sin(aA), cA = cos(aA);
@@ -247,8 +248,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float ob = 256. / (231. + sT*sT*27.);
   float aS = sA*cP, bS = sA*sP*sT - cT*cA;
 
-  // Fit the bright, outer A ring. Fainter dust can drift through the crop.
-  vec2 extent = vec2(length(vec2(cR,sR*sT)), length(vec2(sR,cR*sT)));
+  // Frame at neutral Roll. K4 rotates the system in place, so the rings
+  // travel off the top and bottom without pulling the camera back.
+  float cF = cos(cameraRoll), sF = sin(cameraRoll);
+  vec2 extent = vec2(length(vec2(cF,sF*sT)), length(vec2(sF,cF*sT)));
   vec2 outer = max(vec2(1.10), 2.47*extent);
   float breath = .033*sin(uTime*.177+.51) + .024*sin(uTime*.094);
   float radius = mix(.174,.273,wide)*(1.+breath);

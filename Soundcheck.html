@@ -152,7 +152,7 @@ const scanTones=(()=>{
       bytes=new Uint8Array(raw.length);
       for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
     }else{
-      const response=await fetch('./examples/d9262d87ae1b60/Christmas%20Eve.pfensemble');
+      const response=await fetch('./examples/66e15760a9c93b/Christmas%20Eve.pfensemble');
       requireTrue(response.ok,'Example unavailable · HTTP '+response.status);
       bytes=new Uint8Array(await response.arrayBuffer());
     }
