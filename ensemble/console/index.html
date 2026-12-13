@@ -5,15 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Patternflow Ensemble</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<script>
+// The colours chosen in the top bar (Light or Dark) are kept in this browser; Auto follows the computer.
+try { const t = localStorage.getItem('pfe-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (_) { /* no storage here */ }
+</script>
 <style>
 /* Layout: three columns - the rules a turn follows, the room as a map, the
-   panel in hand - around one dark stage where the LEDs are. Colours and type
-   are the Patternflow device console's own tokens. */
+   panel in hand. Colours and type are the Patternflow device console's own
+   tokens; the map has its own (--stage), so a dark room gets a dark map. */
 :root {
   --cream: #F4EFE6; --panel: #FFFCFA; --ink: #1A1814; --muted: #625C51; --faint: #7D7668;
   --rule: #DDD5C6; --ghost: #E3DCCE; --led: #FF5C2E; --led-ink: #B83C1C;
   --bad: #B83C1C; --ok: #2B7A4B; --warn: #85600E;
-  --stage: #171512; --stage-grid: #2E2A24; --stage-ink: #EDE7DB; --stage-muted: #8F8778;
+  /* The map: a room on white in Light, a dark room in Dark. The panels on it are dark in both, as they are on the wall. */
+  --stage: #FFFFFF; --stage-dot: #C9C4B9; --stage-grid: #DDD9D1; --stage-ink: #4E493F; --stage-muted: #8F8778;
+  --stage-line: #6B655B; --stage-strong: #1B1813; --stage-off: #B5AFA3; --stage-veil: rgba(255, 255, 255, 0.8);
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
   --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
 }
@@ -22,7 +28,8 @@
     --cream: #0C0B09; --panel: #131110; --ink: #EDE7DB; --muted: #A39B8A; --faint: #7A7364;
     --rule: #2B2721; --ghost: #2A2620; --led: #FF5C2E; --led-ink: #FF7A55;
     --bad: #FF7A55; --ok: #57B87F; --warn: #D9A03F;
-    --stage: #050504; --stage-grid: #211E19; --stage-ink: #EDE7DB; --stage-muted: #8F8778;
+    --stage: #070605; --stage-dot: #464037; --stage-grid: #25221D; --stage-ink: #B3AB9B; --stage-muted: #8F8778;
+    --stage-line: #5F594F; --stage-strong: #E4DDD0; --stage-off: #4A453D; --stage-veil: rgba(7, 6, 5, 0.8);
     color-scheme: dark;
   }
 }
@@ -30,7 +37,8 @@
   --cream: #0C0B09; --panel: #131110; --ink: #EDE7DB; --muted: #A39B8A; --faint: #7A7364;
   --rule: #2B2721; --ghost: #2A2620; --led: #FF5C2E; --led-ink: #FF7A55;
   --bad: #FF7A55; --ok: #57B87F; --warn: #D9A03F;
-  --stage: #050504; --stage-grid: #211E19; --stage-ink: #EDE7DB; --stage-muted: #8F8778;
+  --stage: #070605; --stage-dot: #464037; --stage-grid: #25221D; --stage-ink: #B3AB9B; --stage-muted: #8F8778;
+  --stage-line: #5F594F; --stage-strong: #E4DDD0; --stage-off: #4A453D; --stage-veil: rgba(7, 6, 5, 0.8);
   color-scheme: dark;
 }
 
@@ -62,8 +70,25 @@ h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: 
   radial-gradient(circle at 50% 50%, var(--led) 0 2.2px, transparent 2.6px),
   radial-gradient(circle at 75% 50%, var(--led) 0 2.2px, transparent 2.6px), var(--ink); }
 .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.stats { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
-.stats b { color: var(--ink); font-weight: 600; }
+/* The hub in one line: how many panels answer, and that all is well - or
+   what is not. What it counts is behind a press, for finding a fault. */
+.stats { flex: 1 1 0; min-width: 165px; position: relative; display: flex; justify-content: flex-end; }     /* the room left in the bar: a longer line wraps in it, the buttons stay on their row */
+.hub-sum { display: inline-flex; align-items: center; gap: 0 7px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; border: 1px solid transparent; background: transparent; border-radius: 7px;
+  padding: 3px 8px; color: var(--muted); font-size: 12.5px; cursor: pointer; white-space: normal; text-align: left; }
+.hub-sum:hover, .hub-sum[aria-expanded="true"] { border-color: var(--rule); background: var(--panel); }
+.hub-sum b { color: var(--ink); font-weight: 600; }
+.hub-sum .ok { color: var(--ok); }
+.hub-sum .warn, .hub-sum .warn b { color: var(--warn); }
+.hub-sum .bad, .hub-sum .bad b { color: var(--bad); }
+.hub-sum .sep { color: var(--faint); }
+.hub-more { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(340px, calc(100vw - 32px)); padding: 10px 12px 12px;
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 9px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); display: flex; flex-direction: column; gap: 8px; }
+.hub-more dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; font-size: 12.5px; }
+.hub-more dt { color: var(--muted); }
+.hub-more dd { margin: 0; color: var(--ink); text-align: right; }
+.hub-more dd.warn { color: var(--warn); }
+.hub-more dd.bad { color: var(--bad); }
+.hub-more dd small { color: var(--faint); font-size: 11.5px; }
 
 .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; overflow: hidden; background: var(--panel); }
 .seg button { border: 0; background: transparent; padding: 5px 11px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
@@ -71,12 +96,49 @@ h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 .seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
 .seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 .seg.small button { padding: 3px 9px; font-size: 12.5px; }
-#insp-set > .seg { align-self: flex-start; }
-.scn-fold > summary { cursor: pointer; user-select: none; }
-.scn-fold > summary h2 { display: inline; margin-right: 8px; }
-.scn-fold[open] > summary { margin-bottom: 8px; }
-.scn-fold .check { margin: 6px 0; }
-#scn-quick[hidden], #ng-scn-save[hidden] { display: none; }
+/* The rules: one row of three for every knob and the pattern, as wide as the column. */
+.seg.wide { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.seg.wide button { padding-left: 4px; padding-right: 4px; }
+#links { display: flex; flex-direction: column; gap: 8px; }
+#links .note b { color: var(--muted); font-weight: 600; }
+#links-each { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+#links-each .row[hidden] { display: none; }
+#links-each .seg { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#rules-more, #k4-range { margin-top: 0; }
+#rules-more[open], #k4-range[open] { display: flex; flex-direction: column; gap: 8px; }
+#rules-more[open] > summary, #k4-range[open] > summary { margin-bottom: 0; }
+#k4-range[hidden] { display: none; }
+/* Set from the console: the four places a value can go, two by two. */
+.seg.send-to { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.seg.send-to button { padding-left: 4px; padding-right: 4px; }
+.seg.send-to button:nth-child(odd) { border-left: 0; }
+.seg.send-to button:nth-child(n+3) { border-top: 1px solid var(--rule); }
+/* Scenes on the Stage: eight big Go buttons, always there. Saving, naming
+   and emptying are in Edit, away from them, so a Save is never pressed for a Go. */
+.scn-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.scn-head #scn-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scn-head #scn-now.due { color: var(--warn); }
+.scn-head .btn { align-self: center; }
+#scn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.scn-go { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; padding: 0 9px; border: 1px solid var(--rule); border-radius: 8px;
+  background: var(--panel); color: var(--ink); cursor: pointer; text-align: left; font-size: 13px; }
+.scn-go:hover { border-color: var(--faint); }
+.scn-go .scn-go-num { flex: none; font: 600 17px/1 var(--mono); color: var(--muted); }
+.scn-go .scn-go-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scn-go .scn-marks { flex: none; display: flex; gap: 3px; }
+.scn-go.empty { border-style: dashed; background: transparent; color: var(--faint); }
+.scn-go.empty .scn-go-num { color: var(--faint); font-weight: 400; }
+.scn-go.cur { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+.scn-go.cur .scn-go-num { color: var(--led); }
+.scn-go.cur.due { box-shadow: inset 0 -3px 0 var(--warn); }
+.scn-go:disabled { opacity: 0.45; cursor: not-allowed; }
+.scn-n, .scn-few { font-size: 10.5px; line-height: 1.5; border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+.scn-few { color: var(--warn); border-color: var(--warn); }
+.scn-go.cur .scn-n { color: var(--cream); border-color: var(--faint); }
+#scn-quick { width: 100%; }
+#scn-more { display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+#scn-more .check { margin: 2px 0; }
+#scn-quick[hidden], #ng-scn-save[hidden], #scn-more[hidden] { display: none; }
 #ng-scn { position: absolute; right: 10px; top: 210px; width: 320px; z-index: 3; box-sizing: border-box; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 7px; background: rgba(255, 255, 255, 0.94); border: 1px solid var(--rule); border-radius: 8px; }
 #ng-stage.dragging #ng-scn { pointer-events: none; opacity: 0.35; }
 #ng-scn .ng-scn-head { display: flex; align-items: baseline; gap: 8px; }
@@ -89,30 +151,31 @@ h2 { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 .scn-chip.cur { background: var(--ink); color: var(--cream); border-color: var(--ink); }
 .scn-chip.cur b { color: var(--cream); }
 .scn-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-.scn .scn-few { font-size: 10.5px; line-height: 1.5; color: var(--warn); border: 1px solid var(--warn); border-radius: 4px; padding: 0 4px; }
-.scn .scn-few[hidden] { display: none; }
-.scn { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto auto auto auto; gap: 4px; align-items: center; margin-bottom: 4px; }
+#scn-rows { display: flex; flex-direction: column; gap: 4px; }
+.scn { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 28px; gap: 4px; align-items: center; }
 .scn .scn-num { text-align: center; font-size: 12.5px; font-weight: 600; color: var(--faint); border-radius: 4px; padding: 2px 0; }
 .scn.cur .scn-num { background: var(--ink); color: var(--cream); }
 .scn input[type="text"] { padding: 3px 6px; font-size: 12.5px; min-width: 0; width: 100%; }
 .scn .btn.small { padding: 3px 7px; }
-.scn .scn-n { font-size: 10.5px; line-height: 1.5; color: var(--muted); border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; }
-.scn .scn-n[hidden], .scn .btn[hidden] { display: none; }
-.scn .btn.due { border-color: var(--warn); color: var(--warn); }
-.set-sub { padding-left: 10px; border-left: 2px solid var(--rule); }
-.set-sub[hidden] { display: none; }
+.scn .btn[hidden] { display: none; }
+.btn.due { border-color: var(--warn); color: var(--warn); }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--rule); font-size: 12px; color: var(--muted); background: var(--panel); }
 .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .pill.ok::before { background: var(--ok); }
 .pill.warn::before { background: var(--warn); }
 .pill.bad::before { background: var(--bad); }
+/* The hub is on the cable, one press away: a lamp on the USB button. */
+.seg button.here::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--ok); vertical-align: 1px; }
+/* The hub is being looked for: what the page shows is from before, and nothing here reaches a panel. */
+body.link-lost .stats, body.link-lost #stage-page > .col, body.link-lost #stage-page .remote, body.link-lost #stage-page .rules-rest { opacity: 0.45; }   /* the halves are greyed where they stand alone (one column) */
+body.link-lost #stage-page > .col { pointer-events: none; }
 
 .btn { border: 1px solid var(--rule); background: var(--panel); border-radius: 7px; padding: 5px 11px; cursor: pointer; }
 .btn:hover { border-color: var(--faint); }
 .btn.primary { background: var(--led); border-color: var(--led); color: #1A1814; font-weight: 600; }
 .btn.quiet { background: transparent; }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .btn.small { padding: 3px 8px; font-size: 12.5px; }
 .btn.toggle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--cream); }
 details.more { margin-top: 8px; }
@@ -123,6 +186,10 @@ details.more[open] > summary { margin-bottom: 8px; }
 /* ── Grid ────────────────────────────────────────────── */
 .grid { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: 264px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
 .col { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* The left column's two halves (All panels with the scenes, then the rules) are one column side by side;
+   in one column (below) they part, the first comes first, and the rules fold into a line. */
+.remote, .rules-rest, .rules-body { display: contents; }
+.fold-line { display: none; }
 .group { display: flex; flex-direction: column; gap: 9px; }
 .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .row > label, .row > .lab { width: 68px; flex: none; color: var(--muted); font-size: 12.5px; }
@@ -147,30 +214,59 @@ input[type="checkbox"] { accent-color: var(--led); }
 
 /* ── Stage ───────────────────────────────────────────── */
 .center { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
-.stage { position: relative; flex: 1; min-height: 260px; background: #fff; border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.stage { position: relative; flex: 1; min-height: 260px; background: var(--stage); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .stage-tools { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; max-width: calc(100% - 20px); }
-.stage-tools .btn, .stage-tools select { background: #fff; border-color: #CFC9BD; color: #2A2620; font-size: 12.5px; padding: 3px 9px; width: auto; }
+.stage-tools .btn, .stage-tools select { font-size: 12.5px; padding: 3px 9px; width: auto; }
 .stage canvas:focus { outline: none; }
 .stage.three canvas { cursor: default; }
 .three-up { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
-.stage-tools .seg { background: #fff; border-color: #CFC9BD; }
-.stage-tools .seg button { color: #6B655B; border-left-color: #CFC9BD; font-size: 12.5px; padding: 3px 10px; }
-.stage-tools .seg button[aria-pressed="true"] { background: #1B1813; color: #fff; }
+.stage-tools .seg button { font-size: 12.5px; padding: 3px 10px; }
 .stage-hint { position: absolute; left: 12px; right: 12px; bottom: 9px; margin: 0; color: var(--stage-muted); font-size: 12px; pointer-events: none; z-index: 2; }
-.stage-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 6px; color: #5A5347; padding: 24px; z-index: 1; }
-.stage-empty strong { color: #1B1813; font-size: 15px; font-weight: 600; }
+.stage-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 6px; color: var(--muted); padding: 24px; z-index: 1; }
+.stage-empty strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.stage-lost { position: absolute; inset: 0; display: grid; place-content: start center; padding: 56px 16px 16px; z-index: 1; background: var(--stage-veil); }
+.stage-lost > div { display: flex; flex-direction: column; gap: 8px; max-width: 400px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--rule); border-left: 3px solid var(--led); border-radius: 8px; color: var(--muted); font-size: 13px; }
+.stage-lost strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.stage-lost .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.stage-lost:not([hidden]) ~ .stage-empty { display: none; }
 
-.log { flex: none; height: 168px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; }
-.log-head { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--rule); }
-.log-head .check { margin-left: auto; font-size: 12px; }
-.log-body { flex: 1; overflow-y: auto; padding: 6px 12px; font: 12px/1.5 var(--mono); min-height: 0; }
+/* The demo playing by itself: said on the map, with its switch. */
+.demo-play { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+  padding: 4px 4px 4px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; color: var(--muted); font-size: 12.5px; }
+.demo-play #demo-play-says { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-play .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ghost); box-shadow: inset 0 0 0 1px var(--rule); }
+.demo-play.on .dot { background: var(--led); box-shadow: none; }
+.demo-play.on.turning .dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--led) 25%, transparent); }
+.demo-play.on { color: var(--ink); }
+.stage-empty .actions { display: flex; justify-content: center; margin-top: 6px; }
+.stage-empty span { max-width: 360px; }
+
+/* The log: one line at the bottom; opened, the lines before it above that line. */
+.log { flex: none; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; }
+.log-more { display: flex; flex-direction: column; height: 230px; border-bottom: 1px solid var(--rule); }
+.log-line { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; padding: 7px 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; text-align: left; flex: none; }
+.log.open .log-line { border-radius: 0 0 10px 10px; }
+.log-lab { flex: none; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+.log-last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.5 var(--mono); }
+.log-last .t { color: var(--faint); }
+.log-last.did { color: var(--ink); }
+.log-last.err { color: var(--bad); }
+.log-open { flex: none; font-size: 12.5px; }
+.log-open .bad { color: var(--bad); }
+.log-line:hover .log-open, .log-line:hover .log-lab { color: var(--ink); }
+.log-body { flex: 1; overflow-y: auto; padding: 6px 12px; font: 12px/1.5 var(--mono); min-height: 0; color: var(--muted); }
 .log-body div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-body .t { color: var(--faint); }
+.log-body .did { color: var(--ink); }
 .log-body .err { color: var(--bad); }
 .log-body .raw { color: var(--faint); }
 .log-body .me { color: var(--led-ink); }
-.log-form { display: flex; gap: 6px; padding: 6px 12px 8px; border-top: 1px solid var(--rule); }
+.log-foot { display: flex; align-items: flex-start; gap: 10px; padding: 5px 12px 7px; border-top: 1px solid var(--rule); }
+.log-dev { flex: 1; min-width: 0; }
+details.more.log-dev { margin-top: 2px; }
+.log-dev .check { font-size: 12.5px; }
+.log-form { display: flex; gap: 6px; margin-top: 6px; }
 .log-form input { font: 12px var(--mono); }
 
 /* ── Inspector ───────────────────────────────────────── */
@@ -179,7 +275,7 @@ input[type="checkbox"] { accent-color: var(--led); }
 .insp-head .pill { margin-left: auto; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.field > span { font-size: 11.5px; color: var(--faint); }
+.field > span, .field > label { font-size: 11.5px; color: var(--faint); }
 /* A list with a button on each side to go one back or one on. */
 .step { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .step select { flex: 1; min-width: 0; }
@@ -201,21 +297,39 @@ dl.diag dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); }
 /* ── Patterns page ───────────────────────────────────── */
 .pats { flex: 1; min-height: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: minmax(0, 1fr); }
 .pats.over .pat-set { border-color: var(--led); }
+#setup-page { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pat-head { display: flex; align-items: center; gap: 10px; min-height: 26px; }
 .pat-head h2 { margin-right: auto; }
 .pat-add { display: flex; gap: 6px; }
 .pat-add input { flex: 1; }
+/* The set's own box: what it says stays right under it until the next thing happens. */
+.pat-in { display: flex; flex-direction: column; gap: 6px; }
+#pat-add { flex-wrap: wrap; }
+#pat-add input[type="text"] { flex: 1 1 220px; }
+#pat-add input[aria-invalid="true"] { border-color: var(--bad); }
+.pat-says { margin: 0; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pat-says.ok { color: var(--ok); }
+.pat-says.bad { color: var(--bad); }
+.pat-built i, .pat-panels .holds i, .pat-plan li i { font-style: normal; color: var(--faint); font-variant-numeric: tabular-nums; }
 a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; white-space: nowrap; }
 .pat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.pat-list li { display: grid; grid-template-columns: 30px minmax(0, 1.4fr) minmax(0, 1fr) 58px 30px 30px; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid var(--ghost); cursor: grab; }
+.pat-list li { display: grid; grid-template-columns: 30px minmax(0, 1.4fr) minmax(0, 1fr) 58px auto; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid var(--ghost); cursor: grab; }
 .pat-list li.under { box-shadow: inset 0 2px 0 var(--led); }
 .pat-list li.bad .by { color: var(--bad); }
 .pat-list .n { color: var(--faint); font-size: 12px; text-align: right; }
-#pat-shows li { cursor: default; }
+#pat-shows li { cursor: default; grid-template-columns: 38px minmax(0, 1.4fr) minmax(0, 1fr) 58px auto; }
 .pat-list .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pat-list .by, .pat-list .size { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pat-list .size { text-align: right; }
-.pat-list .btn { padding: 2px 0; }
+.pat-list .acts { display: flex; justify-content: flex-end; gap: 4px; }
+.pat-list .btn { padding: 2px 0; width: 30px; }
+@media (max-width: 560px) {
+  .pat-list li, #pat-shows li { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  #pat-shows li { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .pat-list .size { display: none; }
+  .pat-list .by { grid-column: 2 / -1; grid-row: 2; white-space: normal; }
+  .pat-list .by:empty { display: none; }
+}
 .pat-panels { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .pat-panels li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; padding: 6px 0; border-bottom: 1px solid var(--ghost); }
 .pat-panels label { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
@@ -225,6 +339,21 @@ a.btn { text-decoration: none; color: inherit; display: inline-flex; align-items
 .pat-panels .state.ok { color: var(--ok); }
 .pat-panels .state.bad { color: var(--bad); }
 .pat-panels progress { grid-column: 1 / -1; width: 100%; height: 5px; accent-color: var(--led); }
+/* What a panel holds now, by the numbers the hub calls them by. */
+.pat-panels .holds { grid-column: 1 / -1; margin: 0; padding-left: 21px; font-size: 12px; line-height: 1.4; color: var(--muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* What Install is about to do, said before it does it. */
+.pat-plan { border: 1px solid var(--rule); border-radius: 8px; background: var(--cream); padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.pat-plan.ask { border-color: var(--led); }
+.pat-plan p { margin: 0; }
+.pat-plan .when { color: var(--muted); }
+.pat-plan .moved { color: var(--warn); font-weight: 600; }
+.pat-plan ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.pat-plan li { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 8px; }
+.pat-plan li b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-plan li span { color: var(--muted); overflow-wrap: anywhere; }
+#pat-confirm .btn { padding: 8px 11px; }
+#pat-confirm .btn.primary { flex: 1; }
 .pat-go .btn.primary { padding: 8px 11px; }
 
 /* ── Show page ───────────────────────────────────────── */
@@ -320,43 +449,152 @@ dialog.help::backdrop { background: rgba(10, 9, 7, 0.45); }
 .help-body th { font-weight: 600; white-space: nowrap; width: 1%; }
 .help-body td.num, .help-body th.num { font-variant-numeric: tabular-nums; }
 .help-body ol { margin: 0; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.help-body .start-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
+.start-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--ghost); }
+.start-steps li:last-child { border-bottom: 1px solid var(--ghost); }
+.start-steps .n { font: 600 13px var(--mono); color: var(--led); line-height: 20px; }
+.start-steps li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.start-steps b { font-weight: 600; }
+.start-steps li > div > b:first-child { font-size: 13.5px; line-height: 20px; }
+.start-steps li > div > span { font-size: 13px; color: var(--muted); }
+.start-steps li > div > span.now { color: var(--ink); font-size: 12.5px; }
+.start-steps li > div > span.now:empty { display: none; }
+.start-steps .btn { white-space: nowrap; }
 .help-body kbd { font: 12px var(--mono); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--cream); white-space: nowrap; }
 
 .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--cream); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 20; max-width: min(92vw, 560px); }
 
 @media (max-width: 1040px) {
   html, body { height: auto; }
-  .grid, .pats, .shows { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .center { order: 1; }
-  .insp { order: 2; }
-  .rules { order: 3; }
+  .grid, .pats, .shows, #setup-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  /* One column (a phone on the hub's Wi-Fi, a narrow window) is a remote: what a show is played with first -
+     the pattern, brightness and sleep for all panels, and the scenes - then the map, the panel chosen on it,
+     and last the rules, folded into one line that says what they are. */
+  #stage-page > .rules { display: contents; }
+  .remote, .rules-rest { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; }
+  .remote { order: 1; padding: 14px; gap: 18px; }
+  .center { order: 2; }
+  .insp { order: 3; }
+  .rules-rest { order: 4; }
+  .fold-line { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 44px; padding: 7px 14px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; text-align: left; }
+  .rules-rest.open .fold-line { border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--ghost); }
+  .fold-lab { flex: none; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
+  .fold-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink); }
+  .fold-open { flex: none; font-size: 12.5px; }
+  .fold-line:hover .fold-open, .fold-line:hover .fold-lab { color: var(--ink); }
+  .rules-body { display: flex; flex-direction: column; gap: 18px; padding: 14px; }
+  .rules-rest:not(.open) .rules-body { display: none; }
   .col { overflow: visible; }
   .stage { flex: none; height: min(68vw, 420px); }
-  .stats { margin-left: 0; }
+  .stats { flex: 1 1 auto; justify-content: flex-start; }
+  .hub-sum { margin-left: -8px; }
+  .hub-more { right: auto; left: 0; }
 }
-@media (max-width: 700px) { .stage-hint { display: none; } }
+@media (max-width: 700px) {
+  .stage-hint { display: none; }
+  .stage-lost { place-content: end center; padding: 8px; }      /* the map's tools take two rows here: the notice goes under them */
+  .stage-lost > div { padding: 10px 12px; gap: 6px; }
+  /* Help on a phone: its six topics in two rows of three under Close, none cut off */
+  #help .help-head { flex-wrap: wrap; }
+  #help .help-head .seg { order: 2; flex: 1 0 100%; margin-right: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #help .help-head .seg button { padding: 5px 4px; border-left: 1px solid var(--rule); }
+  #help .help-head .seg button:nth-child(3n+1) { border-left: 0; }
+  #help .help-head .seg button:nth-child(n+4) { border-top: 1px solid var(--rule); }
+  #help-close { margin-left: auto; }
+  .start-steps li { grid-template-columns: 18px minmax(0, 1fr); }
+  .start-steps .btn { grid-column: 2; justify-self: start; }
+}
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 
-/* This computer's screen: inspector preview + settings studio dialog. */
+/* This computer's screen: its block in the inspector, its steps on the
+   Setup page, and the window that gives each pattern its picture. */
 #scr-mini, #scrs-preview { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; border: 1px solid var(--rule); }
-#scr-mini { margin: 2px 0 4px; }
 #scr-mini .scr-area, #scrs-preview .scr-area { position: absolute; overflow: hidden; background: #000; }
 #scr-mini .scr-label, #scrs-preview .scr-label { position: absolute; left: 8px; right: 8px; bottom: 6px; color: #bbb; font-size: 11px; text-align: center; pointer-events: none; text-shadow: 0 1px 3px #000; }
 .scr-win-pill { position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 999px; background: rgba(12, 11, 9, 0.78); color: #EDE7DB; border: 1px solid rgba(255, 255, 255, 0.16); font: 10.5px/1.5 var(--mono); pointer-events: none; z-index: 3; }
-#scr-quick-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-#scr-cur-pat { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scr-badge { font: 11px/1.4 var(--mono); color: var(--muted); background: var(--cream); border: 1px solid var(--rule); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+#scr-quick-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+#scr-cur-pat { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-badge { font: 11px/1.4 var(--mono); color: var(--muted); white-space: nowrap; }
+.scr-badge.none { color: var(--warn); }
+.scr-miss { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0 6px 10px; border-left: 2px solid var(--warn); font-size: 12.5px; color: var(--muted); }
+.scr-miss span { flex: 1; min-width: 140px; }
+.scr-invite .actions { margin-top: 2px; }
+.scr-mode-seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--cream); flex: none; }
+.scr-mode-seg button { border: 0; background: transparent; padding: 3px 9px; font: 11.5px/1.4 var(--mono); cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
+.scr-mode-seg button:first-child { border-left: 0; }
+.scr-mode-seg button.missing { color: var(--faint); }
+.scr-mode-seg button.missing:hover { color: var(--ink); }
+.scr-mode-seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+
+/* Three steps, each a lamp that lights when it is done. */
+.scr-steps { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; }
+.scr-steps li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--ghost); }
+.scr-steps li > div { display: flex; flex-direction: column; min-width: 0; }
+.scr-steps b { font-weight: 600; font-size: 13px; }
+.scr-steps li > div span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.scr-steps li.due > div span { color: var(--warn); }
+.lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--ghost); box-shadow: inset 0 0 0 1px var(--rule); }
+li.done > .lamp { background: var(--led); box-shadow: 0 0 0 3px color-mix(in srgb, var(--led) 22%, transparent), 0 0 10px color-mix(in srgb, var(--led) 55%, transparent); }
+li.due > .lamp { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); }
 
 dialog.sheet { width: min(96vw, 1080px); max-height: 90vh; }
 dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
 .sheet-title { font-size: 14px; }
 .scrs-head-meta { margin-right: auto; font: 12px/1.3 var(--mono); color: var(--muted); }
-.scrs-top { display: grid; grid-template-columns: minmax(260px, 350px) minmax(0, 1fr); gap: 16px; align-items: start; }
-.scrs-preview-card { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
-.scrs-preview-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.scrs-preview-bar .btn { padding: 2px 7px; font-size: 12px; }
-#scrs-pat-now { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The pictures window: the patterns down the left, the one on the screen on the right. */
+dialog.studio { width: min(96vw, 1160px); height: min(90vh, 860px); max-height: 90vh; overflow: hidden; }
+dialog.studio[open] { display: flex; flex-direction: column; }
+.studio-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.studio-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--rule); background: var(--cream); }
+.studio-list.over { box-shadow: inset 0 0 0 2px var(--led); }
+.studio-list-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 14px; font-size: 12px; color: var(--muted); }
+.studio-list-head span { flex: 1; min-width: 0; }
+.studio-list-head b { color: var(--warn); font-weight: 600; }
+.studio-rows { list-style: none; margin: 0; padding: 0 6px 8px; flex: 1; min-height: 0; overflow-y: auto; }
+.studio-rows:focus { outline: none; }
+.studio-rows:focus-visible li[aria-selected="true"] { outline: 2px solid var(--led); outline-offset: -2px; }
+.studio-rows li { display: grid; grid-template-columns: 14px 26px minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+.studio-rows li:hover { background: var(--ghost); }
+.studio-rows li[aria-selected="true"] { background: var(--ink); color: var(--cream); }
+.studio-rows li.over { box-shadow: inset 0 0 0 2px var(--led); }
+.studio-rows .n { font: 12px var(--mono); color: var(--faint); text-align: right; }
+.studio-rows li[aria-selected="true"] .n { color: var(--cream); opacity: 0.7; }
+.studio-rows .who { display: flex; flex-direction: column; min-width: 0; }
+.studio-rows .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-rows .sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-rows li[aria-selected="true"] .sub { color: inherit; opacity: 0.75; }
+.studio-rows .dot { width: 7px; height: 7px; border-radius: 50%; justify-self: center; }
+.studio-rows li.live .dot { background: var(--led); box-shadow: 0 0 6px var(--led); }
+.studio-rows .by { display: flex; gap: 3px; }
+.studio-rows .tag { font: 10.5px/1.5 var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); }
+.studio-rows .tag.on { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+.studio-rows li[aria-selected="true"] .tag { border-color: color-mix(in srgb, var(--cream) 35%, transparent); color: var(--cream); }
+.studio-rows li[aria-selected="true"] .tag.on { background: var(--cream); color: var(--ink); }
+.studio-rows .tag.none { border-style: dashed; border-color: var(--warn); color: var(--warn); }
+.studio-rows .tag.wall { border-color: var(--warn); color: var(--warn); }
+.studio-list-foot { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 12px 14px; border-top: 1px solid var(--rule); }
+
+.studio-main { min-width: 0; min-height: 0; overflow-y: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 10px; }
+.studio-main > * { flex: none; }
+.studio-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.studio-title h3 { flex: 1; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-title h3 .num { color: var(--faint); font-weight: 500; margin-right: 6px; }
+.studio-title .btn { padding: 2px 8px; }
+.studio-title .scr-mode-seg { margin-left: 6px; }
+#scrs-preview { max-height: 46vh; }
 #scrs-meta { font-size: 11.5px; line-height: 1.4; }
+
+.studio-drop { border: 1.5px dashed var(--rule); border-radius: 9px; background: var(--cream); transition: border-color 0.15s, background-color 0.15s; }
+.studio-drop:focus-within, .studio-drop.over { border-color: var(--led); background: color-mix(in srgb, var(--led) 6%, var(--cream)); }
+.studio-drop.took { border-style: solid; border-color: var(--ok); }
+.studio-drop textarea { display: block; width: 100%; min-height: 66px; max-height: 260px; resize: vertical; border: 0; background: transparent; padding: 10px 12px 4px; font: 12px/1.5 var(--mono); color: var(--ink); }
+.studio-drop textarea:focus { outline: none; }
+.studio-drop textarea::placeholder { color: var(--muted); font-family: var(--sans); font-size: 13px; }
+.studio-drop-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px 12px; }
+.studio-drop-foot .scrs-status { flex: 1; min-width: 160px; }
+.studio-fold { margin-top: 2px; border-top: 1px solid var(--ghost); padding-top: 8px; }
+.studio-fold > summary { font-size: 13px; }
 
 .scrs-display { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .scrs-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; }
@@ -366,52 +604,24 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
 .scrs-scale-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scrs-scale-bar > span { font-size: 11.5px; color: var(--faint); }
 
-.scrs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.scrs-bar h3 { margin-right: 4px; }
-.scrs-bar .grow { flex: 1; min-width: 12px; }
-
-.scrs-editor { border: 1px solid var(--led); border-radius: 9px; background: var(--cream); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.scrs-editor { display: flex; flex-direction: column; gap: 10px; }
 .scrs-ed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.scrs-ed-head strong { font-size: 13px; margin-right: auto; }
 .scrs-ed-pane { display: flex; flex-direction: column; gap: 8px; }
 .scrs-code { width: 100%; box-sizing: border-box; min-height: 185px; max-height: 360px; resize: vertical; font: 12px/1.45 var(--mono); padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--ink); tab-size: 2; }
 .scrs-code.readonly { min-height: 160px; color: var(--muted); }
 .scrs-status { font-size: 12px; margin: 0; color: var(--muted); }
 .scrs-status.ok { color: var(--ok); }
 .scrs-status.bad { color: var(--bad); }
+.scrs-status.due { color: var(--warn); }
 .scrs-pm-meta { font: 11.5px/1.45 var(--mono); color: var(--muted); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 9px; }
 
-#scrs-list-wrap { border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; background: var(--panel); }
-#scrs-list-wrap.over { border-color: var(--led); box-shadow: inset 0 0 0 1px var(--led); }
-#scrs-list { width: 100%; border-collapse: collapse; font-size: 13px; }
-#scrs-list th { width: auto; padding: 7px 10px; font-size: 11.5px; color: var(--faint); border-bottom: 1px solid var(--rule); background: var(--cream); }
-#scrs-list td { vertical-align: middle; padding: 6px 10px; border-bottom: 1px solid var(--ghost); }
-#scrs-list tbody tr:last-child td { border-bottom: 0; }
-#scrs-list tbody tr { cursor: pointer; }
-#scrs-list tbody tr:hover td { background: color-mix(in srgb, var(--ghost) 45%, transparent); }
-#scrs-list tr.now td { background: var(--ghost); }
-#scrs-list tr.editing td { box-shadow: inset 0 1px 0 var(--led), inset 0 -1px 0 var(--led); }
-#scrs-list tr.over td { background: color-mix(in srgb, var(--led) 14%, transparent); }
-#scrs-list td.num { width: 44px; white-space: nowrap; font-family: var(--mono); color: var(--muted); }
-#scrs-list tr.now td.num { color: var(--led-ink); font-weight: 700; }
-#scrs-list td.nowrap { white-space: nowrap; }
-#scrs-list td.nowrap .actions { flex-wrap: nowrap; }
-#scrs-list .pat-cell { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
-#scrs-list .pat-name { font-weight: 600; }
-#scrs-list .pat-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.scr-tag { display: inline-block; font: 10.5px/1.35 var(--mono); padding: 0 5px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); background: var(--cream); }
-.scr-tag.has { border-color: var(--ok); color: var(--ok); }
-.scr-tag.wall { border-color: var(--warn); color: var(--warn); }
-.scr-mode-seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--cream); }
-.scr-mode-seg button { border: 0; background: transparent; padding: 3px 9px; font-size: 12px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--rule); }
-.scr-mode-seg button:first-child { border-left: 0; }
-.scr-mode-seg button.missing { color: var(--faint); opacity: 0.65; }
-.scr-mode-seg button.missing:hover { opacity: 1; color: var(--ink); }
-.scr-mode-seg button[aria-pressed="true"] { background: var(--ink); color: var(--cream); font-weight: 600; opacity: 1; }
-#scrs-list .says { color: var(--muted); font-size: 12px; max-width: 200px; }
-
 @media (max-width: 780px) {
-  .scrs-top, .scrs-grid2 { grid-template-columns: minmax(0, 1fr); }
+  dialog.studio { height: 92vh; }
+  .studio-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 34%) minmax(0, 1fr); }
+  .studio-list { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .studio-list-foot { display: none; }
+  .studio-main { padding: 12px 14px 16px; }
+  .scrs-grid2 { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
 </head>
@@ -433,19 +643,35 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <button type="button" id="conn-wifi" aria-pressed="false">Wi-Fi</button>
     </div>
     <span class="pill" id="conn-status">Starting</span>
+    <button type="button" class="btn small" id="conn-port" hidden>Other port …</button>
   </div>
-  <div class="stats num" id="hub-stats" aria-live="off"></div>
+  <div class="stats num" id="hub-stats">
+    <button type="button" class="hub-sum" id="hub-sum" aria-expanded="false" aria-controls="hub-more" hidden></button>
+    <div class="hub-more" id="hub-more" role="region" aria-label="What the hub counts" hidden>
+      <dl id="hub-nums"></dl>
+      <p class="note">Counted since the hub started. +n: in the last minute.</p>
+    </div>
+  </div>
   <button type="button" class="btn small" id="undo-btn" aria-label="Undo" disabled>↶</button>
   <button type="button" class="btn small" id="redo-btn" aria-label="Redo" disabled>↷</button>
+  <div class="seg small" role="group" aria-label="Colours" id="theme">
+    <button type="button" id="theme-auto" aria-pressed="true" title="As this computer is set">Auto</button>
+    <button type="button" id="theme-light" aria-pressed="false">Light</button>
+    <button type="button" id="theme-dark" aria-pressed="false" title="For a dark room: the map goes dark too">Dark</button>
+  </div>
   <button type="button" class="btn small" id="help-open" aria-haspopup="dialog">Help</button>
 </header>
 
 <main class="grid" id="stage-page">
 
+  <!-- The left column. Its first half is what a show is played with - every panel's pattern, brightness and
+       sleep, and the scenes - and comes first where the page is one column (a phone): a remote. The rules
+       after it fold into one line there. Side by side, the two halves are one column, as they always were. -->
   <section class="col rules" aria-label="Link rules">
-    <div class="group">
+    <div class="remote" id="remote" role="group" aria-label="All panels and scenes">
+    <div class="group" id="all-box">
       <h2>All panels</h2>
-      <div class="row"><label for="all-pattern">Pattern</label><div class="grow step">
+      <div class="field"><label for="all-pattern">Pattern</label><div class="step">
         <button type="button" class="btn" id="all-pattern-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
         <select id="all-pattern"></select>
         <button type="button" class="btn" id="all-pattern-next" aria-label="Next pattern" title="Next pattern">▶</button>
@@ -455,41 +681,55 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <p class="note" id="all-pattern-warn" style="color:var(--warn)" hidden></p>
     </div>
 
-    <div class="group">
-      <details class="scn-fold" id="scn-more">
-        <summary><h2>Scenes</h2><span class="note" id="scn-now"></span></summary>
+    <div class="group" id="scn-box">
+      <div class="scn-head"><h2>Scenes</h2><span class="note" id="scn-now"></span>
+        <button type="button" class="btn small toggle" id="scn-edit" aria-pressed="false" aria-controls="scn-more" title="Save, name and empty scenes">Edit</button></div>
+      <div id="scn-grid" role="group" aria-label="Call a scene"></div>
+      <p class="note" id="scn-none" hidden>No scenes yet. Set the panels as they should look, then <b>Edit</b> and <b>Save</b>.</p>
+      <button type="button" class="btn due" id="scn-quick" hidden></button>
+      <div id="scn-more" hidden>
+        <p class="note">Save keeps what every panel shows now under that number. Ctrl+Z takes it back.</p>
         <div id="scn-rows"></div>
         <label class="check" title="Off: one graph for every scene - a scene is the panels' patterns and knobs and where the controllers were, and calling it leaves the graph alone. On: a scene also keeps the node graph the hub is running and whether Nodes is on, and calling it brings them back"><input type="checkbox" id="scn-nodes" checked> Save the nodes too</label>
         <p class="note">From a DAW: a note on MIDI channel 16 calls a scene. C1 is the first, G1 the eighth.</p>
-      </details>
-      <button type="button" class="btn primary" id="scn-quick" hidden></button>
+      </div>
+    </div>
     </div>
 
-    <div class="group">
+    <div class="rules-rest" id="rules-rest">
+    <!-- One column only: the rules are this one line, saying what they are, until it is pressed. -->
+    <button type="button" class="fold-line" id="rules-fold" aria-expanded="false" aria-controls="rules-body" title="Open the rules">
+      <span class="fold-lab">Rules</span>
+      <span class="fold-now" id="rules-fold-now">When a knob turns · K4</span>
+      <span class="fold-open" id="rules-fold-open">Open</span>
+    </button>
+    <div class="rules-body" id="rules-body">
+    <!-- One row says where a turn goes, for every knob and the pattern. Knob by
+         knob, and how a ripple moves, are folded under it: most shows set them once. -->
+    <div class="group" id="rules-box">
       <h2>When a knob turns</h2>
       <div id="links"></div>
+      <details class="more" id="rules-more">
+        <summary>Knob by knob · Speed · Glide</summary>
+        <div id="links-each"></div>
+        <div class="row"><label for="cfg-speed">Speed</label><div class="grow"><input type="range" id="cfg-speed" min="0.2" max="12" step="0.1" value="2"></div><span class="val num" id="cfg-speed-v">2 units/s</span></div>
+        <div class="row"><label for="cfg-glide">Glide</label><div class="grow"><input type="range" id="cfg-glide" min="0" max="1500" step="10" value="80"></div><span class="val num" id="cfg-glide-v">80 ms</span></div>
+        <p class="note">Speed: how fast a ripple crosses the map. Glide: how softly a value from another panel arrives, the screen's too. 0 is at once.</p>
+      </details>
     </div>
 
-    <div class="group">
-      <h2>Ripple</h2>
-      <div class="row"><label for="cfg-speed">Speed</label><div class="grow"><input type="range" id="cfg-speed" min="0.2" max="12" step="0.1" value="2"></div><span class="val num" id="cfg-speed-v">2 units/s</span></div>
-      <div class="row"><label for="cfg-glide">Glide</label><div class="grow"><input type="range" id="cfg-glide" min="0" max="1500" step="10" value="80"></div><span class="val num" id="cfg-glide-v">80 ms</span></div>
-    </div>
-
-    <div class="group">
+    <div class="group" id="k4-box">
       <h2>K4</h2>
-      <div class="seg small" role="group" aria-label="What K4 does">
+      <div class="seg small wide" role="group" aria-label="What K4 does">
         <button type="button" id="cfg-k4-pattern" aria-pressed="true">Steps patterns</button>
         <button type="button" id="cfg-k4-knob" aria-pressed="false">Fourth knob</button>
       </div>
-      <div class="row" id="k4-range">
-        <span class="lab">Range</span>
-        <input type="number" id="cfg-pmin" min="0" max="254" value="0" aria-label="First pattern number">
-        <span class="note">~</span>
-        <input type="number" id="cfg-pmax" min="0" max="255" value="255" aria-label="Last pattern number">
-        <input type="number" id="cfg-k4s" min="1" max="24" value="3" aria-label="Clicks per pattern step" title="Clicks per pattern step">
-      </div>
-      <label class="check"><input type="checkbox" id="cfg-lock"> Lock the panels' long-press menus</label>
+      <details class="more" id="k4-range">
+        <summary id="k4-range-sum">Patterns 0 to the last · 3 clicks each</summary>
+        <div class="row"><label for="cfg-pmin">From</label><input type="number" id="cfg-pmin" min="0" max="254" value="0"><span class="note">to</span><input type="number" id="cfg-pmax" min="0" max="255" value="255" aria-label="To pattern"></div>
+        <div class="row"><label for="cfg-k4s">Clicks</label><input type="number" id="cfg-k4s" min="1" max="24" value="3"><span class="note" style="flex:1">for one pattern</span></div>
+        <p class="note">255 runs to the last pattern in the set.</p>
+      </details>
     </div>
 
     <div class="group" id="demo-box" hidden>
@@ -497,8 +737,9 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <div class="row"><label for="demo-count">Panels</label><div class="grow"><input type="range" id="demo-count" min="2" max="24" step="1" value="10"></div><span class="val num" id="demo-count-v">10</span></div>
       <div class="row"><label for="demo-lat">Latency</label><div class="grow"><input type="range" id="demo-lat" min="0" max="200" step="5" value="5"></div><span class="val num" id="demo-lat-v">5 ms</span></div>
       <div class="row"><label for="demo-loss">Loss</label><div class="grow"><input type="range" id="demo-loss" min="0" max="60" step="5" value="0"></div><span class="val num" id="demo-loss-v">0 %</span></div>
-      <label class="check"><input type="checkbox" id="demo-auto" checked> Play by itself, as if someone were turning</label>
       <div class="actions"><button type="button" class="btn small" id="demo-hub-restart">Restart the hub</button></div>
+    </div>
+    </div>
     </div>
   </section>
 
@@ -522,23 +763,51 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
         <button type="button" class="btn" id="map-addresses" title="Copies the address of every connected panel, one a line. For putting firmware on over Wi-Fi.">Copy addresses</button>
       </div>
       <canvas id="map" tabindex="0" aria-label="Panel layout"></canvas>
+      <div class="stage-lost" id="stage-lost" hidden>
+        <div role="status">
+          <strong id="stage-lost-title"></strong>
+          <span id="stage-lost-says"></span>
+          <div class="actions">
+            <button type="button" class="btn small" id="stage-lost-port">Pick the port …</button>
+            <button type="button" class="btn small" id="stage-lost-demo">Use the demo</button>
+          </div>
+        </div>
+      </div>
       <div class="stage-empty" id="stage-empty" hidden>
         <strong>No panels yet</strong>
-        <span>Panels appear here as they join the hub's Wi-Fi.</span>
+        <span>A panel that has been on this hub comes in by itself once it is switched on. A new one is brought in from Setup.</span>
+        <div class="actions"><button type="button" class="btn primary" id="stage-empty-go">Bring panels in</button></div>
+      </div>
+      <!-- The demo turns knobs by itself until somebody does: this says so, on the map where it happens. -->
+      <div class="demo-play" id="demo-play" hidden>
+        <span class="dot" aria-hidden="true"></span>
+        <span id="demo-play-says"></span>
+        <button type="button" class="btn small" id="demo-play-btn"></button>
       </div>
     </div>
 
-    <section class="log" aria-label="Log">
-      <div class="log-head">
-        <h2>Log</h2>
-        <label class="check"><input type="checkbox" id="log-raw"> Show every line</label>
-        <button type="button" class="btn small quiet" id="log-clear">Clear</button>
+    <!-- The log is one line: the last thing that happened, what was done here among it. Opened, the lines
+         before it; every line of JSON, and a line typed for the hub, are folded away for developers. -->
+    <section class="log" id="log-box" aria-label="Log">
+      <div class="log-more" id="log-more" hidden>
+        <div class="log-body" id="log" role="log" aria-live="off"></div>
+        <div class="log-foot">
+          <details class="more log-dev" id="log-dev">
+            <summary>For developers</summary>
+            <label class="check"><input type="checkbox" id="log-raw"> Show every line of JSON, both ways</label>
+            <form class="log-form" id="log-form">
+              <input type="text" id="log-input" placeholder='A line for the hub  {"c":"get"}' autocomplete="off" spellcheck="false" aria-label="One line of JSON for the hub">
+              <button type="submit" class="btn small">Send</button>
+            </form>
+          </details>
+          <button type="button" class="btn small quiet" id="log-clear">Clear</button>
+        </div>
       </div>
-      <div class="log-body" id="log" role="log" aria-live="off"></div>
-      <form class="log-form" id="log-form">
-        <input type="text" id="log-input" placeholder='A line for the hub  {"c":"get"}' autocomplete="off" spellcheck="false" aria-label="One line of JSON for the hub">
-        <button type="submit" class="btn small">Send</button>
-      </form>
+      <button type="button" class="log-line" id="log-line" aria-expanded="false" aria-controls="log-more" title="Open the log">
+        <span class="log-lab">Log</span>
+        <span class="log-last" id="log-last">Nothing yet</span>
+        <span class="log-open" id="log-open">Open</span>
+      </button>
     </section>
   </section>
 
@@ -546,6 +815,15 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
     <div id="insp-none" class="group">
       <h2>Panel</h2>
       <p class="empty">No panel selected</p>
+    </div>
+
+    <div id="scr-invite" class="group scr-invite" hidden lang="en">
+      <h2>This computer as a screen</h2>
+      <p class="note" id="scr-invite-says">A large display on this computer can be one more panel. It follows the knobs, the rules and the scenes like the others, and draws each pattern in this browser.</p>
+      <div class="actions">
+        <button type="button" class="btn small" id="scr-join3">Add this computer</button>
+        <button type="button" class="btn small quiet" id="scr-select3" hidden>Select it</button>
+      </div>
     </div>
 
     <div id="insp" class="group" hidden>
@@ -573,18 +851,38 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       </details>
     </div>
 
+    <div id="insp-screen" class="group" hidden lang="en">
+      <div id="scr-mini" aria-label="What the screen shows"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scr-win-pill" hidden>Window open</span></div>
+      <div id="scr-quick-row">
+        <span id="scr-cur-pat">–</span>
+        <span class="scr-badge" id="scr-mode-badge">–</span>
+        <div class="scr-mode-seg" role="group" aria-label="What draws this pattern" id="scr-mode-seg" hidden>
+          <button type="button" id="scr-mode-js" aria-pressed="false" title="Draw it with its JavaScript, the panel's own grid">JS</button>
+          <button type="button" id="scr-mode-glsl" aria-pressed="false" title="Draw it with its GLSL shader, at the screen's resolution">GLSL</button>
+        </div>
+      </div>
+      <div class="scr-miss" id="scr-miss" hidden>
+        <span>Nothing to draw for this pattern yet.</span>
+        <button type="button" class="btn small" id="scr-miss-go">Give it a picture</button>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn small primary" id="scr-open">Open screen</button>
+        <button type="button" class="btn small" id="scr-close-win" hidden>Close window</button>
+        <button type="button" class="btn small" id="scr-setup-open" aria-haspopup="dialog">Pictures …</button>
+      </div>
+      <p class="note" id="scr-says" role="status"></p>
+      <p class="note" id="scr-have"></p>
+    </div>
+
     <div id="insp-set" class="group" hidden>
       <h2>Set from the console</h2>
-      <div class="seg small" role="group" aria-label="How what is set here reaches the panels">
-        <button type="button" id="set-turn" aria-pressed="false" title="As if the selected panel's own knob had been turned: the rules on the left (When a knob turns) decide who else takes it - Solo, Sync or Ripple, and only along the wires when that is on">As a turn</button>
-        <button type="button" id="set-direct" aria-pressed="true" title="Straight to the panels chosen below, whatever the rules on the left say">Direct</button>
-      </div>
-      <div class="set-sub" id="scope-direct">
-        <div class="seg small" role="group" aria-label="Which panels take the value">
-          <button type="button" id="scope-one" aria-pressed="true" title="The selected panels and no other">Selected</button>
-          <button type="button" id="scope-wave" aria-pressed="false" title="Every panel, as a wave from the selected one">Ripple</button>
-          <button type="button" id="scope-all" aria-pressed="false" title="Every panel at once">All</button>
-        </div>
+      <!-- Where a value set here goes: one choice of four. (It was "As a turn | Direct", and under Direct
+           "Selected | Ripple | All" - a Ripple that reached every panel, beside the rules' Ripple that does not.) -->
+      <div class="seg small send-to" role="group" aria-label="Where what is set here goes">
+        <button type="button" id="scope-one" aria-pressed="true" title="The selected panels and no other, whatever the rules say">This panel</button>
+        <button type="button" id="scope-wave" aria-pressed="false" title="Every panel, in a wave out from the selected one, whatever the rules say">Wave to all</button>
+        <button type="button" id="scope-all" aria-pressed="false" title="Every panel at once, whatever the rules say">All at once</button>
+        <button type="button" id="set-turn" aria-pressed="false" title="As if the selected panel's own knob had been turned: the rules (When a knob turns) decide who else takes it">By the rules</button>
       </div>
       <p class="note" id="set-says" style="white-space:pre-line"></p>
       <div class="row" id="set-wait" hidden>
@@ -613,25 +911,6 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       </div>
       <label class="check" title="Off: a recording is knob moves only, and plays on whatever pattern a panel is showing. On: it also holds the pattern the panel was on and every change of it, and switches to them when it plays"><input type="checkbox" id="p-show-rec-pat"> Record patterns too</label>
       <p class="note" id="p-show-state" role="status"></p>
-    </div>
-
-    <div id="insp-screen" class="group" hidden lang="en">
-      <div class="pat-head"><h2>This computer's screen</h2><span class="scr-badge" id="scr-mode-badge">–</span></div>
-      <div id="scr-mini" aria-label="What the screen shows"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scr-win-pill" hidden>Window open</span></div>
-      <div id="scr-quick-row">
-        <span id="scr-cur-pat">–</span>
-        <div class="scr-mode-seg" role="group" aria-label="Render mode for current pattern">
-          <button type="button" id="scr-mode-js" aria-pressed="false" title="Run JavaScript pattern (panel grid)">JS</button>
-          <button type="button" id="scr-mode-glsl" aria-pressed="false" title="Run GLSL fragment shader (full screen resolution)">GLSL</button>
-        </div>
-      </div>
-      <div class="actions">
-        <button type="button" class="btn small primary" id="scr-open">Open screen</button>
-        <button type="button" class="btn small" id="scr-close-win" hidden>Close window</button>
-        <button type="button" class="btn small" id="scr-setup-open" aria-haspopup="dialog">Settings …</button>
-      </div>
-      <p class="note" id="scr-says" role="status"></p>
-      <p class="note" id="scr-have"></p>
     </div>
 
     <div id="insp-hand" class="group" hidden>
@@ -667,15 +946,21 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <span class="note num" id="pat-total"></span>
       <button type="button" class="btn small quiet" id="pat-clear" hidden>Clear</button>
     </div>
-    <form class="pat-add" id="pat-add">
-      <input type="text" id="pat-link" placeholder="Paste community deck or pattern links" autocomplete="off" spellcheck="false" aria-label="Community deck or pattern links">
-      <button type="submit" class="btn">Add</button>
-      <a class="btn" id="pat-open" href="https://patternflow.work/community" target="_blank" rel="noopener">Community ↗</a>
-    </form>
+    <div class="pat-in">
+      <form class="pat-add" id="pat-add">
+        <input type="text" id="pat-link" placeholder="Paste community deck or pattern links" autocomplete="off" spellcheck="false" aria-label="Community deck or pattern links" aria-describedby="pat-says">
+        <button type="submit" class="btn" id="pat-add-go">Add</button>
+        <button type="button" class="btn" id="pat-file-pick" title="Pattern files from this computer: .pfm, with their .json, and shows (.pfs)">Files …</button>
+        <a class="btn" id="pat-open" href="https://patternflow.work/community" target="_blank" rel="noopener">Community ↗</a>
+        <input type="file" id="pat-file" accept=".pfm,.json,.pfs" multiple hidden>
+      </form>
+      <p class="pat-says" id="pat-says" role="status" hidden><span id="pat-says-text"></span><button type="button" class="btn small quiet" id="pat-undo" hidden>Undo</button></p>
+    </div>
+    <p class="note pat-built" id="pat-built" hidden></p>
     <ol class="pat-list" id="pat-list"></ol>
     <h2 id="pat-shows-head" hidden>Performances</h2>
     <ul class="pat-list" id="pat-shows"></ul>
-    <p class="empty" id="pat-empty">Paste a link, or drag a pattern over from the community.</p>
+    <p class="empty" id="pat-empty">Paste a deck's or a pattern's link from the community, or drag one over. Files from this computer work too.</p>
   </section>
 
   <section class="col pat-go" aria-label="Put on the panels">
@@ -683,13 +968,25 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <div class="pat-head"><h2>Panels</h2><button type="button" class="btn small quiet" id="pat-check-all" hidden>Select all</button></div>
       <ul class="pat-panels" id="pat-panels"></ul>
       <p class="empty" id="pat-none">No panels connected</p>
+      <div class="pat-plan" id="pat-plan" hidden>
+        <p id="pat-plan-what"></p>
+        <p class="when" id="pat-plan-when"></p>
+        <p class="moved" id="pat-plan-nums" hidden></p>
+        <ul id="pat-plan-scenes" hidden></ul>
+        <p class="note" id="pat-plan-midi" hidden></p>
+      </div>
       <button type="button" class="btn primary" id="pat-install" disabled>Install</button>
+      <div class="actions" id="pat-confirm" hidden>
+        <button type="button" class="btn primary" id="pat-yes">Empty and install</button>
+        <button type="button" class="btn" id="pat-no">Cancel</button>
+      </div>
+      <p class="note" id="pat-why" hidden></p>
       <p class="note" id="pat-status" role="status"></p>
     </div>
   </section>
 </main>
 
-<main class="pats" id="setup-page" hidden lang="en" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+<main class="pats" id="setup-page" hidden lang="en">
   <section class="col" aria-label="New panels">
     <div class="group">
       <div class="pat-head"><h2>New panels</h2><button type="button" class="btn" id="su-scan">Look for new panels</button></div>
@@ -703,19 +1000,19 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
       <button type="button" class="btn primary" id="su-go" disabled>Bring them in</button>
       <p class="note" id="su-status" role="status"></p>
     </div>
-    <div class="group">
+    <div class="group" id="scr-setup-group">
       <div class="pat-head"><h2>This computer as a screen</h2><button type="button" class="btn" id="scr-join">Add this computer</button></div>
-      <p class="note">A large screen on this computer joins the ensemble as one more panel. The hub gives it a number, a place on the map, the same links, scenes and MIDI channel as any panel, and it shows the pattern of its number as a picture drawn in this browser.</p>
-      <p class="note" id="scr-join-says" role="status"></p>
-      <div class="actions" id="scr-join-more" hidden>
-        <button type="button" class="btn small primary" id="scr-open2">Open screen</button>
-        <button type="button" class="btn small" id="scr-setup-open2" aria-haspopup="dialog">Settings …</button>
-        <button type="button" class="btn small quiet" id="scr-goto-stage">Select on Stage</button>
-      </div>
+      <p class="note" id="scr-join-intro">A large display on this computer joins the ensemble as one more panel. The hub gives it a number, a place on the map, the same links, scenes and MIDI channel as any panel, and it draws the pattern of its number in this browser.</p>
+      <ol class="scr-steps" id="scr-join-more" hidden>
+        <li id="scr-step-1"><span class="lamp" aria-hidden="true"></span><div><b>On the map</b><span id="scr-join-says" role="status"></span></div><button type="button" class="btn small quiet" id="scr-goto-stage">Select on Stage</button></li>
+        <li id="scr-step-2"><span class="lamp" aria-hidden="true"></span><div><b>Pictures</b><span id="scr-step-2-says"></span></div><button type="button" class="btn small" id="scr-setup-open2" aria-haspopup="dialog">Pictures …</button></li>
+        <li id="scr-step-3"><span class="lamp" aria-hidden="true"></span><div><b>Window</b><span id="scr-step-3-says">Drag it to the large display and press F.</span></div><button type="button" class="btn small primary" id="scr-open2">Open screen</button></li>
+      </ol>
     </div>
     <div class="group">
-      <div class="pat-head"><h2>Easing</h2><span class="note" id="ease-v"></span><div class="seg small" role="group" aria-label="Easing into a value from another panel"><button type="button" id="ease-on" aria-pressed="false">On</button><button type="button" id="ease-off" aria-pressed="false">Off</button></div></div>
-      <p class="note">A value that comes from another panel, by Sync as by Ripple, is eased into over the Glide time (Stage page, Ripple). Off: every panel goes there at once, this computer's screen too. It is the hub's setting, kept by the hub; On gives back the Glide it had.</p>
+      <div class="pat-head"><h2>For the show</h2></div>
+      <label class="check"><input type="checkbox" id="cfg-lock"> Lock the panels' long-press menus</label>
+      <p class="note">A long press at a panel opens Patternflow's own screens, such as the list of patterns. Locked, a visitor turns the knobs and nothing else. The hub keeps it.</p>
     </div>
     <div class="group">
       <div class="pat-head"><h2>Panels on this computer's Wi-Fi</h2></div>
@@ -821,15 +1118,51 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
 <dialog class="help" id="help" aria-label="Help">
   <div class="help-head">
     <div class="seg small" role="group" aria-label="Help topics">
-      <button type="button" id="help-tab-midi" aria-pressed="true">MIDI</button>
-      <button type="button" id="help-tab-map" aria-pressed="false">Map</button>
+      <button type="button" id="help-tab-start" aria-pressed="true">Getting started</button>
+      <button type="button" id="help-tab-link" aria-pressed="false">Connecting</button>
+      <button type="button" id="help-tab-map" aria-pressed="false">Stage</button>
       <button type="button" id="help-tab-patterns" aria-pressed="false">Patterns &amp; shows</button>
       <button type="button" id="help-tab-nodes" aria-pressed="false">Nodes</button>
+      <button type="button" id="help-tab-midi" aria-pressed="false">MIDI</button>
     </div>
     <button type="button" class="btn small" id="help-close">Close</button>
   </div>
 
-  <div class="help-body" id="help-midi">
+  <div class="help-body" id="help-start">
+    <p>From a box of panels to a show, in the order it is done. Each step has its own tab with the rest.</p>
+    <ol class="start-steps">
+      <li><span class="n">1</span><div><b>Connect to the hub</b><span>Plug the hub's USB jack into this computer, press <b>USB</b> at the top and pick <b>Patternflow Ensemble</b>. After that the console connects by itself. On the hub's Wi-Fi instead: press <b>Wi-Fi</b> and send its address, also once. No hub at hand: <b>Demo</b> has ten virtual panels.</span><span class="now" id="start-now-link"></span></div></li>
+      <li><span class="n">2</span><div><b>Bring the panels in</b><span>Switch them on. One that has been on this hub comes in by itself. A new one: <b>Setup</b>, <b>Look for new panels</b>, then <b>Bring them in</b>.</span><span class="now" id="start-now-panels"></span></div><button type="button" class="btn small" data-go="setup">Open Setup</button></li>
+      <li><span class="n">3</span><div><b>Place them as they hang</b><span>On the <b>Stage</b>, drag each tile to where its panel is on the wall. <b>Show all marks</b> puts a shape on every panel and the same shape on its tile, so the wall and the map are matched by eye. To make a turn follow a path, right-drag from panel to panel: a wire.</span></div><button type="button" class="btn small" data-go="stage">Open the Stage</button></li>
+      <li><span class="n">4</span><div><b>Give them patterns</b><span><b>Patterns</b>: paste the address of a deck from the community and <b>Add</b>, put the rows in order and tick the panels: <b>Install …</b> says what it will change, and a second press puts the set on them.</span></div><button type="button" class="btn small" data-go="patterns">Open Patterns</button></li>
+      <li><span class="n">5</span><div><b>Choose how a turn spreads</b><span><b>When a knob turns</b> on the Stage: <b>Solo</b> keeps it on its panel, <b>Sync</b> gives it to every panel at once, <b>Ripple</b> sends it out as a wave.</span></div><button type="button" class="btn small" data-go="stage">Open the Stage</button></li>
+      <li><span class="n">6</span><div><b>Keep scenes</b><span>Set the panels as they should look, then <b>Edit</b> under <b>Scenes</b> and <b>Save</b> one row. One press on its button calls it again. A DAW calls them too, with a note on MIDI channel 16.</span><span class="now" id="start-now-scenes"></span></div><button type="button" class="btn small" data-go="stage">Open the Stage</button></li>
+      <li><span class="n">7</span><div><b>Before the doors open</b><span><b>For the show</b> in Setup locks the panels' long-press menus, so a visitor turns knobs and nothing else. In a dark room choose <b>Dark</b> at the top. A phone on the hub's Wi-Fi opens <span class="mono">http://192.168.66.1/</span> as a remote.</span></div><button type="button" class="btn small" data-go="setup">Open Setup</button></li>
+      <li><span class="n">8</span><div><b>A large screen too, if there is one</b><span><b>Add this computer</b> makes this computer's display one more panel: on the map it is the 16:9 tile that says <b>Screen</b>. <b>Pictures …</b> gives each pattern something to draw, <b>Open screen</b> puts it on the display.</span></div><button type="button" class="btn small" data-go="setup">Open Setup</button></li>
+    </ol>
+    <p><b>Ctrl+Z</b> undoes what was done from this console, on any page.</p>
+  </div>
+
+  <div class="help-body" id="help-link" hidden>
+    <p>The console goes to the hub by itself where it can. The line beside <b>Demo · USB · Wi-Fi</b> at the top says how things stand.</p>
+    <section>
+      <table>
+        <tr><th>USB, the first time</th><td>Press <b>USB</b> and pick the port named <b>Patternflow Ensemble</b>. The browser remembers it for this page</td></tr>
+        <tr><th>After that</th><td>Open the console with the hub on the cable and it is connected: nothing to press, no port to pick. Plug the hub in later and the console leaves the demo for it</td></tr>
+        <tr><th>A dot on <b>USB</b></th><td>The hub is on the cable and the console is not on it. One press connects</td></tr>
+        <tr><th><b>USB</b> again</th><td>Pressed while connected over USB, it asks for another port</td></tr>
+        <tr><th>Looking for the hub</th><td>The cable came out, the computer slept, or the hub restarted. The page keeps what it last showed, greyed, and connects again by itself when the port is back. If it does not come back, plug the cable in again or restart the hub; <b>Pick the port …</b> asks the browser for it</td></tr>
+        <tr><th>No hub answers</th><td>The port opened and nothing on it speaks like a hub: a hub that is still starting, or another device. <b>Other port …</b> picks again</td></tr>
+        <tr><th><b>Demo</b></th><td>Virtual panels, no hardware. Until somebody sets the panels it turns knobs by itself, as a visitor would: the line at the bottom left of the map says which panel and knob, and <b>Stop</b> · <b>Play</b> there switch it. A pattern, a knob, brightness or a scene set from here stops it, so what you set stays. Pressed by hand, this tab stays in the demo, hub or no hub, until <b>USB</b> or <b>Wi-Fi</b> is pressed</td></tr>
+        <tr><th>No panels yet</th><td>Connected, and the hub has no panels. One that has been on this hub comes in by itself once it is switched on. <b>Bring panels in</b> on the map opens Setup, where <b>Look for new panels</b> brings in new ones</td></tr>
+        <tr><th><b>Wi-Fi</b></th><td>From a device on the hub's Wi-Fi. A phone just opens <span class="mono">http://192.168.66.1/</span>, and the Stage there is a remote: <b>All panels</b> and the scenes first (the Stage tab has more). With this file open on a laptop, press <b>Wi-Fi</b> and send the hub's address once. A connection that drops (the phone locked, out of reach) is opened again by itself</td></tr>
+        <tr><th>Demo · trying Wi-Fi</th><td>The hub was last on Wi-Fi, and the console has just opened: it tries that address for about ten seconds while the demo runs, and goes to the hub when it answers. No answer: the demo goes on and the log line says so; <b>Wi-Fi</b> tries again. A hub on the cable comes first, and <b>Demo</b> pressed by hand calls it off</td></tr>
+        <tr><th>Panels 10/10 · Hub OK</th><td>Connected: every panel answers and nothing is wrong. Otherwise the line says what is: panels not answering, the hub short of memory or of room for another panel, MIDI out waiting, and while they keep growing: ripples cut short, packets it cannot read, a busy Wi-Fi. The pointer on one says what to do. Press the line for what the hub counts</td></tr>
+      </table>
+    </section>
+  </div>
+
+  <div class="help-body" id="help-midi" hidden>
     <p>Plug the hub's USB jack into the computer and a MIDI device named <b>Patternflow Ensemble</b> appears. It is the same cable as the console.</p>
     <p>This is the plain mapping. It applies while <b>Nodes</b> is off. With Nodes on, <b>Computer → panels</b> below is switched off altogether: MIDI then moves only what the graph wires. What the panels send back to the computer stays the same either way.</p>
     <section>
@@ -861,7 +1194,21 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
 
   <div class="help-body" id="help-map" hidden>
     <section>
-      <h3>2D</h3>
+      <h3>On the Stage</h3>
+      <table>
+        <tr><th>All panels</th><td>Top left: one pattern, brightness and <b>Sleep</b> for every panel at once. ◀ ▶ step the pattern</td></tr>
+        <tr><th>The rules</th><td>On the left (on a phone, last), <b>When a knob turns</b>: one row for every knob and the pattern. <b>Solo</b> keeps a turn on its panel, <b>Sync</b> gives it to every linked panel at once, <b>Ripple</b> sends it out as a wave. The line under the row says what it does, or how the knobs differ when they are not all alike. <b>Knob by knob · Speed · Glide</b> opens a row for each knob and the pattern, how fast a ripple crosses the map, and how softly a value from another panel arrives (0: at once, the screen too). Under <b>K4</b>: whether it steps patterns or is a fourth knob, and which patterns it steps through, how many clicks each</td></tr>
+        <tr><th>Scenes</th><td>Eight of them, kept by the hub. A scene is every panel's pattern and four knobs under a number and a name and, with <b>Save the nodes too</b>, the node graph the hub is running and whether Nodes is on. On the Stage the eight big buttons under <b>Scenes</b> call them: one press. The one called or saved last is the current one, and its button is dark. When what the panels show (their patterns, a knob or a controller set from here) or the graph is no longer what it keeps, it says <b>changed</b> and <b>Save changes to scene N</b> appears - on the node page <b>Save to scene N</b>: one press saves it there. Set it back to where the scene has it and <b>changed</b> goes. <b>Edit</b> turns the buttons into rows, away from Go: a name, <b>Save</b> keeps the present state in that one, ✕ empties it, and <b>Done</b> brings the buttons back. An empty button opens Edit at its row. On the node page the same eight are the small buttons at the right: a press calls a scene, or fills an empty one. A called scene shows what it was saved with, knobs the nodes drive included: the graph gives nothing until a controller speaks or a value of its own moves, and the controllers are put back where they were when the scene was saved, so it goes on from there. Without <b>Save the nodes too</b> one graph serves every scene. From a DAW a scene is called by a note on MIDI channel 16: C1 the first, up to G1 the eighth (in Live: one MIDI track sent to Patternflow Ensemble on channel 16, and in each scene's row a clip with that one note, its Loop off)</td></tr>
+        <tr><th>The side column</th><td>Says what the selected panel is wired to, and removes its wires. Under <b>Set from the console</b>, where a pattern, knob or brightness set there goes: <b>This panel</b> (the selected ones), <b>Wave to all</b> (every panel, in a wave out from this one), <b>All at once</b>, or <b>By the rules</b> - the way a turn of that panel's own knob would go, so the rules on the left decide who else takes it. The first three go whatever the rules say. The line under the buttons says who takes it as things stand, and it stays as you left it</td></tr>
+        <tr><th>A screen</th><td>A computer's display in the ensemble as one more panel (<b>Add this computer</b>, on the right while no panel is chosen, or in Setup). On the map it is drawn as a screen, not a panel: 16:9, a frame round dark glass that says <b>Screen</b>, its number and pattern on top and its four knobs as a thin row under the glass. While this computer draws its picture (its window is open, or it is chosen and its preview runs on the right) the glass shows that picture</td></tr>
+        <tr><th>Undo</th><td><b>Ctrl+Z</b> undoes and <b>Ctrl+Shift+Z</b> (or Ctrl+Y) does again what was done from this console, on any page: panels moved, turned, numbered or named, wires, the rules, values set from here, the node graph and its switch, scenes saved, replaced, emptied, named or called. The arrows at the top right do the same. What a hand at a panel or MIDI did is not a step and is left alone. In a text field Ctrl+Z is that field's own. The steps are this page's: a reload or another connection starts afresh, from the first thing done after it</td></tr>
+        <tr><th>The log</th><td>The line at the bottom of the Stage: the last thing that happened. What was done from this console (a scene called or saved, a pattern or brightness for all panels, the rules, panels moved or wired, Undo) is in the ink's colour, what the hub tells is quieter, a problem is red. A press opens the lines before it, and while it is closed it counts the problems it has not shown. <b>For developers</b> in it shows every line of JSON both ways and sends one of your own</td></tr>
+        <tr><th>Colours</th><td><b>Auto · Light · Dark</b> at the top right. Auto follows the computer; Light or Dark is kept in this browser. In a dark room choose Dark: the map goes dark too, and the panels on it stay dark tiles</td></tr>
+        <tr><th>On a phone</th><td>Or in a window narrower than 1040 pixels: the Stage is one column, laid out as a remote. <b>All panels</b> (pattern, brightness, sleep) and the eight scene buttons come first, then the map and the log, then the panel chosen on the map. The rules come last, folded into one line that says what they are, such as <b>Ripple · K4 steps patterns</b>: press it to open <b>When a knob turns</b> and <b>K4</b>. It stays as you left it. A tile too small for <b>Pattern 3</b> says <b>Pat 3</b> or <b>P3</b></td></tr>
+      </table>
+    </section>
+    <section>
+      <h3>The map (2D)</h3>
       <table>
         <tr><th>Drag a panel</th><td>Move it. It snaps to 0.25 units; hold <kbd>Alt</kbd> for 0.01</td></tr>
         <tr><th>Drag empty space</th><td>Select the panels inside the box</td></tr>
@@ -871,15 +1218,12 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
     </section>
     <section>
       <h3>Wires (both views)</h3>
-      <p>A wire joins two panels. On the left, under <b>When a knob turns</b>, <b>Only along wires</b> is one switch for every knob and the pattern: on, a turn goes only to the panels that can be reached from that panel along wires. Sync reaches them at once; Ripple travels along the wires, round every corner they take, at the Ripple speed. A panel with no wire keeps the turn to itself. Off, it goes to every linked panel as before.</p>
+      <p>A wire joins two panels. On the left, under <b>When a knob turns</b>, <b>Only along wires</b> is one switch for every knob and the pattern: on, a turn goes only to the panels that can be reached from that panel along wires. Sync reaches them at once; Ripple travels along the wires, round every corner they take, at the ripple's Speed (under <b>Knob by knob · Speed · Glide</b>). A panel with no wire keeps the turn to itself. Off, it goes to every linked panel as before.</p>
       <table>
         <tr><th>Right-drag panel → panel</th><td>Join them with a wire. The same again takes the wire away</td></tr>
         <tr><th><kbd>F</kbd></th><td>Wire the selection, as Blender joins vertices. Two panels: a wire between them (or away with it). More: a chain, each to its nearest</td></tr>
         <tr><th><kbd>Ctrl</kbd> + right-drag</th><td>Cut every wire the stroke crosses</td></tr>
         <tr><th><b>Wire</b> button</th><td>The same with the left button: drag panel → panel to join, drag from empty space to cut</td></tr>
-        <tr><th>Scenes</th><td>Eight of them, kept by the hub. A scene is every panel's pattern and four knobs under a number and a name and, with <b>Save the nodes too</b>, the node graph the hub is running and whether Nodes is on. The one called or saved last is the current one. When what the panels show (their patterns, a knob set from here) or the graph is no longer what it keeps, <b>Save to scene N</b> appears - on the Stage under Scenes, and on the node page: one press saves it there. Open <b>Scenes</b> for the list: <b>Go</b> calls one, <b>Save</b> keeps the present state in that one, ✕ empties it. On the node page the same eight are the small buttons at the right: a press calls a scene, or fills an empty one. A called scene shows what it was saved with, knobs the nodes drive included: the graph gives nothing until a controller speaks or a value of its own moves, and the controllers are put back where they were when the scene was saved, so it goes on from there. Without <b>Save the nodes too</b> one graph serves every scene. From a DAW a scene is called by a note on MIDI channel 16: C1 the first, up to G1 the eighth (in Live: one MIDI track sent to Patternflow Ensemble on channel 16, and in each scene's row a clip with that one note, its Loop off)</td></tr>
-        <tr><th>Undo</th><td><b>Ctrl+Z</b> undoes and <b>Ctrl+Shift+Z</b> (or Ctrl+Y) does again what was done from this console, on any page: panels moved, turned, numbered or named, wires, the rules, values set from here, the node graph and its switch, scenes saved, replaced, emptied, named or called. The arrows at the top right do the same. What a hand at a panel or MIDI did is not a step and is left alone. In a text field Ctrl+Z is that field's own. The steps are this page's: a reload or another connection starts afresh</td></tr>
-        <tr><th>The side column</th><td>Says what the selected panel is wired to, and removes its wires. Under <b>Set from the console</b>: <b>As a turn</b> sends a change the way a turn of that panel's own knob would go, so the rules on the left decide who else takes it (the panels its wires lead to when Only along wires is on); <b>Direct</b> sends it to the selected panels, or to every panel, whatever the rules say. The line under the buttons says who takes it as things stand, and it stays as you left it</td></tr>
       </table>
     </section>
     <section>
@@ -900,16 +1244,17 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
   <div class="help-body" id="help-patterns" hidden>
     <section>
       <h3>New panels and firmware (Setup)</h3>
-      <p><b>Setup</b>, at the end of the page buttons. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about twenty seconds each). Afterwards: place the panel on the Stage, give it the set on Patterns.</p>
+      <p><b>Setup</b>, at the end of the page buttons. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about twenty seconds each). Afterwards: place the panel on the Stage, give it the set on Patterns. Before the doors open, <b>For the show</b> locks the panels' long-press menus, so a visitor turns the knobs and nothing else.</p>
       <p>A panel that knows another Wi-Fi in its reach (the room's) joins that and starts no hotspot, and the hub cannot see it. <b>Panels on this computer's Wi-Fi</b> is for those: with this computer on that same Wi-Fi and the USB cable to the hub, tick the panel (or add it by its name, <span class="mono">patternflow-</span> and four digits) and <b>Send them to the hub</b>.</p>
       <h3>Patterns</h3>
       <ol>
         <li>Open <b>Patterns</b> at the top.</li>
-        <li>Copy the address of a pattern or a deck on the community and paste it, then <b>Add</b>. Knob values on the end of the address are fine. Several at once work, and one deck address brings the whole deck.</li>
-        <li>Drag the rows into order. The order is the panels' pattern numbers.</li>
-        <li>Tick the panels on the right and <b>Install</b>. What those panels held is cleared and replaced by the set.</li>
+        <li>Copy the address of a pattern or a deck on the community and paste it, then <b>Add</b>. Knob values on the end of the address are fine. Several at once work, and one deck address brings the whole deck. What came, or why it did not, stands under the box, and an address that did not come stays in the box to try again. <b>Files …</b> takes pattern files from this computer.</li>
+        <li>Put the rows in order with ↑ and ↓, or drag them. The order is the panels' pattern numbers, after the patterns built into the panels.</li>
+        <li>On the right each panel says which patterns it holds now. Tick the panels and press <b>Install …</b>. It first says what it is about to do: how many panels it empties, about how long that takes, and which numbers will be other patterns, with the scenes that call them. The second press does it.</li>
         <li>When it is done every row has a ▶: it plays that pattern on every panel.</li>
       </ol>
+      <p>A scene keeps a pattern number for each panel, and so does a Program Change from a DAW. After a set in another order those numbers are other patterns: call each scene that was named, choose its patterns again and save it.</p>
       <p>This computer fetches the files from the community and sends them to the panels through the hub. It needs the internet, and the USB cable to the hub.</p>
     </section>
     <section>
@@ -958,200 +1303,213 @@ dialog.sheet .help-head { z-index: 4; flex-wrap: wrap; }
   </div>
 </dialog>
 
-<dialog class="help sheet" id="scr-setup" aria-label="PC Screen Settings" lang="en">
+<dialog class="help sheet studio" id="scr-setup" aria-label="The screen's pictures" lang="en">
   <div class="help-head">
-    <h2 class="sheet-title">PC Screen</h2>
+    <h2 class="sheet-title">The screen's pictures</h2>
     <span class="scrs-head-meta" id="scrs-status"></span>
     <button type="button" class="btn small primary" id="scrs-open">Open screen</button>
     <button type="button" class="btn small" id="scrs-close-win" hidden>Close window</button>
     <button type="button" class="btn small" id="scrs-close">Close</button>
   </div>
-  <div class="help-body">
-    <section class="scrs-top">
-      <div class="scrs-preview-card">
-        <div id="scrs-preview" aria-label="Live screen preview"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scrs-win-pill" hidden>Live mirror</span></div>
-        <div class="scrs-preview-bar">
-          <button type="button" class="btn small" id="scrs-prev" aria-label="Previous pattern" title="Previous pattern">◀</button>
-          <span id="scrs-pat-now">–</span>
-          <button type="button" class="btn small" id="scrs-next" aria-label="Next pattern" title="Next pattern">▶</button>
-          <div class="scr-mode-seg" role="group" aria-label="Current pattern render mode">
-            <button type="button" id="scrs-cur-js" aria-pressed="false">JS</button>
-            <button type="button" id="scrs-cur-glsl" aria-pressed="false">GLSL</button>
-          </div>
+  <div class="studio-body">
+    <aside class="studio-list" id="scrs-list-wrap" aria-label="Patterns">
+      <div class="studio-list-head">
+        <span id="scrs-summary"></span>
+        <button type="button" class="btn small quiet" id="scrs-next-missing" title="The next pattern the screen has no picture for">Next without one</button>
+      </div>
+      <ol class="studio-rows" id="scrs-list" role="listbox" aria-label="Patterns, and what the screen draws for each" tabindex="0"></ol>
+      <div class="studio-list-foot">
+        <button type="button" class="btn small" id="scrs-import" title="Import .js, .glsl or .deck.json files. Each goes to the pattern of its name">Import files …</button>
+        <button type="button" class="btn small" id="scrs-export" title="Every picture, code and shader, as one .deck.json file">Export deck</button>
+        <button type="button" class="btn small" id="scrs-fetch-all" hidden>Fetch from the community</button>
+      </div>
+    </aside>
+
+    <section class="studio-main" aria-label="The pattern on the screen">
+      <div class="studio-title">
+        <h3 id="scrs-pat-now">–</h3>
+        <button type="button" class="btn small" id="scrs-prev" aria-label="Previous pattern" title="Previous pattern (↑)">◀</button>
+        <button type="button" class="btn small" id="scrs-next" aria-label="Next pattern" title="Next pattern (↓)">▶</button>
+        <div class="scr-mode-seg" id="scrs-cur-seg" role="group" aria-label="What draws this pattern">
+          <button type="button" id="scrs-cur-js" aria-pressed="false">JS</button>
+          <button type="button" id="scrs-cur-glsl" aria-pressed="false">GLSL</button>
         </div>
-        <p class="note mono" id="scrs-meta"></p>
       </div>
 
-      <div class="scrs-display">
-        <div class="scrs-grid2">
-          <label class="field"><span>Shader resolution</span><select id="scr-res-preset">
-            <option value="auto">Auto (the window's own pixels)</option>
-            <option value="1920x1080">1920 × 1080 (Full HD, about 2 MP)</option>
-            <option value="1280x720">1280 × 720 (HD, about 0.9 MP)</option>
-            <option value="2560x1440">2560 × 1440 (QHD, about 3.7 MP)</option>
-            <option value="3840x2160">3840 × 2160 (4K, about 8.3 MP)</option>
-            <option value="2048x1024">2048 × 1024 (about 2.1 MP)</option>
-            <option value="1024x512">1024 × 512 (about 0.5 MP)</option>
-            <option value="1080x1080">1080 × 1080 (about 1.2 MP)</option>
-            <option value="1080x1920">1080 × 1920 (about 2.1 MP)</option>
-            <option value="custom">Custom (px) …</option>
-          </select></label>
+      <div id="scrs-preview" aria-label="The screen, as it draws this pattern"><div class="scr-area"></div><span class="scr-label"></span><span class="scr-win-pill" id="scrs-win-pill" hidden>Live from the window</span></div>
+      <p class="note mono" id="scrs-meta"></p>
 
-          <div class="field"><span>Rotation</span>
-            <div class="seg small" role="group" aria-label="Screen rotation">
-              <button type="button" id="scr-turn-0" aria-pressed="true">0°</button>
-              <button type="button" id="scr-turn-90" aria-pressed="false">90°</button>
-              <button type="button" id="scr-turn-180" aria-pressed="false">180°</button>
-              <button type="button" id="scr-turn-270" aria-pressed="false">270°</button>
+      <div class="studio-drop" id="scrs-drop">
+        <textarea id="scrs-paste" rows="3" spellcheck="false" autocomplete="off" aria-describedby="scrs-paste-says"
+          placeholder="Paste the pattern's code here — its JavaScript, its shader from Pattern Lab, a wall shader, a community link or a deck file. Or drop the file. Ctrl+V works anywhere in this window."></textarea>
+        <div class="studio-drop-foot">
+          <span class="scrs-status" id="scrs-paste-says" role="status"></span>
+          <button type="button" class="btn small" id="scrs-paste-btn" title="Take what is on the clipboard">Paste clipboard</button>
+          <button type="button" class="btn small" id="scrs-paste-file" title="A .js, .glsl or .deck.json file">File …</button>
+          <button type="button" class="btn small primary" id="scrs-paste-go" disabled>Use it</button>
+        </div>
+      </div>
+
+      <details class="more studio-fold" id="scrs-source">
+        <summary>Edit its code or shader, write one with an AI, or put a wall shader in its place</summary>
+        <div class="scrs-editor" id="scrs-editor">
+          <div class="scrs-ed-head">
+            <div class="seg small" role="group" aria-label="Which part of the picture">
+              <button type="button" id="scrs-tab-btn-js" aria-pressed="true">JS code</button>
+              <button type="button" id="scrs-tab-btn-glsl" aria-pressed="false">GLSL shader</button>
+              <button type="button" id="scrs-tab-btn-prompt" aria-pressed="false">AI prompt</button>
+              <button type="button" id="scrs-tab-btn-wall" aria-pressed="false">Wall / black</button>
+            </div>
+          </div>
+
+          <div class="scrs-ed-pane" id="scrs-pane-js">
+            <div class="actions">
+              <button type="button" class="btn small" id="scrs-js-paste-btn">Paste clipboard</button>
+              <button type="button" class="btn small" id="scrs-js-file-btn">Load .js file …</button>
+              <button type="button" class="btn small" id="scrs-js-copy-btn">Copy JS</button>
+              <button type="button" class="btn small quiet" id="scrs-js-clear-btn">Remove JS</button>
+            </div>
+            <textarea class="scrs-code" id="scrs-code-js" spellcheck="false" autocomplete="off" aria-label="Pattern JavaScript code" placeholder="Patternflow JavaScript (export function draw(display, params, time) { ... })"></textarea>
+            <form class="pat-add" id="scrs-from-js">
+              <input type="text" id="scrs-url-js" placeholder="Or fetch from a community pattern link or .js URL" autocomplete="off" spellcheck="false" aria-label="URL for JS code">
+              <button type="submit" class="btn small">Get</button>
+            </form>
+            <p class="scrs-status" id="scrs-js-says" role="status"></p>
+            <div class="actions">
+              <button type="button" class="btn small primary" id="scrs-js-apply" disabled>Save and draw with JS</button>
+              <button type="button" class="btn small" id="scrs-js-save-only" hidden>Save JS only</button>
+            </div>
+          </div>
+
+          <div class="scrs-ed-pane" id="scrs-pane-glsl" hidden>
+            <div class="actions">
+              <button type="button" class="btn small" id="scrs-glsl-paste-btn">Paste clipboard</button>
+              <button type="button" class="btn small" id="scrs-glsl-file-btn">Load .glsl file …</button>
+              <button type="button" class="btn small" id="scrs-glsl-copy-btn">Copy GLSL</button>
+              <button type="button" class="btn small" id="scrs-glsl-clean-btn" hidden title="Strip #version, precision, out vec4, and duplicate built-in uniforms">Clean wrapper</button>
+              <button type="button" class="btn small" id="scrs-glsl-to-prompt">AI prompt →</button>
+              <button type="button" class="btn small quiet" id="scrs-glsl-clear-btn">Remove GLSL</button>
+            </div>
+            <textarea class="scrs-code" id="scrs-code-glsl" spellcheck="false" autocomplete="off" aria-label="GLSL fragment shader" placeholder="GLSL ES 3.00 (void mainImage(out vec4 fragColor, in vec2 fragCoord) { ... }). Markdown ```glsl fences are stripped"></textarea>
+            <form class="pat-add" id="scrs-from-glsl">
+              <input type="text" id="scrs-url-glsl" placeholder="Or fetch from a .glsl URL" autocomplete="off" spellcheck="false" aria-label="URL for GLSL shader">
+              <button type="submit" class="btn small">Get</button>
+            </form>
+            <p class="scrs-status" id="scrs-glsl-says" role="status"></p>
+            <div class="actions">
+              <button type="button" class="btn small primary" id="scrs-glsl-apply" disabled>Save and draw with GLSL</button>
+              <button type="button" class="btn small" id="scrs-glsl-save-only" hidden>Save GLSL only</button>
+            </div>
+          </div>
+
+          <div class="scrs-ed-pane" id="scrs-pane-prompt" hidden>
+            <div class="actions">
+              <div class="seg small" role="group" aria-label="Prompt mode">
+                <button type="button" id="scrs-pm-convert" aria-pressed="true">Convert JS → GLSL</button>
+                <button type="button" id="scrs-pm-new-glsl" aria-pressed="false">New GLSL shader</button>
+                <button type="button" id="scrs-pm-new-js" aria-pressed="false">New JS pattern</button>
+              </div>
+              <button type="button" class="btn small primary" id="scrs-pm-copy">Copy prompt</button>
+              <button type="button" class="btn small" id="scrs-pm-paste-reply">Paste the reply →</button>
+            </div>
+            <div class="scrs-pm-meta" id="scrs-pm-meta"></div>
+            <div id="scrs-pm-convert-fields">
+              <label class="field"><span>Extra instructions for the AI (optional)</span><input type="text" id="scrs-pm-notes" placeholder="e.g. softer glow on LED wall, crisp anti-aliased lines, preserve high contrast"></label>
+            </div>
+            <div id="scrs-pm-new-fields" class="scrs-grid2" hidden>
+              <label class="field"><span>Visual idea (optional)</span><input type="text" id="scrs-pm-idea" placeholder="e.g. minimalist monochrome wave interference with breathing pulse"></label>
+              <label class="field"><span>Knobs (optional)</span><input type="text" id="scrs-pm-knobs" placeholder="Hue=0..1, Speed=0..3, Density=1..12, Glow=0..1"></label>
+            </div>
+            <textarea class="scrs-code readonly" id="scrs-pm-out" readonly spellcheck="false" aria-label="Generated AI prompt"></textarea>
+          </div>
+
+          <div class="scrs-ed-pane" id="scrs-pane-wall" hidden>
+            <p class="note">On this screen only, draw a wall shader in this pattern's place, or nothing at all.</p>
+            <div class="actions" id="scrs-wall-picks"></div>
+            <label class="field"><span>Or paste a standalone wall shader (gl_FragColor / u_res / u_k / u_phase)</span>
+              <textarea class="scrs-code" id="scrs-code-wall" spellcheck="false" autocomplete="off" placeholder="precision highp float;&#10;uniform vec2 u_res; uniform vec4 u_k; uniform float u_phase; uniform float u_time;&#10;void main() { ... gl_FragColor = ...; }"></textarea>
+            </label>
+            <p class="scrs-status" id="scrs-wall-says" role="status"></p>
+            <div class="actions">
+              <button type="button" class="btn small primary" id="scrs-wall-apply" disabled>Draw this wall shader</button>
+              <button type="button" class="btn small" id="scrs-wall-black">Draw nothing (black)</button>
             </div>
           </div>
         </div>
-        <p class="note">The picture always fills the screen, turned or not. A shader's resolution is how many pixels it draws; the shape is the screen's.</p>
+      </details>
 
-        <div class="scrs-scale-bar" id="scr-scale-row">
-          <span>GLSL render scale (Auto)</span>
-          <div class="seg small" role="group" aria-label="GLSL render scale">
-            <button type="button" id="scr-scale-0.5" aria-pressed="false">0.5×</button>
-            <button type="button" id="scr-scale-0.75" aria-pressed="false">0.75×</button>
-            <button type="button" id="scr-scale-1" aria-pressed="false">1×</button>
-            <button type="button" id="scr-scale-dpr" aria-pressed="true">HiDPI</button>
-          </div>
-        </div>
+      <details class="more studio-fold" id="scrs-display">
+        <summary>How the picture sits on the display <span class="note mono" id="scrs-display-sum"></span></summary>
+        <div class="scrs-display">
+          <div class="scrs-grid2">
+            <label class="field"><span>Shader resolution</span><select id="scr-res-preset">
+              <option value="auto">Auto (the window's own pixels)</option>
+              <option value="1920x1080">1920 × 1080 (Full HD, about 2 MP)</option>
+              <option value="1280x720">1280 × 720 (HD, about 0.9 MP)</option>
+              <option value="2560x1440">2560 × 1440 (QHD, about 3.7 MP)</option>
+              <option value="3840x2160">3840 × 2160 (4K, about 8.3 MP)</option>
+              <option value="2048x1024">2048 × 1024 (about 2.1 MP)</option>
+              <option value="1024x512">1024 × 512 (about 0.5 MP)</option>
+              <option value="1080x1080">1080 × 1080 (about 1.2 MP)</option>
+              <option value="1080x1920">1080 × 1920 (about 2.1 MP)</option>
+              <option value="custom">Custom (px) …</option>
+            </select></label>
 
-        <div class="scrs-res-row" id="scr-res-custom" hidden>
-          <input type="number" id="scr-res-w" min="64" max="4096" step="1" value="1920" aria-label="Custom width in pixels">
-          <span class="sep">×</span>
-          <input type="number" id="scr-res-h" min="64" max="4096" step="1" value="1080" aria-label="Custom height in pixels">
-          <button type="button" class="btn small" id="scr-res-swap" title="Swap width and height">⇄ Swap</button>
-          <span class="note">px</span>
-        </div>
-
-        <div class="scrs-grid2">
-          <label class="field"><span>JS pattern fit</span><select id="scr-fit">
-            <option value="contain">Pixel-perfect (whole pixels)</option>
-            <option value="fit">Fit to frame</option>
-            <option value="cover">Fill frame (cropped)</option>
-            <option value="stretch">Stretch to fill</option>
-          </select></label>
-          <label class="field"><span>GLSL framing</span><select id="scr-glsl-fit">
-            <option value="full">Fill output resolution</option>
-            <option value="panel">Match panel aspect</option>
-          </select></label>
-        </div>
-
-        <div class="scrs-grid2">
-          <label class="field"><span>Tall patterns (64×128)</span><select id="scr-upright">
-            <option value="1">Standing up</option>
-            <option value="0">On their side (90°)</option>
-          </select></label>
-          <label class="check" style="align-self:end;padding-bottom:4px"><input type="checkbox" id="scr-hud" checked> Show HUD overlay on screen</label>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <div class="scrs-bar">
-        <h3>Patterns</h3>
-        <span class="note" id="scrs-summary"></span>
-        <span class="grow"></span>
-        <button type="button" class="btn small" id="scrs-all-js" title="Switch every pattern that has JS code to JS mode">All → JS</button>
-        <button type="button" class="btn small" id="scrs-all-glsl" title="Switch every pattern that has a GLSL shader to GLSL mode">All → GLSL</button>
-        <button type="button" class="btn small" id="scrs-import" title="Import .js, .glsl, or .deck.json files">Import files…</button>
-        <button type="button" class="btn small" id="scrs-export" title="Export all screen patterns (JS + GLSL) as a .deck.json file">Export deck</button>
-        <button type="button" class="btn small" id="scrs-fetch-all" hidden>Fetch community</button>
-      </div>
-
-      <div class="scrs-editor" id="scrs-editor" hidden>
-        <div class="scrs-ed-head">
-          <strong id="scrs-ed-title">Pattern</strong>
-          <div class="seg small" role="group" aria-label="Pattern editor section">
-            <button type="button" id="scrs-tab-btn-js" aria-pressed="true">JS Code</button>
-            <button type="button" id="scrs-tab-btn-glsl" aria-pressed="false">GLSL Shader</button>
-            <button type="button" id="scrs-tab-btn-prompt" aria-pressed="false">AI Prompt</button>
-            <button type="button" id="scrs-tab-btn-wall" aria-pressed="false">Wall / Replace</button>
-          </div>
-          <button type="button" class="btn small" id="scrs-ed-close">Done</button>
-        </div>
-
-        <div class="scrs-ed-pane" id="scrs-pane-js">
-          <div class="actions">
-            <button type="button" class="btn small" id="scrs-js-paste-btn">Paste clipboard</button>
-            <button type="button" class="btn small" id="scrs-js-file-btn">Load .js file…</button>
-            <button type="button" class="btn small" id="scrs-js-copy-btn">Copy JS</button>
-            <button type="button" class="btn small quiet" id="scrs-js-clear-btn">Remove JS</button>
-          </div>
-          <textarea class="scrs-code" id="scrs-code-js" spellcheck="false" autocomplete="off" aria-label="Pattern JavaScript code" placeholder="Paste Patternflow JavaScript here (export function draw(display, params, time) { ... }), or load a .js file"></textarea>
-          <form class="pat-add" id="scrs-from-js">
-            <input type="text" id="scrs-url-js" placeholder="Or fetch from a community pattern link or .js URL" autocomplete="off" spellcheck="false" aria-label="URL for JS code">
-            <button type="submit" class="btn small">Get</button>
-          </form>
-          <p class="scrs-status" id="scrs-js-says" role="status"></p>
-          <div class="actions">
-            <button type="button" class="btn small primary" id="scrs-js-apply" disabled>Apply &amp; use JS</button>
-            <button type="button" class="btn small" id="scrs-js-save-only" hidden>Save JS only</button>
-          </div>
-        </div>
-
-        <div class="scrs-ed-pane" id="scrs-pane-glsl" hidden>
-          <div class="actions">
-            <button type="button" class="btn small" id="scrs-glsl-paste-btn">Paste clipboard</button>
-            <button type="button" class="btn small" id="scrs-glsl-file-btn">Load .glsl file…</button>
-            <button type="button" class="btn small" id="scrs-glsl-copy-btn">Copy GLSL</button>
-            <button type="button" class="btn small" id="scrs-glsl-clean-btn" hidden title="Strip #version, precision, out vec4, and duplicate built-in uniforms">Clean wrapper</button>
-            <button type="button" class="btn small" id="scrs-glsl-to-prompt">AI Prompt →</button>
-            <button type="button" class="btn small quiet" id="scrs-glsl-clear-btn">Remove GLSL</button>
-          </div>
-          <textarea class="scrs-code" id="scrs-code-glsl" spellcheck="false" autocomplete="off" aria-label="GLSL fragment shader" placeholder="Paste GLSL ES 3.00 shader here (void mainImage(out vec4 fragColor, in vec2 fragCoord) { ... }) — markdown ```glsl fences are stripped automatically"></textarea>
-          <form class="pat-add" id="scrs-from-glsl">
-            <input type="text" id="scrs-url-glsl" placeholder="Or fetch from a .glsl URL" autocomplete="off" spellcheck="false" aria-label="URL for GLSL shader">
-            <button type="submit" class="btn small">Get</button>
-          </form>
-          <p class="scrs-status" id="scrs-glsl-says" role="status"></p>
-          <div class="actions">
-            <button type="button" class="btn small primary" id="scrs-glsl-apply" disabled>Apply &amp; use GLSL</button>
-            <button type="button" class="btn small" id="scrs-glsl-save-only" hidden>Save GLSL only</button>
-          </div>
-        </div>
-
-        <div class="scrs-ed-pane" id="scrs-pane-prompt" hidden>
-          <div class="actions">
-            <div class="seg small" role="group" aria-label="Prompt mode">
-              <button type="button" id="scrs-pm-convert" aria-pressed="true">Convert JS → GLSL</button>
-              <button type="button" id="scrs-pm-new-glsl" aria-pressed="false">New GLSL Shader</button>
-              <button type="button" id="scrs-pm-new-js" aria-pressed="false">New JS Pattern</button>
+            <div class="field"><span>Rotation</span>
+              <div class="seg small" role="group" aria-label="Screen rotation">
+                <button type="button" id="scr-turn-0" aria-pressed="true">0°</button>
+                <button type="button" id="scr-turn-90" aria-pressed="false">90°</button>
+                <button type="button" id="scr-turn-180" aria-pressed="false">180°</button>
+                <button type="button" id="scr-turn-270" aria-pressed="false">270°</button>
+              </div>
             </div>
-            <button type="button" class="btn small primary" id="scrs-pm-copy">Copy prompt</button>
-            <button type="button" class="btn small" id="scrs-pm-paste-reply">Paste AI reply →</button>
           </div>
-          <div class="scrs-pm-meta" id="scrs-pm-meta"></div>
-          <div id="scrs-pm-convert-fields">
-            <label class="field"><span>Extra instructions for AI (optional)</span><input type="text" id="scrs-pm-notes" placeholder="e.g. softer glow on LED wall, crisp anti-aliased lines, preserve high contrast"></label>
-          </div>
-          <div id="scrs-pm-new-fields" class="scrs-grid2" hidden>
-            <label class="field"><span>Visual idea (optional)</span><input type="text" id="scrs-pm-idea" placeholder="e.g. minimalist monochrome wave interference with breathing pulse"></label>
-            <label class="field"><span>Knobs (optional)</span><input type="text" id="scrs-pm-knobs" placeholder="Hue=0..1, Speed=0..3, Density=1..12, Glow=0..1"></label>
-          </div>
-          <textarea class="scrs-code readonly" id="scrs-pm-out" readonly spellcheck="false" aria-label="Generated AI prompt"></textarea>
-        </div>
+          <p class="note">The picture always fills the screen, turned or not. A shader's resolution is how many pixels it draws; the shape is the screen's.</p>
 
-        <div class="scrs-ed-pane" id="scrs-pane-wall" hidden>
-          <p class="note">Assign a built-in / spare wall shader to this pattern slot on this PC screen only, or clear the slot to black.</p>
-          <div class="actions" id="scrs-wall-picks"></div>
-          <label class="field"><span>Or paste a standalone wall shader (gl_FragColor / u_res / u_k / u_phase)</span>
-            <textarea class="scrs-code" id="scrs-code-wall" spellcheck="false" autocomplete="off" placeholder="precision highp float;&#10;uniform vec2 u_res; uniform vec4 u_k; uniform float u_phase; uniform float u_time;&#10;void main() { ... gl_FragColor = ...; }"></textarea>
-          </label>
-          <p class="scrs-status" id="scrs-wall-says" role="status"></p>
+          <div class="scrs-scale-bar" id="scr-scale-row">
+            <span>GLSL render scale (Auto)</span>
+            <div class="seg small" role="group" aria-label="GLSL render scale">
+              <button type="button" id="scr-scale-0.5" aria-pressed="false">0.5×</button>
+              <button type="button" id="scr-scale-0.75" aria-pressed="false">0.75×</button>
+              <button type="button" id="scr-scale-1" aria-pressed="false">1×</button>
+              <button type="button" id="scr-scale-dpr" aria-pressed="true">HiDPI</button>
+            </div>
+          </div>
+
+          <div class="scrs-res-row" id="scr-res-custom" hidden>
+            <input type="number" id="scr-res-w" min="64" max="4096" step="1" value="1920" aria-label="Custom width in pixels">
+            <span class="sep">×</span>
+            <input type="number" id="scr-res-h" min="64" max="4096" step="1" value="1080" aria-label="Custom height in pixels">
+            <button type="button" class="btn small" id="scr-res-swap" title="Swap width and height">⇄ Swap</button>
+            <span class="note">px</span>
+          </div>
+
+          <div class="scrs-grid2">
+            <label class="field"><span>JS pattern fit</span><select id="scr-fit">
+              <option value="contain">Pixel-perfect (whole pixels)</option>
+              <option value="fit">Fit to frame</option>
+              <option value="cover">Fill frame (cropped)</option>
+              <option value="stretch">Stretch to fill</option>
+            </select></label>
+            <label class="field"><span>GLSL framing</span><select id="scr-glsl-fit">
+              <option value="full">Fill output resolution</option>
+              <option value="panel">Match panel aspect</option>
+            </select></label>
+          </div>
+
+          <div class="scrs-grid2">
+            <label class="field"><span>Tall patterns (64×128)</span><select id="scr-upright">
+              <option value="1">Standing up</option>
+              <option value="0">On their side (90°)</option>
+            </select></label>
+            <label class="check" style="align-self:end;padding-bottom:4px"><input type="checkbox" id="scr-hud" checked> Show what changed on the screen for a moment</label>
+          </div>
           <div class="actions">
-            <button type="button" class="btn small primary" id="scrs-wall-apply" disabled>Apply wall shader</button>
-            <button type="button" class="btn small" id="scrs-wall-black">Set to black (empty)</button>
+            <button type="button" class="btn small" id="scrs-all-js" title="Every pattern that has JS code is drawn by it">All → JS</button>
+            <button type="button" class="btn small" id="scrs-all-glsl" title="Every pattern that has a GLSL shader is drawn by it">All → GLSL</button>
           </div>
         </div>
-      </div>
-
-      <p class="note">Click any row to preview it on the screen. Switch between <b>JS</b> (panel grid) and <b>GLSL</b> (full resolution) directly per row, or drop <span class="mono">.js</span>, <span class="mono">.glsl</span>, or <span class="mono">.deck.json</span> files onto the list.</p>
-      <div id="scrs-list-wrap">
-        <table id="scrs-list"><thead><tr><th class="num">#</th><th>Pattern</th><th>Mode</th><th>Actions</th><th>Status</th></tr></thead><tbody></tbody></table>
-      </div>
+      </details>
     </section>
   </div>
   <input type="file" id="scrs-file-multi" multiple hidden accept=".js,.mjs,.txt,.glsl,.frag,.fs,.json">

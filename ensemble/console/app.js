@@ -19,6 +19,7 @@
   const LINK_LABEL = { solo: 'Solo', sync: 'Sync', ripple: 'Ripple' };
   const CHANNEL_LABEL = ['K1', 'K2', 'K3', 'K4', 'Pattern'];
   const TILE_W = 0.84, TILE_H = 0.42;   // a panel on the map, in map units (128 x 64 LEDs)
+  const SCREEN_H = TILE_W * 9 / 16;      // a screen: as wide as a panel, 16:9 like the displays it stands for
   // The mark a panel shows while it is identified, by its number: a shape and
   // a colour, both stepping with the number (1 red circle, 2 green square,
   // 3 blue triangle, 4 yellow circle, ...; twelve different marks). The same
@@ -47,7 +48,7 @@
     // The hub's scenes: panels in each, names, marks of their content (h) and of the programs they keep (k),
     // the one called or saved last, this console's copies of them (data; part: one on its way), and whether
     // a knob was set from here since the current one was called.
-    scn: { u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, touched: false, canGet: false, data: Array(8).fill(undefined), part: Array(8).fill(null) },
+    scn: { u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, mine: new Map(), canGet: false, data: Array(8).fill(undefined), part: Array(8).fill(null), edit: false },
     hub: null,
     waves: [],               // rings being drawn
     wires: [],               // hub index -> a bit for every panel it is wired to
@@ -81,19 +82,128 @@
     for (const id of ids) $(id).setAttribute('aria-pressed', String(id === on));
   }
 
+  // The log. Closed it is one line at the bottom of the Stage: the last thing that happened. The lines
+  // of what was done from here ('did') are the ink's colour, the hub's own are quieter, and a problem is red.
+  // Every line of JSON ('raw' in, 'me' out) is for developers: in the log, never on its one line.
   const logEl = $('log');
+  const LOG = { open: false, unseen: 0 };
+  function logStamp() {
+    const stamp = document.createElement('span');
+    stamp.className = 't';
+    stamp.textContent = new Date().toTimeString().slice(0, 8) + '  ';
+    return stamp;
+  }
   function log(kind, text) {
     const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 30;
     const row = document.createElement('div');
     if (kind) row.className = kind;
-    const d = new Date();
-    const stamp = document.createElement('span');
-    stamp.className = 't';
-    stamp.textContent = d.toTimeString().slice(0, 8) + '  ';
-    row.append(stamp, text);
+    row.append(logStamp(), text);
     logEl.append(row);
     while (logEl.childElementCount > 400) logEl.firstElementChild.remove();
     if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+    if (kind !== 'raw' && kind !== 'me') logLast(row);
+    if (kind === 'err' && !LOG.open) { LOG.unseen++; logOpenSays(); }
+    return row;
+  }
+  function logLast(row) {
+    const last = $('log-last');
+    last.className = 'log-last' + (row && row.className ? ' ' + row.className : '');
+    if (row) last.replaceChildren(...[...row.childNodes].map((n) => n.cloneNode(true)));
+    else last.textContent = 'Nothing yet';
+    last.title = row ? row.textContent : '';
+  }
+  function logOpenSays() {
+    const o = $('log-open');
+    o.textContent = LOG.open ? 'Close' : 'Open';
+    if (!LOG.open && LOG.unseen) {
+      const b = document.createElement('span');
+      b.className = 'bad';
+      b.textContent = ` · ${nOf(LOG.unseen, 'problem')}`;
+      o.append(b);
+    }
+  }
+  function logShow(open) {
+    LOG.open = open;
+    if (open) LOG.unseen = 0;
+    $('log-more').hidden = !open;
+    $('log-box').classList.toggle('open', open);
+    $('log-line').setAttribute('aria-expanded', String(open));
+    $('log-line').title = open ? 'Close the log' : 'Open the log';
+    logOpenSays();
+    if (open) logEl.scrollTop = logEl.scrollHeight;
+    try { localStorage.setItem('pfe-log-open', open ? '1' : '0'); } catch (_) { /* no storage here */ }
+  }
+  // One column (a phone): the rules are a line under the rest until pressed, and stay as they were left.
+  function rulesShow(open) {
+    $('rules-rest').classList.toggle('open', open);
+    $('rules-fold').setAttribute('aria-expanded', String(open));
+    $('rules-fold').title = open ? 'Close the rules' : 'Open the rules';
+    $('rules-fold-open').textContent = open ? 'Close' : 'Open';
+    try { localStorage.setItem('pfe-rules-open', open ? '1' : '0'); } catch (_) { /* no storage here */ }
+  }
+  // What was done from here, in words. Done again within a moment (a slider moving, the same pattern
+  // for each of the selected panels) it is the same line, brought up to date, not a line more.
+  const DID_JOIN = 2500;
+  const DID = { quiet: false };
+  function did(what, key, who) {
+    const last = logEl.lastElementChild;
+    const d = last && last.did;
+    if (d && key && d.key === key && performance.now() - d.at < DID_JOIN) {
+      if (who) d.who.add(who);
+      d.what = what;
+      d.at = performance.now();
+      last.replaceChildren(logStamp(), didText(d));
+      logLast(last);
+      return;
+    }
+    const n = { key, what, who: new Set(who ? [who] : []), at: performance.now() };
+    const row = log('did', didText(n));
+    row.did = n;
+  }
+  // The demo plays by itself, as if somebody were at the panels, so the page shows what it is for before
+  // anyone touches it. The map says so while it does, and which panel and knob it is turning. It stops as
+  // soon as somebody sets the panels (a pattern, a knob, brightness, sleep, a scene called, a virtual knob
+  // turned): what they set stays as they set it. Stop and Play on the map are kept in this browser.
+  const DEMO = { auto: false, why: '' };
+  function demoPlayStart() {
+    let kept = null;
+    try { kept = localStorage.getItem('pfe-demo-auto'); } catch (_) { /* no storage here */ }
+    DEMO.auto = kept !== '0' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    DEMO.why = '';
+    demoPlaySays();
+  }
+  function demoPlay(on, why) {
+    DEMO.auto = on;
+    DEMO.why = why || '';
+    demoPlaySays();
+  }
+  function demoTookOver() {
+    if (DEMO.auto && S.mode === 'demo') demoPlay(false, 'you');
+  }
+  function demoPlaySays() {
+    const box = $('demo-play');
+    box.hidden = S.mode !== 'demo';
+    if (box.hidden) return;
+    const t = S.transport, a = t && t.name === 'demo' ? t.auto : null;
+    box.classList.toggle('on', DEMO.auto);
+    box.classList.toggle('turning', !!a);
+    let says;
+    if (!DEMO.auto) says = DEMO.why === 'you' ? 'Auto-play off: the panels are yours' : 'Auto-play is off';
+    else if (a) {
+      const id = t.idOfSim(a.panel);
+      says = `Auto-play: panel ${id != null ? id : '?'} · ${a.knob === 3 && S.cfg && S.cfg.k4 ? 'pattern' : 'K' + (a.knob + 1)}`;
+    } else says = 'Auto-play: the demo turns knobs';
+    if ($('demo-play-says').textContent !== says) $('demo-play-says').textContent = says;
+    $('demo-play-btn').textContent = DEMO.auto ? 'Stop' : 'Play';
+    $('demo-play-btn').title = DEMO.auto ? 'Stop turning knobs by itself' : 'Turn knobs by itself again, as if somebody were at the panels';
+  }
+
+  // Panels by number: "Panel 4", "Panels 1, 2, 3", "12 panels".
+  function didText(d) {
+    if (!d.who.size) return d.what;
+    const ids = [...d.who].sort((a, b) => a - b);
+    const who = ids.length === 1 ? `Panel ${ids[0]}` : ids.length <= 4 ? `Panels ${ids.join(', ')}` : `${ids.length} panels`;
+    return `${who}: ${d.what}`;
   }
 
   function patternName(i) {
@@ -102,7 +212,14 @@
   }
 
   // ── Transports ─────────────────────────────────────────────────────────
-  // Each has start(), stop(), send(text) and calls onLine(text) per line.
+  // Each has start(), stop(), send(text) and hands every line to take().
+
+  // A transport that is starting keeps its lines (held) until the page has
+  // let go of the one before it; one that has been let go of says no more.
+  function take(t, line) {
+    if (t.held) t.held.push(line);
+    else if (S.transport === t) onLine(line);
+  }
 
   function splitLines(buffer, chunk, onLine) {
     buffer.text += chunk;
@@ -189,14 +306,14 @@
       // The hub numbers panels as they arrive, in a row. Give the demo a room.
       if (!this.arranged && S.panels.size === this.count) {
         this.arranged = true;
-        arrange('stagger');
+        byItself(() => arrange('stagger', true));         // the demo laying out its room: nobody did that
         S.cam.fitted = false;
       }
     }
     // Somebody at a panel, now and then, so the page shows what it is for
     // before anyone touches it.
     autoplay() {
-      if (!$('demo-auto').checked || !this.arranged) return;
+      if (!DEMO.auto || !this.arranged) { if (this.auto) { this.auto = null; demoPlaySays(); } return; }
       const now = performance.now();
       if (this.auto) {
         const a = this.auto;
@@ -204,7 +321,7 @@
           this.x.pfe_hand(a.panel, a.knob, a.dir);
           a.left--;
           a.next = now + a.every;
-          if (a.left <= 0) { this.auto = null; this.nextAuto = now + 1800 + Math.random() * 2600; }
+          if (a.left <= 0) { this.auto = null; this.nextAuto = now + 1800 + Math.random() * 2600; demoPlaySays(); }
         }
         return;
       }
@@ -218,15 +335,25 @@
       const dir = pickPattern ? 1 : (lane > 0.7 ? -1 : lane < 0.3 ? 1 : (Math.random() < 0.5 ? -1 : 1));
       this.auto = { panel, knob, dir, left: pickPattern ? (S.cfg.k4s || 3) : 5 + Math.floor(Math.random() * 12),
                     every: pickPattern ? 40 : 60 + Math.random() * 60, next: now };
+      demoPlaySays();
+    }
+    // The number on the map of the panel the demo is turning.
+    idOfSim(sim) {
+      for (const [uid, i] of this.uidToSim) if (i === sim) { for (const p of S.panels.values()) if (p.uid === uid) return p.id; }
+      return null;
     }
     sim(uid) { return this.uidToSim.has(uid) ? this.uidToSim.get(uid) : -1; }
   }
 
   class SerialTransport {
-    constructor() { this.name = 'usb'; this.port = null; this.buffer = { text: '' }; }
-    async start() {
+    // With a port: one the browser already lets this page use, opened
+    // without asking. Without: the person picks one in the browser's chooser.
+    constructor(port) { this.name = 'usb'; this.port = port || null; this.buffer = { text: '' }; }
+    async find() {
       if (!('serial' in navigator)) throw new Error('This browser has no Web Serial. Open this file in Chrome or Edge.');
-      this.port = await navigator.serial.requestPort();
+      if (!this.port) this.port = await navigator.serial.requestPort();
+    }
+    async start() {
       await this.port.open({ baudRate: 115200 });
       // The hub's own USB jack (Espressif's vendor id) sends only while DTR
       // is up. Opening the port raises it; say so anyway, since the hub
@@ -245,6 +372,7 @@
     }
     async readLoop() {
       const dec = new TextDecoder();
+      let why = 'the port closed';
       try {
         while (this.port && this.port.readable) {
           this.reader = this.port.readable.getReader();
@@ -252,7 +380,7 @@
             for (;;) {
               const { value, done } = await this.reader.read();
               if (done) break;
-              splitLines(this.buffer, dec.decode(value, { stream: true }), onLine);
+              splitLines(this.buffer, dec.decode(value, { stream: true }), (line) => take(this, line));
             }
           } finally {
             this.reader.releaseLock();
@@ -260,8 +388,9 @@
           if (this.closing) break;
         }
       } catch (e) {
-        if (!this.closing) dropped('The USB connection dropped: ' + e.message);
+        why = e.message;
       }
+      if (!this.closing) dropped(this, 'The USB connection dropped: ' + why);
     }
     send(text) {
       if (!this.writer) return;
@@ -271,9 +400,9 @@
       this.closing = true;
       clearInterval(this.ping);
       try { if (this.reader) await this.reader.cancel(); } catch (_) { /* already gone */ }
+      try { await this.reading; } catch (_) { /* already gone */ }       // the reader lets go of the port's stream, or it cannot close
       try { if (this.writer) { this.writer.releaseLock(); } } catch (_) { /* already gone */ }
       try { if (this.port) await this.port.close(); } catch (_) { /* already gone */ }
-      this.port = null;
       this.writer = null;
     }
   }
@@ -283,17 +412,22 @@
     start() {
       return new Promise((resolve, reject) => {
         let opened = false;
-        const ws = new WebSocket(`ws://${this.host}/ws`);
+        const no = () => reject(new Error(`Could not connect to ${this.host}`));
+        let ws;
+        try { ws = new WebSocket(`ws://${this.host}/ws`); } catch (_) { no(); return; }      // not an address
         this.ws = ws;
+        // An address nothing answers at is not refused for a long while: do not wait for that.
+        const late = setTimeout(() => { if (!opened) { this.closing = true; try { ws.close(); } catch (_) { /* never opened */ } no(); } }, 6000);
         ws.onopen = () => {
           opened = true;
+          clearTimeout(late);
           this.send(JSON.stringify({ c: 'hello' }));
           this.ping = setInterval(() => this.send('{"c":"ping"}'), 3000);
           resolve();
         };
-        ws.onmessage = (ev) => { for (const line of String(ev.data).split('\n')) if (line) onLine(line); };
-        ws.onerror = () => { if (!opened) reject(new Error(`Could not connect to ${this.host}`)); };
-        ws.onclose = () => { if (opened && !this.closing) dropped('The Wi-Fi connection dropped'); };
+        ws.onmessage = (ev) => { for (const line of String(ev.data).split('\n')) if (line) take(this, line); };
+        ws.onerror = () => { if (!opened) { clearTimeout(late); no(); } };
+        ws.onclose = () => { if (opened && !this.closing) dropped(this, 'The Wi-Fi connection dropped'); };
       });
     }
     send(text) { if (this.ws && this.ws.readyState === 1) this.ws.send(text); }
@@ -302,9 +436,78 @@
 
   function send(obj) {
     undoNote(obj);
+    scnNoteSet(obj);                      // a knob set from here: looked at against the scene the panels are in
+    if (!UNDO.applying && !DID.quiet) didSend(obj);      // what Undo or Arrange sends is said once, as that
     const text = JSON.stringify(obj);
     if ($('log-raw').checked) log('me', '→ ' + text);
     if (S.transport) S.transport.send(text);
+  }
+
+  // A command from this page that somebody did, said in the log in words. The rest (asking the hub
+  // how things are, the node graph as it is drawn, a scene's contents) is not said.
+  function didSend(o) {
+    const idOf = (uid) => { for (const p of S.panels.values()) if (p.uid === uid) return p.id; return null; };
+    const scene = (s) => `Scene ${s + 1}${S.scn.n[s] ? ' · ' + S.scn.n[s] : ''}`;
+    if (o.c === 'scene') {
+      if (o.op === 'recall') { demoTookOver(); did(`${scene(o.slot)} called`); }
+      else if (o.op === 'save') did(`${scene(o.slot)} saved`);
+      else if (o.op === 'clear') did(`${scene(o.slot)} emptied`);
+      else if (o.op === 'name') did(o.name ? `Scene ${o.slot + 1} named ${o.name}` : `Scene ${o.slot + 1}: name taken away`, 'scnName' + o.slot);
+      return;
+    }
+    if (o.c === 'set') {
+      const parts = [], ch = [];
+      if (o.pat != null) { parts.push(`pattern ${patternName(o.pat)}`); ch.push('pat'); }
+      if (o.kn != null) { parts.push(`K${o.kn + 1} ${o.v}`); ch.push('k' + o.kn); }
+      if (o.k) o.k.forEach((v, i) => { if (v != null) { parts.push(`K${i + 1} ${v}`); ch.push('k' + i); } });
+      if (o.br != null) { parts.push(`brightness ${o.br}`); ch.push('br'); }
+      if (o.sleep != null) { parts.push(o.sleep ? 'asleep' : 'awake'); ch.push('sl'); }
+      if (!parts.length) return;
+      demoTookOver();
+      const what = parts.join(', ');
+      if (o.to === 'all' && o.mode === 'ripple') { const id = idOf(o.from); did(`A wave from panel ${id != null ? id : '?'}: ${what}`, 'wave' + ch); }
+      else if (o.to === 'all') did(`All panels: ${what}`, 'all' + ch);
+      else {
+        const id = idOf(o.to);
+        did(o.turn ? `${what}, by the rules` : what, (o.turn ? 'turn' : 'one') + ch + (o.pat != null ? o.pat : ''), id != null ? id : undefined);
+      }
+      return;
+    }
+    if (o.c === 'cfg') {
+      const says = [];
+      const rowOf = (l) => LINK_LABEL[l] || l;
+      if (o.link && o.plink != null && o.link.filter((l) => l != null).every((l) => l === o.plink)) says.push(`When a knob turns: ${rowOf(o.plink)}`);
+      else {
+        if (o.link) o.link.forEach((l, i) => { if (l != null) says.push(`${CHANNEL_LABEL[i]}: ${rowOf(l)}`); });
+        if (o.plink != null) says.push(`Pattern: ${rowOf(o.plink)}`);
+      }
+      if (o.wired) says.push(`Only along wires: ${o.wired[0] ? 'On' : 'Off'}`);
+      if (o.speed != null) says.push(`Ripple speed ${o.speed}`);
+      if (o.glide != null) says.push(`Glide ${o.glide}`);
+      if (o.k4 != null) says.push(o.k4 ? 'K4 steps patterns' : 'K4 is a fourth knob');
+      if (o.pmin != null) says.push(`K4 from pattern ${o.pmin}`);
+      if (o.pmax != null) says.push(`K4 to pattern ${o.pmax}`);
+      if (o.k4s != null) says.push(`K4: ${nOf(o.k4s, 'click')} for one pattern`);
+      if (o.lock != null) says.push(o.lock ? 'The panels\' long-press menus locked' : 'The panels\' long-press menus unlocked');
+      if (says.length) did(says.join(' · '), 'cfg' + Object.keys(o).sort().join());
+      return;
+    }
+    if (o.c === 'panel') {
+      const id = idOf(o.uid);
+      if (id == null) return;
+      if (o.x != null || o.rx != null) did('moved', 'move', id);
+      if (o.id != null && o.id !== id) did(`now number ${o.id}`, 'num' + o.uid, id);
+      if (o.name != null) did(o.name ? `named ${o.name}` : 'name taken away', 'name' + o.uid, id);
+      if (o.linked != null) did(o.linked ? 'linked' : 'unlinked', 'linked', id);
+      return;
+    }
+    if (o.c === 'wire') {
+      if (o.clear) { const id = idOf(o.a); did('its wires taken away', 'unwire', id != null ? id : undefined); return; }
+      const a = idOf(o.a), b = idOf(o.b);
+      did(`${o.on === false ? 'Wire cut' : 'Wire joined'}: panel ${a} – panel ${b}`);
+      return;
+    }
+    if (o.c === 'graph' && (o.op === 'on' || o.op === 'off')) did(o.op === 'on' ? 'Nodes on: the graph drives the panels' : 'Nodes off');
   }
 
   function resetState() {
@@ -315,6 +518,7 @@
     S.scn = scnFresh();
     undoReset();
     S.hub = null;
+    S.hubPast = [];
     S.waves = [];
     S.wires = [];
     S.midiOut = null;
@@ -327,26 +531,327 @@
     renderAll();
   }
 
-  function status(text, tone) {
-    const el = $('conn-status');
-    el.textContent = text;
-    el.className = 'pill' + (tone ? ' ' + tone : '');
+  // ── The link to the hub ────────────────────────────────────────────────
+  // The page goes to the hub by itself where the browser lets it. A USB port
+  // this page was given before is opened without the chooser: when the page
+  // opens, when the cable goes in, and after the port was lost (the cable
+  // out, the computer asleep, the hub restarted). A Wi-Fi socket that was
+  // lost is opened again the same way. While the hub is looked for the page
+  // keeps what it last showed, and says that it is from before. Opened from a
+  // file when the hub was last on Wi-Fi, the page starts the demo and tries
+  // that address for a few seconds: the hub answers, and the page goes there.
+  // (It used to open in the demo every time, ask for the port at every press
+  // of USB, and say "Disconnected" until someone pressed USB and picked the
+  // port again. Over Wi-Fi, Wi-Fi had to be pressed and the address sent at
+  // every opening.)
+  const USB_KEY = 'pfe-usb-port';       // vendor and product of the port used last: which one, when the browser knows several
+  const WIFI_KEY = 'pfe-wifi-hub';      // the address a hub answered at over Wi-Fi, when that was the last hub this page was on
+  const WIFI_AGAIN_MS = 12000;          // how long that address is tried as the page opens
+  const STAY_KEY = 'pfe-stay-demo';     // this tab was put in the demo by hand: a hub on the cable does not take it away
+  const LINK = {
+    seq: 0,            // connect() calls are numbered: the one asked for last wins
+    going: 0,          // somebody asked for a link and it is being opened
+    lost: null,        // the link dropped and is looked for: { mode, arg, at, busy, freed }
+    timer: 0,
+    heard: false,      // the hub at the other end has said something
+    deaf: false,       // the link is open and nothing like a hub answers
+    openedAt: 0,
+    helloAt: 0,
+    flaps: 0,          // times in a row a link that was found again dropped within seconds
+    hail: null,        // what to say once the hub on a link just opened has spoken: { text(), toast }
+    usbHere: false,    // a port this page may use is on a cable
+    wifiTry: null,     // the hub's last Wi-Fi address, tried as the page opens while the demo runs: { host }
+    pill: '', stage: '',
+  };
+
+  const stayDemo = () => { try { return sessionStorage.getItem(STAY_KEY) === '1'; } catch (_) { return false; } };
+  function setStayDemo(on) {
+    try { if (on) sessionStorage.setItem(STAY_KEY, '1'); else sessionStorage.removeItem(STAY_KEY); } catch (_) { /* no storage here */ }
   }
 
-  function dropped(why) {
-    S.connected = false;
-    relayDropped();
+  // The ports the browser lets this page use without asking, that are on a cable now.
+  async function usbKnown() {
+    if (!('serial' in navigator) || typeof navigator.serial.getPorts !== 'function') return [];
+    try { return await navigator.serial.getPorts(); } catch (_) { return []; }      // a frame that may not ask
+  }
+  // Which of them is the hub: the one a hub answered on last, else the hub's own USB jack (hub_config.h:
+  // 303A:8E50). No other port is opened without being asked: a page opened from a file shares the browser's
+  // ports with every other such page, and opening one restarts many a board that is not a hub.
+  function usbPick(ports) {
+    const ids = (p) => { const i = p.getInfo(); return [i.usbVendorId || 0, i.usbProductId || 0]; };
+    const is = (v, d) => ports.find((p) => { const [pv, pd] = ids(p); return pv === v && pd === d && (v || d); });
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(USB_KEY) || 'null'); } catch (_) { /* no storage here */ }
+    return (Array.isArray(last) && is(last[0], last[1])) || is(0x303a, 0x8e50) || null;
+  }
+  // The lamp on the USB button: the hub is on the cable, one press away.
+  async function usbMark() {
+    LINK.usbHere = !!usbPick(await usbKnown());
+    const b = $('conn-usb');
+    const on = S.mode === 'usb' && S.connected;
+    b.classList.toggle('here', LINK.usbHere && !on);
+    b.title = !('serial' in navigator) ? 'Needs a browser with Web Serial (Chrome, Edge), with this file opened directly'
+      : on ? 'Connected. Press to pick another port'
+      : LINK.usbHere ? 'The hub is on the cable. Press to connect'
+      : 'Pick the hub\'s port: Patternflow Ensemble';
+  }
+
+  // What the top bar and the map say of the link. Worked out from how things stand, so that nothing has to
+  // remember to put it back.
+  function linkSay() {
+    const lost = LINK.lost;
+    const usb = (lost ? lost.mode : S.mode) === 'usb';
+    let text, tone, title = '', says = '', tip = '';
+    if (LINK.going) { text = 'Connecting'; tone = 'warn'; }
+    if (lost) {
+      const secs = Math.floor((performance.now() - lost.at) / 1000);
+      if (!text) { text = `Looking for the hub · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`; tone = 'warn'; }
+      title = usb ? 'Lost the hub on USB' : 'Lost the hub on Wi-Fi';
+      says = usb ? 'Looking for it: the console connects by itself when the port is back. Plug the cable in again, or restart the hub. What is shown here is from before.'
+                 : `Trying ${lost.arg} again every few seconds. Check that this device is still on the hub's Wi-Fi. What is shown here is from before.`;
+    } else if (text) { /* being opened */ }
+    else if (!S.connected) { text = 'Not connected'; tone = 'bad'; }
+    else if (S.mode === 'demo' && LINK.wifiTry) {
+      text = 'Demo · trying Wi-Fi'; tone = 'warn';
+      tip = `Trying the hub at ${LINK.wifiTry.host}, the address it was on last time. The demo runs meanwhile.`;
+    }
+    else if (S.mode === 'demo') { text = 'Demo: virtual panels'; tone = 'ok'; }
+    else if (!LINK.heard && !LINK.deaf) { text = 'Connecting'; tone = 'warn'; }
+    else if (!LINK.heard) {
+      text = 'No hub answers'; tone = 'warn';
+      title = usb ? 'No hub answers on this port' : 'No hub answers at this address';
+      says = usb ? 'The port is open and nothing on it speaks like a hub. A hub that was just switched on needs a few seconds. If this is another device, pick the port named Patternflow Ensemble.'
+                 : 'Something took the connection and does not speak like a hub.';
+    }
+    else if (S.quiet) { text = 'The hub has gone quiet'; tone = 'warn'; }
+    else { text = usb ? 'Connected to the hub over USB' : 'Connected to the hub over Wi-Fi'; tone = 'ok'; }
+    if (LINK.pill !== text + tone + tip) {
+      LINK.pill = text + tone + tip;
+      const el = $('conn-status');
+      el.textContent = text;
+      el.className = 'pill' + (tone ? ' ' + tone : '');
+      if (tip) el.title = tip; else el.removeAttribute('title');
+    }
+    const stage = title + '|' + says + '|' + usb;
+    if (LINK.stage !== stage) {
+      LINK.stage = stage;
+      $('stage-lost').hidden = !title;
+      $('stage-lost-title').textContent = title;
+      $('stage-lost-says').textContent = says;
+      $('stage-lost-port').hidden = !usb;
+      $('conn-port').hidden = !(title && usb);
+      $('stage-lost-port').textContent = $('conn-port').textContent = lost ? 'Pick the port …' : 'Other port …';
+      document.body.classList.toggle('link-lost', !!lost);
+    }
+  }
+
+  // The hub said something: the link is a link to a hub.
+  function linkHeard() {
+    S.lastHubLineAt = performance.now();
+    if (LINK.heard && !S.quiet) return;
+    if (!LINK.heard && S.mode === 'usb' && S.transport && S.transport.port) {
+      const i = S.transport.port.getInfo();
+      try {
+        localStorage.setItem(USB_KEY, JSON.stringify([i.usbVendorId || 0, i.usbProductId || 0]));
+        localStorage.removeItem(WIFI_KEY);                  // the hub was last on the cable: no address to try as the page opens
+      } catch (_) { /* no storage here */ }
+    }
+    if (!LINK.heard && S.mode === 'wifi' && S.transport && S.transport.host) {
+      try { localStorage.setItem(WIFI_KEY, S.transport.host); } catch (_) { /* no storage here */ }
+    }
+    // Only now is it "connected": an open port is not a hub.
+    if (!LINK.heard && LINK.hail) {
+      const text = LINK.hail.text();
+      log('', text);
+      if (LINK.hail.toast) toast(text);
+      LINK.hail = null;
+    }
+    LINK.heard = true;
+    LINK.deaf = false;
+    S.quiet = false;
+    linkSay();
+  }
+
+  // Every frame: a link that says nothing should not look alive.
+  function linkWatch(now) {
+    if (LINK.lost) { linkSay(); return; }                     // the clock in the top bar
+    if (!S.connected || S.mode === 'demo') return;
+    if (!LINK.heard) {
+      if (!LINK.deaf && now - LINK.openedAt > 4000) {
+        LINK.deaf = true;
+        log('err', S.mode === 'usb' ? 'The port is open and no hub answers on it.' : 'The address answers and no hub speaks there.');
+        linkSay();
+      }
+      // A hub that was still starting did not hear the first hello: say it until one answers.
+      if (now - LINK.helloAt > 2000) { LINK.helloAt = now; S.transport.send('{"c":"hello"}'); }
+      return;
+    }
+    if (!S.quiet && now - S.lastHubLineAt > 4000) { S.quiet = true; linkSay(); }
+    // A socket stays open on a device that slept, with no hub at the other end any more. A new one finds it.
+    // (Not so a USB port: opening one again can restart a hub on its COM jack.)
+    if (S.quiet && S.mode === 'wifi' && now - S.lastHubLineAt > 9000) dropped(S.transport, 'The hub has said nothing for 9 s');
+  }
+
+  // What is on the page that goes by whether there is a hub.
+  function linkChanged() {
+    linkSay();
+    usbMark();
     renderScenes();
     undoButtons();
-    status('Disconnected', 'bad');
-    log('err', why);
-    toast(why);
+    if (S.page === 'patterns') renderGo();
+    if (S.page === 'setup') suRender();
+    if (S.page === 'shows') renderLib();
+    scrRender();
   }
 
-  async function connect(mode, arg) {
-    if (S.transport) { try { await S.transport.stop(); } catch (_) { /* gone */ } }
+  // The link went (t: the transport it was). Keep the page, and look for the hub.
+  function dropped(t, why) {
+    if (!t || S.transport !== t) return;          // one the page had let go of already
+    const lost = { mode: S.mode, arg: t.host, at: performance.now(), busy: false, freed: null };
+    // A link that drops as soon as it is found: do not open it over and over (a port that is opened can
+    // restart the hub on its COM jack). Each such time waits twice as long, to a quarter of a minute.
+    LINK.flaps = LINK.heard && lost.at - LINK.openedAt > 5000 ? 0 : LINK.flaps + 1;
     S.transport = null;
     S.connected = false;
+    lost.freed = Promise.resolve().then(() => t.stop()).catch(() => {});      // let go of the port, or it cannot be opened again
+    relayDropped();
+    LINK.lost = lost;
+    log('err', why + '. Looking for the hub: the console connects again by itself.');
+    toast(lost.mode === 'usb' ? 'Lost the hub on USB. Looking for it.' : 'Lost the hub on Wi-Fi. Looking for it.');
+    linkChanged();
+    linkLook(700);
+  }
+
+  function linkLook(ms) {
+    clearTimeout(LINK.timer);
+    if (LINK.lost) LINK.timer = setTimeout(linkTry, Math.max(ms, LINK.flaps > 1 ? Math.min(15000, 1000 * 2 ** LINK.flaps) : 0));
+  }
+  async function linkTry() {
+    const lost = LINK.lost;
+    if (!lost || lost.busy) return;
+    if (LINK.going) { linkLook(2000); return; }      // somebody is picking a port, or an address: theirs goes first
+    lost.busy = true;
+    let ok = false;
+    try {
+      await lost.freed;
+      if (LINK.lost === lost) {
+        if (lost.mode === 'usb') {
+          const port = usbPick(await usbKnown());
+          if (port && LINK.lost === lost && !LINK.going) ok = await connect('usb', port, { again: true });
+        } else {
+          ok = await connect('wifi', lost.arg, { again: true });
+        }
+      }
+    } catch (_) { /* the next try */ }
+    lost.busy = false;
+    if (!ok && LINK.lost === lost) linkLook(2000);
+  }
+
+  // A port this page may use appeared: the cable went in, or the computer woke up.
+  async function linkCable() {
+    await usbMark();
+    if (LINK.lost) { if (LINK.lost.mode === 'usb') linkLook(300); return; }
+    // In the demo because no hub was there: go to the one that has come. Not when the demo was chosen in this tab.
+    if (S.mode !== 'demo' || stayDemo() || LINK.going) return;
+    const port = usbPick(await usbKnown());
+    if (port) connect('usb', port, { auto: true });
+  }
+
+  // The USB button. The port the browser knows is opened without asking; the chooser comes when it knows
+  // none, when asked for (choose), and when USB is pressed while already on USB.
+  async function linkUsb(choose) {
+    setStayDemo(false);
+    if (choose || !LINK.usbHere || (S.mode === 'usb' && S.connected)) return connect('usb');      // straight from the press: the chooser needs one
+    return connect('usb', usbPick(await usbKnown()) || undefined);
+  }
+
+  // Opened from a file, with the hub last on Wi-Fi and no hub on the cable: the demo is up, and the address the hub
+  // was at is tried for a few seconds (a laptop may join the hub's Wi-Fi a moment after the page opens). It answers:
+  // the page goes there, as it goes to a hub on the cable. It does not: the demo goes on, and the log line says so.
+  // Anybody choosing anything meanwhile (Demo, USB, Wi-Fi, a cable that goes in) ends it.
+  const wifiLast = () => { try { return localStorage.getItem(WIFI_KEY) || ''; } catch (_) { return ''; } };
+  async function wifiAgain(host) {
+    const me = LINK.wifiTry = { host };
+    const until = performance.now() + WIFI_AGAIN_MS;
+    log('', `Trying the hub at ${host}, the address it was on last time. The demo runs meanwhile.`);
+    linkSay();
+    for (;;) {
+      await connect('wifi', host, { auto: true, quiet: true });
+      if (LINK.wifiTry !== me) return;                        // there, or somebody chose something else
+      if (performance.now() + 1500 > until) break;
+      await new Promise((r) => setTimeout(r, 1500));
+      if (LINK.wifiTry !== me) return;
+    }
+    LINK.wifiTry = null;
+    log('', `No hub answered at ${host}. The demo goes on. Press Wi-Fi to try again.`);
+    linkSay();
+  }
+
+  // Go to a hub: 'demo', 'usb' (arg: a port the browser already lets this page use; none: the person picks)
+  // or 'wifi' (arg: the address). The new link is opened first and the page changes only once it is open:
+  // a chooser that is closed, a port that does not open or an address that does not answer leaves
+  // everything as it was. Says whether it got there.
+  //   how.auto    the page went by itself (as it opened, as the cable went in)
+  //   how.again   a lost link, found again: a try that fails says nothing
+  //   how.orWait  if it fails, go on looking for it (the page the hub serves has nowhere else to go)
+  //   how.quiet   the hub's last Wi-Fi address, tried as the page opens (wifiAgain): a try that fails says nothing
+  async function connect(mode, arg, how = {}) {
+    const my = ++LINK.seq;
+    if (!how.quiet && LINK.wifiTry) { LINK.wifiTry = null; linkSay(); }      // somebody chose: that goes first
+    const t = mode === 'demo' ? new DemoTransport() : mode === 'usb' ? new SerialTransport(arg) : new SocketTransport(arg);
+    if (mode === 'demo') t.count = +$('demo-count').value;
+    t.held = [];
+    const mine = !how.again && !how.quiet;
+    let shown = false;
+    const show = (on) => { if (mine && on !== shown) { shown = on; LINK.going += on ? 1 : -1; linkSay(); } };
+    try {
+      if (mode === 'usb' && !arg) LINK.going++;                // the chooser is up: nothing else opens a port meanwhile
+      try { if (t.find) await t.find(); } finally { if (mode === 'usb' && !arg) LINK.going--; }
+      if (my !== LINK.seq) return false;
+      const now = S.transport;
+      if (mode === 'usb' && now && now.port === t.port && S.connected) { toast('That is the port in use.'); return true; }
+      show(true);
+      await t.start();
+    } catch (e) {
+      show(false);
+      try { await t.stop(); } catch (_) { /* never started */ }
+      if (my !== LINK.seq) return false;
+      if (mine) {
+        // A page inside a preview frame is refused the serial port outright;
+        // a person who closes the port chooser picked nothing.
+        const why = e.name === 'NotFoundError' ? 'No port was chosen.'
+          : e.name === 'SecurityError' || e.name === 'NotAllowedError'
+            ? 'This frame cannot open a USB port. Open ensemble/console/index.html from the repository directly in Chrome or Edge.'
+            : mode === 'usb' && (e.name === 'NetworkError' || e.name === 'InvalidStateError')
+              ? 'The port did not open. Another tab or program may have it: close it there, then press USB.'
+              : (e.message || String(e));
+        log('err', why);
+        toast(why);
+      }
+      if (how.orWait && !S.transport && !LINK.lost) {
+        S.mode = mode;
+        setPressed(['conn-demo', 'conn-usb', 'conn-wifi'], 'conn-' + mode);
+        LINK.lost = { mode, arg, at: performance.now(), busy: false, freed: null };
+        linkLook(2000);
+      }
+      linkSay();
+      if (!S.transport && !LINK.lost && mode !== 'demo') connect('demo', undefined, { auto: true });      // never leave the page with nothing on it
+      return false;
+    }
+    if (my !== LINK.seq) { show(false); try { await t.stop(); } catch (_) { /* gone */ } return false; }
+
+    // It is open. Let go of the one before, and start the page afresh for this one.
+    const before = S.transport;
+    S.transport = null;
+    S.connected = false;
+    if (before) { try { await before.stop(); } catch (_) { /* gone */ } }
+    show(false);
+    if (my !== LINK.seq) { try { await t.stop(); } catch (_) { /* gone */ } return false; }
+    const was = LINK.lost;
+    LINK.lost = null;
+    const tried = how.quiet && LINK.wifiTry;
+    LINK.wifiTry = null;
+    clearTimeout(LINK.timer);
     relayDropped();
     shows.clear();
     NG.said = '';
@@ -356,38 +861,38 @@
     if (REC.on) { REC.on = false; clearInterval(REC.timer); REC.panels.clear(); }
     P.panels.clear();
     P.presets = null;
+    P.presetNames = [];
+    P.ask = '';
+    const view = how.again ? { cam: { ...S.cam }, three: V.fitted } : null;
     resetState();
-    renderScenes();
+    if (view) { Object.assign(S.cam, view.cam); V.fitted = view.three; }      // the same hub: the map stays where it was looked at
     S.mode = mode;
     setPressed(['conn-demo', 'conn-usb', 'conn-wifi'], 'conn-' + mode);
     $('demo-box').hidden = mode !== 'demo';
-    status('Connecting', 'warn');
-    const t = mode === 'demo' ? new DemoTransport() : mode === 'usb' ? new SerialTransport() : new SocketTransport(arg);
-    if (mode === 'demo') t.count = +$('demo-count').value;
-    try {
-      S.transport = t;
-      await t.start();
-      S.connected = true;
-      scrFresh();
-      SCR.named = false;
-      renderScenes();
-      status(mode === 'demo' ? 'Demo: virtual panels' : mode === 'usb' ? 'Connected to the hub over USB' : `Wi-Fi: ${arg}`, 'ok');
-      log('', mode === 'demo' ? 'Demo started: the hub\'s and the panels\' own code, with no hardware.' : 'Connected to the hub.');
-    } catch (e) {
-      S.transport = null;
-      status('Not connected', 'bad');
-      // A page inside a preview frame is refused the serial port outright;
-      // a person who closes the port chooser picked nothing.
-      const why = e.name === 'NotFoundError' ? 'No port was chosen.'
-        : e.name === 'SecurityError' || e.name === 'NotAllowedError'
-          ? 'This frame cannot open a USB port. Open ensemble/console/index.html from the repository directly in Chrome or Edge.'
-          : (e.message || String(e));
-      log('err', why);
-      toast(why);
-      if (mode !== 'demo') { connect('demo'); return; }   // never leave the page with nothing on it
-    }
+    S.transport = t;
+    demoPlaySays();
+    S.connected = true;
+    S.quiet = false;
+    LINK.heard = false;
+    LINK.deaf = false;
+    LINK.openedAt = LINK.helloAt = performance.now();
+    if (!how.again) LINK.flaps = 0;
+    scrFresh();
+    SCR.named = false;
+    LINK.hail = null;
+    if (mode === 'demo') log('', 'Demo started: the hub\'s and the panels\' own code, with no hardware.');
+    else if (how.again && was) LINK.hail = { text: () => `Found the hub again after ${linkSpan(performance.now() - was.at)}.`, toast: true };
+    else if (how.auto && mode === 'usb') LINK.hail = { text: () => 'Connected to the hub on the port used before. Nobody had to pick it.' };
+    else if (tried) LINK.hail = { text: () => `Connected to the hub at ${t.host}, the address used before. Nobody had to type it.`, toast: true };      // the demo was up: say why it went
+    else LINK.hail = { text: () => 'Connected to the hub.' };
+    const held = t.held;
+    t.held = null;
+    for (const line of held) onLine(line);
+    linkChanged();
     renderAll();
+    return true;
   }
+  const linkSpan = (ms) => { const secs = Math.max(1, Math.round(ms / 1000)); return secs < 90 ? `${secs} s` : `${Math.round(secs / 60)} min`; };
 
   // ── Lines from the hub ─────────────────────────────────────────────────
   function onLine(text) {
@@ -397,6 +902,7 @@
     if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && m.t !== 'mem' && m.t !== 'dg' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
     switch (m.t) {
       case 'hello':
+        linkHeard();
         log('', `Hub: protocol ${m.proto}${m.fw ? ', firmware ' + m.fw : ''}${m.ssid ? ', Wi-Fi ' + m.ssid : ''}`);
         if (S.page === 'nodes') setTimeout(ngOpen, 300);      // a hub (again): what does it run, and watch it
         break;
@@ -426,8 +932,8 @@
       case 'usb': log('', 'USB: ' + JSON.stringify(m.d)); break;
       case 'hub':
         S.hub = m;
-        S.lastHubLineAt = performance.now();
-        if (S.quiet) { S.quiet = false; status(S.mode === 'usb' ? 'Connected to the hub over USB' : 'Connected to the hub over Wi-Fi', 'ok'); }
+        hubHeard(m);
+        linkHeard();
         renderStats();
         break;
       case 'p': {
@@ -440,7 +946,8 @@
         }
         S.panels.set(m.i, m);
         recSample(m);
-        if (prev && targetPattern(prev) !== targetPattern(m)) throttled('scnState', renderScenes, 300);      // is the scene still what the panels show?
+        // Is the scene still what the panels show? Its patterns, and the knobs set from here.
+        if (prev && (targetPattern(prev) !== targetPattern(m) || (S.scn.mine.size && String(prev.tk) !== String(m.tk)))) throttled('scnState', renderScenes, 300);
         // It started or stopped a show: what the side column says of its player is from before.
         if (prev && ((prev.fl ^ m.fl) & RF_SOLO) && shows.has(m.uid)) loadShows(m.uid);
         if (S.page === 'nodes' && (!prev || prev.on !== m.on)) throttled('ngPanels', ngRender, 600);
@@ -515,8 +1022,8 @@
   const SCENE_COUNT = 8;
   const SCENE_NOTES = ['C1', 'C#1', 'D1', 'D#1', 'E1', 'F1', 'F#1', 'G1'];
   const scnKey = (slot) => 'pfe-scene-graph-' + slot;
-  const scnFresh = () => ({ u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, touched: false, canGet: false,
-                            data: Array(SCENE_COUNT).fill(undefined), part: Array(SCENE_COUNT).fill(null) });
+  const scnFresh = () => ({ u: [], n: [], h: [], cur: -1, seq: null, k: [], run: 0, mine: new Map(), canGet: false,
+                            data: Array(SCENE_COUNT).fill(undefined), part: Array(SCENE_COUNT).fill(null), edit: S.scn ? S.scn.edit : false });
   // A program's fingerprint, as the hub works it out (core/pfe_graph.h, programMark).
   function programMark(bytes) {
     if (!bytes || !bytes.length) return 0;
@@ -567,38 +1074,92 @@
   }
 
   // Is what there is now still what the current scene keeps? Its patterns
-  // (as the hub's copy says), its graph (by the marks), and knobs or
-  // controllers' faders set from this console since. Knobs that MIDI or a
-  // hand moves are playing, not a change to save: they do not count.
+  // (as the hub's copy says), its graph (by the marks), and the knobs and
+  // controllers' faders set from this console since, each against what the
+  // scene has for it - so one set back to where the scene has it is no
+  // change. Knobs that MIDI or a hand moves are playing, not a change to
+  // save: they do not count. A knob set from here is watched from when the
+  // hub shows the value sent until it is back where the scene has it, and
+  // then let go: a hand on it after that is playing again. (It used to be
+  // "something was set from here since": a knob set back, by hand or by
+  // Ctrl+Z, still read "changed" until the scene was saved or called.)
   function scnModified() {
     const sc = S.scn;
     if (!(sc.cur >= 0) || !scnUsed(sc.cur)) return false;
     if (scnKeeps(sc.cur) && sc.k[sc.cur] !== sc.run) return true;
     const d = sc.data[sc.cur];
-    if (d && d.e) {
-      const byUid = new Map([...S.panels.values()].map((p) => [p.uid, p]));
-      for (const e of d.e) { const p = byUid.get(e[0]); if (p && targetPattern(p) !== e[1]) return true; }
+    if (!d || !d.e) return sc.mine.size > 0;              // no copy of it here (yet): anything set from here is a change
+    const rows = new Map(d.e.map((e) => [e[0], e]));
+    let changed = false;
+    for (const p of S.panels.values()) { const e = rows.get(p.uid); if (e && targetPattern(p) !== e[1]) changed = true; }
+    for (const [key, w] of sc.mine) {
+      const still = scnStill(key, w, rows, d.prog);
+      if (still === null) sc.mine.delete(key);
+      else if (still) changed = true;
     }
-    return sc.touched;
+    return changed;
+  }
+  // A knob or a controller set from here: true while it is somewhere other than where the scene has it, false
+  // while the value sent has not shown yet, null when it is where the scene has it (let go of it).
+  function scnStill(key, w, rows, prog) {
+    const [kind, a, b] = key.split(' ');
+    if (kind === 'c') {
+      const node = NG.graph.nodes.find((n) => n.type === 'cc' && +n.p.ch === +a && +n.p.cc === +b);
+      if (!node) return null;                             // no such controller on the page any more
+      const kept = scnController(prog, +a, +b);
+      return kept != null && (node.p.v || 0) === kept ? null : true;      // one the scene does not know of cannot be where it has it
+    }
+    const k = +b;
+    const ps = [...S.panels.values()].filter((p) => (a === '*' || p.uid === a) && rows.has(p.uid) && p.tk && p.tk[k] != null);
+    if (ps.every((p) => rows.get(p.uid)[2 + k] === w.v)) return null;    // sent to where the scene has it
+    if (!w.shown) w.shown = ps.some((p) => p.tk[k] === w.v);
+    if (!w.shown) return false;
+    return ps.some((p) => p.tk[k] !== rows.get(p.uid)[2 + k]) ? true : null;
+  }
+  // Where a scene's program (or its list of controllers) has a controller: 0-127, or null.
+  function scnController(prog, ch, cc) {
+    for (let i = 0; prog && i < prog[5] && 6 + i * 3 + 2 < prog.length; i++)
+      if (prog[6 + i * 3] === ch && prog[6 + i * 3 + 1] === cc) return prog[6 + i * 3 + 2];
+    return null;
+  }
+  // Something set from this console that a scene keeps: a knob ('k', a panel's uid or '*' for all, the knob) or a
+  // controller ('c', channel, number), and the value sent.
+  function scnMine(key, v) {
+    if (!(S.scn.cur >= 0)) return;
+    S.scn.mine.set(key, { v, shown: false });
+    throttled('scnState', renderScenes, 200);
+  }
+  function scnNoteSet(o) {
+    if (o.c !== 'set' || (o.kn == null && !o.k)) return;
+    const who = o.to === 'all' ? '*' : o.to;
+    if (o.kn != null) scnMine(`k ${who} ${o.kn}`, o.v);
+    if (o.k) o.k.forEach((v, i) => { if (v != null) scnMine(`k ${who} ${i}`, v); });
   }
 
   function buildScenes() {
-    const box = $('scn-rows');
     for (let s = 0; s < SCENE_COUNT; s++) {
+      // Play: a big Go for every scene. An empty one opens Edit at its row; it saves nothing.
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'scn-go';
+      go.id = `scn-go-${s}`;
+      go.innerHTML = `<span class="scn-go-num">${s + 1}</span><span class="scn-go-name" id="scn-go-name-${s}"></span>` +
+        `<span class="scn-marks"><span class="scn-n" id="scn-n-${s}" title="This scene keeps the nodes: calling it brings its graph and the Nodes switch back" hidden>N</span>` +
+        `<span class="scn-few" id="scn-few-${s}" hidden></span></span>`;
+      go.addEventListener('click', () => (scnUsed(s) ? scnCall(s) : scnEdit(true, s)));
+      $('scn-grid').append(go);
+
+      // Edit: a row for every scene - its name, Save, and ✕ to empty it.
       const row = document.createElement('div');
       row.className = 'scn';
       row.id = `scn-${s}`;
       row.innerHTML = `<span class="scn-num num">${s + 1}</span>` +
         `<input type="text" id="scn-name-${s}" maxlength="20" aria-label="Name of scene ${s + 1}" placeholder="empty" autocomplete="off" spellcheck="false">` +
-        `<span class="scn-few" id="scn-few-${s}" hidden></span>` +
-        `<span class="scn-n" id="scn-n-${s}" title="This scene keeps the nodes: calling it brings its graph and the Nodes switch back" hidden>N</span>` +
-        `<button type="button" class="btn small" id="scn-go-${s}" title="Call scene ${s + 1}. From a DAW: the note ${SCENE_NOTES[s]} on MIDI channel 16">Go</button>` +
         `<button type="button" class="btn small" id="scn-save-${s}">Save</button>` +
         `<button type="button" class="btn small quiet" id="scn-clear-${s}" aria-label="Empty scene ${s + 1}" title="Empty this scene (Ctrl+Z brings it back)" hidden>✕</button>`;
-      box.append(row);
+      $('scn-rows').append(row);
       $(`scn-name-${s}`).addEventListener('change', (ev) => send({ c: 'scene', op: 'name', slot: s, name: ev.target.value.trim() }));
       $(`scn-name-${s}`).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
-      $(`scn-go-${s}`).addEventListener('click', () => scnCall(s));
       $(`scn-save-${s}`).addEventListener('click', () => scnSave(s));
       $(`scn-clear-${s}`).addEventListener('click', () => { send({ c: 'scene', op: 'clear', slot: s }); scnSetDrawing(s, null); });
 
@@ -614,25 +1175,35 @@
     $('scn-nodes').addEventListener('change', (ev) => {
       try { localStorage.setItem('pfe-scene-nodes', ev.target.checked ? '1' : '0'); } catch (_) { /* no storage here */ }
     });
-    // Folded away until wanted, and as it was left.
-    try { $('scn-more').open = localStorage.getItem('pfe-scn-more') === '1'; } catch (_) { /* no storage here */ }
-    $('scn-more').addEventListener('toggle', () => {
-      try { localStorage.setItem('pfe-scn-more', $('scn-more').open ? '1' : '0'); } catch (_) { /* no storage here */ }
-    });
+    $('scn-edit').addEventListener('click', () => scnEdit(!S.scn.edit));
     for (const id of ['scn-quick', 'ng-scn-save']) $(id).addEventListener('click', () => { if (S.scn.cur >= 0) scnSave(S.scn.cur); });
     renderScenes();
+  }
+  // Edit on or off. Every page load starts without it: on a show day the Stage has only the Go buttons.
+  function scnEdit(on, slot) {
+    S.scn.edit = on;
+    renderScenes();
+    if (on && slot != null) {
+      const save = $(`scn-save-${slot}`);
+      save.scrollIntoView({ block: 'nearest' });
+      if (!save.disabled) save.focus();
+    } else if (!on) $('scn-edit').focus();
   }
 
   function renderScenes() {
     const sc = S.scn;
     const changed = scnModified();
+    const any = sc.u.some((n) => n > 0);
     for (let s = 0; s < SCENE_COUNT; s++) {
       const used = scnUsed(s), cur = sc.cur === s;
-      $(`scn-${s}`).classList.toggle('cur', cur);
-      const name = $(`scn-name-${s}`);
-      if (!busy(name)) name.value = sc.n[s] || '';
-      name.placeholder = used ? `Scene ${s + 1}` : 'empty';
-      name.disabled = !S.connected;
+      const go = $(`scn-go-${s}`);
+      go.className = 'scn-go' + (cur && used ? ' cur' : '') + (used ? '' : ' empty') + (cur && used && changed ? ' due' : '');
+      go.disabled = !S.connected;
+      go.setAttribute('aria-pressed', String(cur && used));
+      $(`scn-go-name-${s}`).textContent = used ? (sc.n[s] || '') : 'empty';
+      go.title = used ? `Call ${scnLabel(s)}. From a DAW: the note ${SCENE_NOTES[s]} on MIDI channel 16`
+        : `Scene ${s + 1} is empty. Opens Edit, where Save keeps what the panels show now as scene ${s + 1}`;
+      go.setAttribute('aria-label', used ? `Call ${scnLabel(s)}${cur ? (changed ? ', the current one, changed since' : ', the current one') : ''}` : `Scene ${s + 1}, empty: edit`);
       $(`scn-n-${s}`).hidden = !(used && scnKeeps(s));
       // A scene that holds only some of the panels: calling it leaves the others showing what they showed,
       // which looks like another scene's values having got into this one.
@@ -642,13 +1213,19 @@
         few.textContent = `${sc.u[s]}/${known}`;
         few.title = `This scene holds ${sc.u[s]} of the hub's ${nOf(known, 'panel')}: calling it leaves the others as they are. Switch every panel on, set it and save it again`;
       }
-      $(`scn-go-${s}`).disabled = !used || !S.connected;
+
+      $(`scn-${s}`).classList.toggle('cur', cur && used);
+      const name = $(`scn-name-${s}`);
+      if (!busy(name)) name.value = sc.n[s] || '';
+      name.placeholder = used ? `Scene ${s + 1}` : 'empty';
+      name.disabled = !S.connected;
       const save = $(`scn-save-${s}`);
       save.disabled = !S.connected;
       save.classList.toggle('due', cur && changed);
       save.title = cur && changed ? 'What the panels show (or the graph) is no longer what this scene keeps. Save keeps it as it is now'
         : used ? `Replace scene ${s + 1} with what the panels show now (Ctrl+Z brings the old one back)` : `Keep what the panels show now as scene ${s + 1}`;
       $(`scn-clear-${s}`).hidden = !used;
+      $(`scn-clear-${s}`).disabled = !S.connected;
 
       const chip = $(`ng-scn-${s}`);
       chip.className = 'scn-chip' + (cur ? ' cur' : '') + (used ? '' : ' empty') + (used && scnKeeps(s) ? ' keeps' : '');
@@ -659,13 +1236,21 @@
       chip.append(num, document.createTextNode(used ? (sc.n[s] || '') : '+'));
       chip.title = used ? `Call ${scnLabel(s)}${scnKeeps(s) ? ' (it keeps its nodes)' : ''}` : `Keep the present state as scene ${s + 1}`;
     }
+    // Play or Edit: the Go buttons, or the rows that save, name and empty.
+    $('scn-grid').hidden = sc.edit;
+    $('scn-more').hidden = !sc.edit;
+    $('scn-edit').setAttribute('aria-pressed', String(sc.edit));
+    $('scn-edit').textContent = sc.edit ? 'Done' : 'Edit';
+    $('scn-edit').title = sc.edit ? 'Back to the Go buttons' : 'Save, name and empty scenes';
+    $('scn-none').hidden = sc.edit || any || !S.connected;
     const has = sc.cur >= 0 && scnUsed(sc.cur);
     $('scn-now').textContent = has ? `${sc.cur + 1}${sc.n[sc.cur] ? ' · ' + sc.n[sc.cur] : ''}${changed ? ' · changed' : ''}` : '';
+    $('scn-now').classList.toggle('due', has && changed);
     for (const id of ['scn-quick', 'ng-scn-save']) {
       const b = $(id);
-      b.hidden = !(has && changed && S.connected);
+      b.hidden = !(has && changed && S.connected) || (id === 'scn-quick' && sc.edit);
       if (!b.hidden) {
-        b.textContent = `Save to ${scnLabel(sc.cur)}`;
+        b.textContent = id === 'scn-quick' ? `Save changes to ${scnLabel(sc.cur)}` : `Save to ${scnLabel(sc.cur)}`;
         b.title = `What there is now is no longer what ${scnLabel(sc.cur)} keeps. One press saves it there (Ctrl+Z undoes it)`;
       }
     }
@@ -707,7 +1292,7 @@
     sc.canGet = Array.isArray(m.h);                  // a hub that says marks says contents too
     sc.h = m.h || [];
     // Called, saved, or another scene now: knobs set before that are not a change to this one.
-    if (called || sc.cur !== was || sc.h[sc.cur] !== wasMark) sc.touched = false;
+    if (called || sc.cur !== was || sc.h[sc.cur] !== wasMark) sc.mine.clear();
     if (sc.cur !== was) sc.undrawn = -1;                                               // another scene now
     scnFetchStale();
     renderScenes();
@@ -815,7 +1400,13 @@
   // twelve panels, "Arrange: grid" and a typed number are each one step
   // without any of them knowing about undo - and what a hand at a panel or
   // MIDI does meanwhile is nobody's step and is left alone.
-  const UNDO = { past: [], future: [], step: null, lastAt: 0, applying: false, settled: null, holding: false };
+  //
+  // Just after a connection the hub is still saying how things are, and the
+  // first settled copy waits for that. Meanwhile a copy is kept up to date
+  // (`early`, never in the middle of a press), and something done in that time
+  // goes back to it: the first thing done is a step too. What the console does
+  // by itself (the demo laying out its room) is nobody's: `byItself`.
+  const UNDO = { past: [], future: [], step: null, lastAt: 0, applying: false, settled: null, early: null, holding: false, self: false };
   const UNDO_MAX = 80, UNDO_QUIET = 900;
 
   // The drawing as text, for telling whether it has changed: without the controllers' values, which follow
@@ -837,13 +1428,14 @@
     };
   }
   function undoTick() {
+    if (!UNDO.settled && S.connected && !UNDO.holding) UNDO.early = undoSnap();
     if (UNDO.holding || performance.now() - UNDO.lastAt < UNDO_QUIET) return;
     UNDO.step = null;
     if (S.connected) UNDO.settled = undoSnap();
   }
   function undoOpen() {
     if (!UNDO.step) {
-      UNDO.step = { before: UNDO.settled || undoSnap(), after: null, at: performance.now(), aspects: new Set(), what: '',
+      UNDO.step = { before: UNDO.settled || UNDO.early || undoSnap(), after: null, at: performance.now(), aspects: new Set(), what: '',
                     vals: { all: false, uids: new Set(), ch: new Set() }, scenes: new Set(), names: new Set() };
       UNDO.past.push(UNDO.step);
       if (UNDO.past.length > UNDO_MAX) UNDO.past.shift();
@@ -853,20 +1445,28 @@
     UNDO.lastAt = performance.now();
     return UNDO.step;
   }
+  // What Undo sends, and what the console does by itself, is no step.
+  const undoNobody = () => UNDO.applying || UNDO.self || !S.connected;
+  function byItself(fn) {
+    const was = UNDO.self;
+    UNDO.self = true;
+    try { fn(); } finally { UNDO.self = was; }
+  }
   function undoTouch(aspect) {
-    if (UNDO.applying || !S.connected || !UNDO.settled) return;
+    if (undoNobody()) return;
     undoOpen().aspects.add(aspect);
     undoButtons();
   }
   // The drawing changed without a command for the hub (a node moved): a step, if it did change.
   function undoGraphMoved() {
-    if (UNDO.applying || !S.connected || !UNDO.settled) return;
-    if (graphKey() !== UNDO.settled.graphKey) undoTouch('graph');
+    if (undoNobody()) return;
+    const was = UNDO.settled || UNDO.early;
+    if (!was || graphKey() !== was.graphKey) undoTouch('graph');
   }
   // A command on its way to the hub: which part of things it changes, if it is one to undo.
   function undoNote(o) {
-    // Nothing is a step before there is a copy to go back to (a connection just made; the demo laying out its panels).
-    if (UNDO.applying || !S.connected || !UNDO.settled) return;
+    // Right after a connection too: the step then goes back to the copy kept while the hub was saying how things are.
+    if (undoNobody()) return;
     if (o.c === 'panel') undoTouch('layout');
     else if (o.c === 'wire') undoTouch('wires');
     else if (o.c === 'cfg') undoTouch('cfg');
@@ -880,8 +1480,6 @@
       if (o.kn != null) st.vals.ch.add('k' + o.kn);
       if (o.k) o.k.forEach((v, i) => { if (v != null) st.vals.ch.add('k' + i); });
       if (o.br != null) st.vals.ch.add('br');
-      // A knob set from here is a change to the scene the panels are in.
-      if ((o.kn != null || o.k) && S.scn.cur >= 0 && !S.scn.touched) { S.scn.touched = true; throttled('scnState', renderScenes, 200); }
     } else if (o.c === 'scene' && (o.op === 'save' || o.op === 'clear' || o.op === 'name' || o.op === 'recall')) {
       const st = undoOpen();
       st.aspects.add('scene');
@@ -1008,6 +1606,7 @@
       st.at = 0;                     // from here on it is compared, not assumed
       to.push(st);
       toast(`${dir < 0 ? 'Undo' : 'Redo'}: ${undoLabel(st)}`);
+      did(`${dir < 0 ? 'Undo' : 'Redo'}: ${undoLabel(st)}`);
       undoButtons();
       return;
     }
@@ -1025,13 +1624,17 @@
     UNDO.future = [];
     UNDO.step = null;
     UNDO.settled = null;
-    UNDO.lastAt = performance.now() + 1200;      // the first copy once the hub has said how things are
+    UNDO.early = null;
+    UNDO.lastAt = performance.now() + 1200;      // the first settled copy once the hub has said how things are
     undoButtons();
   }
   function wireUndo() {
     setInterval(undoTick, 300);
     // While a button of the mouse is down something is being done: no copy is taken in the middle of it.
-    window.addEventListener('pointerdown', () => { UNDO.holding = true; }, true);
+    // Before the first settled copy, the copy is the moment a press or a key begins (before anything it does).
+    const early = () => { if (!UNDO.settled && S.connected && !UNDO.holding) UNDO.early = undoSnap(); };
+    window.addEventListener('pointerdown', () => { early(); UNDO.holding = true; }, true);
+    window.addEventListener('keydown', early, true);
     for (const type of ['pointerup', 'pointercancel']) {
       window.addEventListener(type, () => {
         UNDO.holding = false;
@@ -1056,68 +1659,69 @@
   }
 
   // ── The rules column ───────────────────────────────────────────────────
+  // One row says where a turn goes, for every knob and the pattern: the way
+  // a show is mostly set. Each knob and the pattern keep a row of their own,
+  // folded under it with the ripple's Speed and Glide (2026-12-12: seven
+  // rows of Solo · Sync · Ripple were a wall to read before the one that
+  // counted). A line under the row says what it does, or how the knobs
+  // differ when they are not all alike.
+  const RULE_TITLE = {
+    solo: 'A turn stays on the panel it was made on',
+    sync: 'Every linked panel takes a turn at once',
+    ripple: 'A turn spreads out from its panel as a wave',
+  };
+  function linkRow(id, label, aria, onPick) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const lab = document.createElement('span');
+    lab.className = 'lab';
+    lab.id = `rule-lab-${id}`;
+    lab.textContent = label;
+    const seg = document.createElement('div');
+    seg.className = 'seg small';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', aria);
+    for (const l of LINKS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = `link-${id}-${l}`;
+      b.textContent = LINK_LABEL[l];
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => onPick(l));
+      seg.append(b);
+    }
+    row.append(lab, seg);
+    return row;
+  }
   function buildRules() {
     const box = $('links');
-    // All four knobs at once, as they are mostly set (2026-12-12). The
-    // pattern keeps its own row, and so does each knob below.
     {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.style.marginBottom = '10px';
-      const lab = document.createElement('span');
-      lab.className = 'lab';
-      lab.id = 'rule-lab-all';
-      lab.textContent = 'K1–K4';
       const seg = document.createElement('div');
-      seg.className = 'seg small';
+      seg.className = 'seg wide';
       seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', 'How all the knobs are linked');
+      seg.setAttribute('aria-label', 'Where a turn of any knob goes');
       for (const l of LINKS) {
         const b = document.createElement('button');
         b.type = 'button';
         b.id = `link-all-${l}`;
         b.textContent = LINK_LABEL[l];
+        b.title = RULE_TITLE[l];
         b.setAttribute('aria-pressed', 'false');
-        // While K4 steps the patterns it has no value to link.
-        b.addEventListener('click', () => send({ c: 'cfg', link: S.cfg && S.cfg.k4 ? [l, l, l, null] : [l, l, l, l] }));
+        // Every knob and the pattern. While K4 steps the patterns it has no value to link.
+        b.addEventListener('click', () => send({ c: 'cfg', link: S.cfg && S.cfg.k4 ? [l, l, l, null] : [l, l, l, l], plink: l }));
         seg.append(b);
       }
-      row.append(lab, seg);
-      box.append(row);
-    }
-    for (let c = 0; c < 5; c++) {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.style.marginBottom = '6px';
-      const lab = document.createElement('span');
-      lab.className = 'lab';
-      lab.id = `rule-lab-${c}`;
-      lab.textContent = CHANNEL_LABEL[c];
-      const seg = document.createElement('div');
-      seg.className = 'seg small';
-      seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', 'How ' + CHANNEL_LABEL[c] + ' is linked');
-      for (const l of LINKS) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.id = `link-${c}-${l}`;
-        b.textContent = LINK_LABEL[l];
-        b.setAttribute('aria-pressed', 'false');
-        b.addEventListener('click', () => {
-          if (c < 4) { const link = [null, null, null, null]; link[c] = l; send({ c: 'cfg', link }); }
-          else send({ c: 'cfg', plink: l });
-        });
-        seg.append(b);
-      }
-      row.append(lab, seg);
-      box.append(row);
+      const says = document.createElement('p');
+      says.className = 'note';
+      says.id = 'rule-says';
+      says.setAttribute('aria-live', 'polite');
+      box.append(seg, says);
     }
     // Whether a turn keeps to the wires drawn on the map. One switch for all
     // of them: the hub can be told knob by knob, and that was a row of five
     // more buttons nobody needed (2026-11-21).
     const row = document.createElement('div');
     row.className = 'row';
-    row.style.marginTop = '10px';
     row.innerHTML = '<span class="lab" style="width:auto;flex:1" title="On: a turn goes only to the panels joined to that panel by wires on the map, and a ripple travels along the wires. Off: to every linked panel. Wires: right-drag from panel to panel, or F with panels selected">Only along wires</span>';
     const seg = document.createElement('div');
     seg.className = 'seg small';
@@ -1134,26 +1738,38 @@
     }
     row.append(seg);
     box.append(row);
+    // Knob by knob, in the fold.
+    const each = $('links-each');
+    for (let c = 0; c < 5; c++)
+      each.append(linkRow(c, CHANNEL_LABEL[c], 'How ' + CHANNEL_LABEL[c] + ' is linked', (l) => {
+        if (c < 4) { const link = [null, null, null, null]; link[c] = l; send({ c: 'cfg', link }); }
+        else send({ c: 'cfg', plink: l });
+      }));
+  }
+
+  // What the one row means as things stand: the rule in words, or how the
+  // knobs differ. [text, html] - the html marks the names.
+  function rulesSays(cfg) {
+    const chans = [0, 1, 2, ...(cfg.k4 ? [] : [3]), 4];
+    const linkOf = (c) => (c < 4 ? cfg.link[c] : cfg.plink);
+    const wired = Array.isArray(cfg.wired) && cfg.wired.every(Boolean) && !!cfg.pwired;
+    const first = linkOf(chans[0]);
+    if (chans.every((c) => linkOf(c) === first)) {
+      const words = first === 'solo' ? 'A turn stays on the panel it was made on.'
+        : first === 'sync' ? (wired ? 'The panels its wires reach take a turn at once.' : 'Every linked panel takes a turn at once.')
+        : (wired ? 'A turn travels along the wires as a wave.' : 'A turn spreads out from its panel as a wave.');
+      return { all: first, text: words };
+    }
+    const groups = [];
+    for (const c of chans) {
+      const name = c < 4 ? `K${c + 1}` : cfg.k4 ? 'K4 pattern' : 'Pattern';
+      const g = groups.find((x) => x.link === linkOf(c));
+      if (g) g.names.push(name); else groups.push({ link: linkOf(c), names: [name] });
+    }
+    return { all: null, text: 'Not all alike. ' + groups.map((g) => `${g.names.join(', ')}: ${LINK_LABEL[g.link]}`).join(' · ') };
   }
 
   function busy(el) { return document.activeElement === el; }
-
-  // Easing, on the Setup page: whether a value from another panel is eased
-  // into over the Glide time, or taken at once. It is the hub's Glide: Off
-  // sets it to 0, and On gives back the time it had, kept in this browser.
-  const GLIDE_KEY = 'pfe-glide-on';
-  function keptGlide() {
-    let v = 0;
-    try { v = +(localStorage.getItem(GLIDE_KEY) || 0); } catch (_) { /* nothing kept */ }
-    return v > 0 && v <= 1500 ? v : 80;
-  }
-  function keepGlide(v) {
-    if (v > 0) try { localStorage.setItem(GLIDE_KEY, String(v)); } catch (_) { /* no storage here */ }
-  }
-  function wireEasing() {
-    $('ease-off').addEventListener('click', () => { if (S.cfg && S.cfg.glide > 0) keepGlide(S.cfg.glide); send({ c: 'cfg', glide: 0 }); });
-    $('ease-on').addEventListener('click', () => send({ c: 'cfg', glide: keptGlide() }));
-  }
 
   // The ◀ ▶ beside a pattern list. The panels report a new pattern a moment
   // after it was asked for; until they do the list shows what was asked,
@@ -1183,22 +1799,24 @@
       const cur = c < 4 ? cfg.link[c] : cfg.plink;
       for (const l of LINKS) $(`link-${c}-${l}`).setAttribute('aria-pressed', String(l === cur));
     }
-    const knobs = cfg.link.slice(0, cfg.k4 ? 3 : 4);
-    const all = knobs.every((l) => l === knobs[0]) ? knobs[0] : null;
-    for (const l of LINKS) $(`link-all-${l}`).setAttribute('aria-pressed', String(l === all));
-    $('rule-lab-all').textContent = cfg.k4 ? 'K1–K3' : 'K1–K4';
-    setPressed(['ease-on', 'ease-off'], cfg.glide > 0 ? 'ease-on' : 'ease-off');
-    $('ease-v').textContent = cfg.glide > 0 ? `Glide ${cfg.glide} ms` : 'At once';
+    const says = rulesSays(cfg);
+    for (const l of LINKS) $(`link-all-${l}`).setAttribute('aria-pressed', String(l === says.all));
+    $('rule-says').textContent = says.text;
     // On when every one of them keeps to the wires (a hub set knob by knob before shows Off until switched).
     const wired = Array.isArray(cfg.wired) && cfg.wired.every(Boolean) && !!cfg.pwired;
     setPressed(['wired-off', 'wired-on'], wired ? 'wired-on' : 'wired-off');
-    $(`link-3-solo`).closest('.row').hidden = !!cfg.k4;   // K4 has no value to share while it switches patterns
+    // In one column (a phone) the rules are folded into a line: it says what they are.
+    const folded = `${says.all ? LINK_LABEL[says.all] + (wired ? ' on wires' : '') : 'Not all alike'} · ${cfg.k4 ? 'K4 steps patterns' : 'K4 is a knob'}`;
+    $('rules-fold-now').textContent = folded;
+    $('rules-fold-now').title = says.text;
+    $('link-3-solo').closest('.row').hidden = !!cfg.k4;   // K4 has no value to share while it switches patterns
     if (!busy($('cfg-speed'))) $('cfg-speed').value = cfg.speed;
     $('cfg-speed-v').textContent = `${cfg.speed} units/s`;
     if (!busy($('cfg-glide'))) $('cfg-glide').value = cfg.glide;
-    $('cfg-glide-v').textContent = `${cfg.glide} ms`;
+    $('cfg-glide-v').textContent = cfg.glide ? `${cfg.glide} ms` : 'At once';
     setPressed(['cfg-k4-pattern', 'cfg-k4-knob'], cfg.k4 ? 'cfg-k4-pattern' : 'cfg-k4-knob');
     $('k4-range').hidden = !cfg.k4;
+    $('k4-range-sum').textContent = `Patterns ${cfg.pmin} to ${cfg.pmax >= 255 ? 'the last' : cfg.pmax} · ${nOf(cfg.k4s, 'click')} each`;
     // While K4 switches patterns, the pattern row is K4's row: say so.
     $('rule-lab-4').textContent = cfg.k4 ? 'K4 pattern' : 'Pattern';
     for (const [id, v] of [['cfg-pmin', cfg.pmin], ['cfg-pmax', cfg.pmax], ['cfg-k4s', cfg.k4s]])
@@ -1241,57 +1859,172 @@
   }
   const pickedPanels = () => [...S.picked].map((i) => S.panels.get(i)).filter(Boolean);
 
-  function renderStats() {
-    const h = S.hub;
-    const el = $('hub-stats');
-    if (!h) { el.textContent = ''; return; }
-    const up = Math.floor(h.ms / 1000);
-    const hh = Math.floor(up / 3600), mm = Math.floor(up / 60) % 60, ss = up % 60;
-    const time = (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
-    el.innerHTML =
-      `<span>Panels <b>${h.online}/${h.panels}</b></span>` +
-      `<span>In flight <b>${h.fly}</b></span>` +
-      `<span>Received <b>${h.rx}</b> · sent <b>${h.tx}</b></span>` +
-      `<span>Bad packets <b>${h.bad}</b> · late reports <b>${h.stale}</b></span>` +
-      `<span>Hub up <b>${time}</b></span>` + midiOutNote() + memNote();
+  // ── The hub in one line ────────────────────────────────────────────────
+  // How many panels answer, and that all is well - or what is not. The
+  // hub's counters (the `hub` line, PROTOCOL.md) say little on their own:
+  // a fault shows as one that keeps growing. So a minute of them is kept,
+  // and a counter is spoken of only while it grows. The numbers themselves
+  // are behind a press on that line, for finding a fault.
+  const HUB_MINUTE = 60000;
+  const STALE_SOME = 10, STALE_SHARE = 0.02;   // late reports worth a word: at least this many in a minute, and this share of what came in
+  function hubHeard(m) {
+    const past = S.hubPast || (S.hubPast = []);
+    const last = past[past.length - 1];
+    if (last && m.ms < last.ms) past.length = 0;          // the hub started again, and its counts with it
+    const now = performance.now();
+    past.push({ at: now, ms: m.ms, bad: m.bad || 0, stale: m.stale || 0, full: m.full || 0, drop: m.drop || 0, rx: m.rx || 0 });
+    while (past.length > 1 && now - past[0].at > HUB_MINUTE) past.shift();
   }
-
+  // How much a counter grew in the last minute.
+  function hubGrew(k) {
+    const past = S.hubPast || [];
+    return past.length > 1 ? Math.max(0, past[past.length - 1][k] - past[0][k]) : 0;
+  }
+  const hubKB = (n) => Math.round(n / 1024);
   // The hub's memory. With too little of it the hub still hears the panels
   // and can no longer open a connection to one: every request to a panel
   // then fails with "The panel does not answer", which says nothing of
-  // memory (2026-11-22). So it is in sight, and red before that happens.
+  // memory (2026-11-22). So it is said, and in red, before that happens.
   const MEM_LOW = 24000, MEM_PIECE = 8000;       // at about 18 KB free every connection to a panel timed out; 52 KB is a quiet hub with two panels
-  let memSaid = false;
-  function memNote() {
-    const m = S.mem;
-    if (!m) return '';
-    const kb = (n) => Math.round(n / 1024);
-    const low = m.free < MEM_LOW || m.big < MEM_PIECE;
-    if (low && !memSaid) {
-      memSaid = true;
-      log('err', `The hub is short of memory: ${kb(m.free)} KB free, the largest piece ${kb(m.big)} KB. Requests to panels (patterns, shows, firmware) may fail with "The panel does not answer"`);
-    }
-    if (!low) memSaid = false;
-    const title = `The hub's free memory. The least since it started: ${kb(m.low)} KB. The largest piece: ${kb(m.big)} KB`;
-    return low ? `<span style="color:var(--bad)" title="${title}. Too little: requests to panels may fail">Hub memory <b style="color:var(--bad)">${kb(m.free)} KB</b></span>`
-               : `<span title="${title}">Hub memory <b>${kb(m.free)} KB</b></span>`;
-  }
-
+  const memLow = () => !!S.mem && (S.mem.free < MEM_LOW || S.mem.big < MEM_PIECE);
   // The hub's MIDI to the computer. A computer that reads the port takes a
   // message within a millisecond or two; one waiting for seconds means that
   // nothing is reading, or that the pipe has stopped (seen once, 2026-11-21:
   // it stood still until the hub restarted).
-  let midiOutSaid = false;
-  function midiOutNote() {
-    const mo = S.midiOut;
-    if (!mo || !mo.on) return '';
-    const stuck = mo.wait > 3000;
-    if (stuck && mo.queued > 0 && !midiOutSaid) {
+  const midiStuck = () => !!S.midiOut && !!S.midiOut.on && S.midiOut.wait > 3000;
+  let memSaid = false, midiOutSaid = false;
+  function hubTellLog() {          // each of these goes to the log once, when it starts
+    const m = S.mem, mo = S.midiOut;
+    if (memLow() && !memSaid) {
+      memSaid = true;
+      log('err', `The hub is short of memory: ${hubKB(m.free)} KB free, the largest piece ${hubKB(m.big)} KB. Requests to panels (patterns, shows, firmware) may fail with "The panel does not answer"`);
+    }
+    if (!memLow()) memSaid = false;
+    if (midiStuck() && mo.queued > 0 && !midiOutSaid) {
       midiOutSaid = true;
       log('err', `MIDI out: the computer has not taken a message for ${Math.round(mo.wait / 1000)} s and ${mo.queued} more are waiting. If a program is listening and hears nothing, restart the hub`);
     }
-    if (!stuck) { midiOutSaid = false; return `<span>MIDI out <b>${mo.sent}</b></span>`; }
-    return `<span style="color:var(--bad)" title="The hub has had a MIDI message waiting for the computer this long. That is normal while no program has the MIDI port open. If one is open and hears nothing, restart the hub.">MIDI out <b style="color:var(--bad)">waiting ${Math.round(mo.wait / 1000)} s</b></span>`;
+    if (!midiStuck()) midiOutSaid = false;
+  }
+
+  // What is wrong now, as [how bad, what, why and what to do], the most pressing first.
+  function hubTrouble() {
+    const h = S.hub, out = [];
+    if (h.online < h.panels) {
+      const off = [...S.panels.values()].filter((p) => !p.on).sort((a, b) => a.id - b.id);
+      const who = off.length && off.length <= 3 ? off.map((p) => '#' + p.id).join(' ') : String(h.panels - h.online);
+      out.push(['warn', `${who} not answering`,
+        `${h.panels - h.online} of the ${h.panels} panels the hub knows have gone quiet. Is it on, and in reach of the hub's Wi-Fi? A panel you no longer use: choose it, then Diagnostics → Remove from the list.`]);
+    }
+    if (memLow()) {
+      const m = S.mem;
+      out.push(['bad', `Hub memory ${hubKB(m.free)} KB`,
+        `The hub is short of memory (the largest piece is ${hubKB(m.big)} KB). Requests to panels - patterns, shows, firmware - may fail with "The panel does not answer". Restart the hub.`]);
+    }
+    const full = hubGrew('full');
+    if (full) {
+      const most = S.cfg && S.cfg.maxPanels;
+      out.push(['bad', 'No room for another panel',
+        `A panel was turned away ${full} times in the last minute: the hub keeps ${most ? 'up to ' + most : 'only so many'} panels. Remove one you no longer use (choose it, then Diagnostics → Remove from the list).`]);
+    }
+    if (midiStuck()) {
+      out.push(['warn', `MIDI out waiting ${Math.round(S.midiOut.wait / 1000)} s`,
+        'The hub has had a MIDI message waiting for the computer this long. That is normal while no program has the MIDI port open. If one is open and hears nothing, restart the hub.']);
+    }
+    const drop = hubGrew('drop');
+    if (drop) {
+      out.push(['warn', 'Ripples cut short',
+        `The hub had more values on their way than it can hold, and landed ${drop} of them at once in the last minute. Fewer knobs at a time, or a faster Ripple speed.`]);
+    }
+    const bad = hubGrew('bad');
+    if (bad) {
+      out.push(['warn', 'Packets it cannot read',
+        `${bad} packets in the last minute were not Patternflow's. A panel on other firmware, or another device sending to the hub.`]);
+    }
+    const stale = hubGrew('stale'), came = hubGrew('rx');
+    if (stale >= STALE_SOME && stale >= came * STALE_SHARE) {
+      out.push(['warn', 'Wi-Fi is busy',
+        `${stale} of ${came + stale} panel reports in the last minute came after newer ones. The air is crowded, or a panel is far from the hub.`]);
+    }
+    return out;
+  }
+
+  const escHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  function renderStats() {
+    const h = S.hub;
+    const sum = $('hub-sum');
+    if (!h) { sum.hidden = true; sum.textContent = ''; delete sum.dataset.html; hubMore(false); return; }     // emptied: the same line written again later must not look unchanged
+    hubTellLog();
+    const trouble = hubTrouble();
+    const sep = ' <span class="sep" aria-hidden="true">·</span> ';     // the spaces are for reading it aloud and for copying; the gap lays it out
+    const panels = h.panels ? `<span class="${h.online < h.panels ? 'warn' : ''}">Panels <b>${h.online}/${h.panels}</b></span>` : '<span>No panels yet</span>';
+    const said = trouble.length ? trouble.map(([how, what, why]) => `<span class="${how}" title="${escHtml(why)}">${escHtml(what)}</span>`).join(sep)
+      : '<span class="ok">Hub OK</span>';
+    const html = panels + sep + said;
+    if (sum.dataset.html !== html) { sum.dataset.html = html; sum.innerHTML = html; }
+    sum.hidden = false;
+    sum.title = trouble.length ? trouble.map((t) => t[2]).join('\n') + '\n\nPress for what the hub counts.' : 'All is well. Press for what the hub counts.';
+    if (!$('hub-more').hidden) hubNumbers(trouble);
+  }
+
+  // What the hub counts, each with what it is and how much it grew in the last minute.
+  function hubNumbers(trouble) {
+    const h = S.hub;
+    const up = Math.floor(h.ms / 1000);
+    const hh = Math.floor(up / 3600), mm = Math.floor(up / 60) % 60, ss = up % 60;
+    const time = (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
+    const grew = (k) => { const n = hubGrew(k); return n ? ` <small>+${n}</small>` : ''; };
+    const hot = new Set(trouble.map((t) => t[1]));
+    const is = (what) => [...hot].some((t) => t.startsWith(what));
+    const rows = [
+      ['Panels answering', `${h.online} of ${h.panels}`, h.online < h.panels ? 'warn' : '', 'Panels the hub knows, and of them the ones it has heard lately'],
+      ['Hub up', time, '', 'Since the hub last started'],
+      ['Received · sent', `${h.rx} · ${h.tx}`, '', 'Panel reports the hub understood · what it sent the panels'],
+      ['Values on their way', `${h.fly}`, '', 'Knob turns travelling as a ripple, not landed everywhere yet'],
+      ['Landed early', `${h.drop || 0}${grew('drop')}`, is('Ripples') ? 'warn' : '', 'Values landed at once because too many were on their way'],
+      ['Turned away', `${h.full || 0}${grew('full')}`, is('No room') ? 'bad' : '', 'Reports from a panel the hub had no room for'],
+      ['Unreadable packets', `${h.bad}${grew('bad')}`, is('Packets') ? 'warn' : '', 'Packets that were not Patternflow\'s'],
+      ['Late reports', `${h.stale}${grew('stale')}`, is('Wi-Fi') ? 'warn' : '', 'Panel reports that came after a newer one and were left out'],
+    ];
+    if (S.mem) {
+      const m = S.mem;
+      rows.push(['Hub memory', `${hubKB(m.free)} KB free <small>least ${hubKB(m.low)} · largest piece ${hubKB(m.big)}</small>`, memLow() ? 'bad' : '', 'Free memory on the hub. Too little and requests to panels fail']);
+    }
+    if (S.midiOut && S.midiOut.on) {
+      const mo = S.midiOut;
+      rows.push(['MIDI out', midiStuck() ? `waiting ${Math.round(mo.wait / 1000)} s <small>${mo.queued} behind</small>` : `${mo.sent} sent`, midiStuck() ? 'warn' : '',
+        'Messages the hub gave the computer on its MIDI port']);
+    }
+    const html = rows.map(([k, v, how, what]) => `<dt title="${escHtml(what)}">${k}</dt><dd class="${how}">${v}</dd>`).join('');
+    const dl = $('hub-nums');
+    if (dl.dataset.html !== html) { dl.dataset.html = html; dl.innerHTML = html; }
+  }
+  function hubMore(open) {
+    const more = $('hub-more');
+    if (more.hidden === !open) return;
+    more.hidden = !open;
+    $('hub-sum').setAttribute('aria-expanded', String(open));
+    if (open && S.hub) hubNumbers(hubTrouble());
+  }
+
+  // ── Colours ────────────────────────────────────────────────────────────
+  // Auto follows the computer. Light or Dark, chosen in the top bar, is kept
+  // in this browser (the page's <head> puts it on before anything is drawn).
+  // A dark room wants Dark: the map goes dark with the rest.
+  const THEMES = ['auto', 'light', 'dark'];
+  const THEME_KEY = 'pfe-theme';
+  function themeNow() {
+    const t = document.documentElement.dataset.theme;
+    return t === 'light' || t === 'dark' ? t : 'auto';
+  }
+  function themeShow() {
+    for (const t of THEMES) $('theme-' + t).setAttribute('aria-pressed', String(t === themeNow()));
+  }
+  function themeSet(t) {
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme;
+    try { if (t === 'light' || t === 'dark') localStorage.setItem(THEME_KEY, t); else localStorage.removeItem(THEME_KEY); } catch (_) { /* no storage here */ }
+    themeShow();
   }
 
   // ── The inspector ──────────────────────────────────────────────────────
@@ -1374,7 +2107,7 @@
     if (!uid || !t || t.name !== 'demo') return;
     const sim = t.sim(uid);
     if (sim < 0) return;
-    $('demo-auto').checked = false;   // somebody real is here now
+    demoTookOver();                   // somebody real is here now
     t.x.pfe_hand(sim, knob, detents);
   }
 
@@ -1395,7 +2128,7 @@
     const cfg = S.cfg;
     const link = c < 4 ? cfg.link[c] : cfg.plink;
     const wired = c < 4 ? !!(cfg.wired && cfg.wired[c]) : !!cfg.pwired;
-    if (link === 'solo') return { alone: 'Solo on the left' };
+    if (link === 'solo') return { alone: 'Solo in the rules' };
     const from = [...S.picked].filter((i) => S.panels.has(i) && S.panels.get(i).l);
     if (!from.length) return { alone: 'not linked' };
     const to = new Set();
@@ -1413,11 +2146,11 @@
   // beside the sliders, and a slider that moves one panel when three were
   // meant looks like a fault (2026-11-22).
   function renderSetHow() {
-    setPressed(['set-turn', 'set-direct'], S.turn ? 'set-turn' : 'set-direct');
-    setPressed(['scope-one', 'scope-wave', 'scope-all'], 'scope-' + S.scope);
-    $('scope-direct').hidden = S.turn;
+    // One choice of four: the selected panels, a wave to all, all at once, or as a turn (the rules decide).
+    setPressed(['scope-one', 'scope-wave', 'scope-all', 'set-turn'], S.turn ? 'set-turn' : 'scope-' + S.scope);
     const says = $('set-says'), wait = $('set-wait');
     const picked = pickedPanels();
+    $('scope-one').textContent = picked.length > 1 ? `These ${picked.length}` : 'This panel';
     const cfg = S.cfg;
     if (!picked.length || !cfg || S.sel == null) { says.textContent = ''; wait.hidden = true; return; }
     const many = picked.length > 1;
@@ -1425,8 +2158,8 @@
     const numbers = (list) => list.map((p) => p.id).sort((a, b) => a - b).join(', ');
     let takers = picked;
     if (!S.turn) {
-      says.textContent = S.scope === 'one' ? `Only ${mine}, whatever the rules on the left say.`
-        : S.scope === 'wave' ? 'Every panel, as a wave from this one.' : 'Every panel at once.';
+      says.textContent = S.scope === 'one' ? `Only ${mine}, whatever the rules say.`
+        : S.scope === 'wave' ? `Every panel, in a wave out from ${many ? `panel ${S.panels.get(S.sel).id}` : 'this one'}, whatever the rules say.` : 'Every panel at once, whatever the rules say.';
       if (S.scope !== 'one') takers = [...S.panels.values()];
     } else {
       const groups = [];                            // channels that go the same way, said once
@@ -1618,9 +2351,14 @@
   let W = 0, H = 0, dpr = 1;
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   let colors = {};
+  // The room the map draws: on white in Light, dark in Dark (the --stage
+  // tokens). The panels on it are dark in both, as they are on the wall.
+  const ROOM = {};
   function readColors() {
     colors = { stage: css('--stage'), grid: css('--stage-grid'), ink: css('--stage-ink'), muted: css('--stage-muted'),
                led: css('--led'), ok: css('--ok'), warn: css('--warn'), bad: css('--bad'), sans: css('--sans') };
+    Object.assign(ROOM, { bg: css('--stage'), dot: css('--stage-dot'), grid: css('--stage-grid'), text: css('--stage-ink'),
+                          line: css('--stage-line'), dark: css('--stage-strong'), off: css('--stage-off') });
   }
 
   function resize() {
@@ -1634,6 +2372,7 @@
   }
 
   const toScreen = (x, y) => [W / 2 + (x - S.cam.x) * S.cam.z, H / 2 + (y - S.cam.y) * S.cam.z];
+  const tileH = (p) => (isScreen(p) ? SCREEN_H : TILE_H);      // in map units: a screen is a little taller than a panel
   const toWorld = (sx, sy) => [(sx - W / 2) / S.cam.z + S.cam.x, (sy - H / 2) / S.cam.z + S.cam.y];
   const round2 = (v) => Math.round(v * 100) / 100 || 0;
 
@@ -1662,16 +2401,40 @@
   // The console cannot know how a pattern looks on a panel (two panels may
   // even hold different patterns under one number), so the tile gives the
   // pattern number and draws the four knob positions as bars.
-  function drawInfo(x, y, tw, th, pat, k, lit) {
+  // The pattern goes on the top strip, right of the number chip (`chip` wide): "Pattern 12" where it fits,
+  // "Pat 12" or "P12" on a small tile (a phone, many panels), nothing where not even that fits. Never cut
+  // short and never under the chip (it was "1 ●tern 0").
+  const headFits = new Map();
+  function headFit(pat, base, room) {
+    const key = `${pat}|${base}|${Math.floor(room)}`;
+    let fit = headFits.get(key);
+    if (fit) return fit;
+    fit = [null, base];
+    // The whole word a little smaller before a shorter one.
+    for (const [w, least] of [[`Pattern ${pat}`, Math.max(9, Math.round(base * 0.75))], [`Pat ${pat}`, 9], [`P${pat}`, 8]]) {
+      for (let size = base; size >= least && !fit[0]; size--) {
+        pen.font = `700 ${size}px ${colors.sans}`;
+        if (pen.measureText(w).width <= room) fit = [w, size];
+      }
+      if (fit[0]) break;
+    }
+    if (headFits.size > 400) headFits.clear();
+    headFits.set(key, fit);
+    return fit;
+  }
+  function drawInfo(x, y, tw, th, pat, k, lit, chip = 0) {
     pen.fillStyle = lit ? '#1B1813' : '#0E0D0B';
     pen.fillRect(x, y, tw, th);
     const pad = Math.max(2, Math.round(tw * 0.04));
     const head = Math.max(15, th * 0.36);       // the number chip sits at this strip's left
     pen.textBaseline = 'middle';
     pen.textAlign = 'right';
-    pen.font = `700 ${clamp(Math.round(head * 0.62), 9, 26)}px ${colors.sans}`;
+    const [say, size] = headFit(pat, clamp(Math.round(head * 0.62), 9, 26), tw - pad - chip - 3);
     pen.fillStyle = lit ? '#EDE7DB' : '#6F685D';
-    pen.fillText(`Pattern ${pat}`, x + tw - pad, y + head / 2 + 1);
+    if (say) {
+      pen.font = `700 ${size}px ${colors.sans}`;
+      pen.fillText(say, x + tw - pad, y + head / 2 + 1);
+    }
 
     const rows = th - head - pad;
     if (rows < 8) return;
@@ -1713,33 +2476,24 @@
   }
 
   // A tile's face: its information or its mark, and its number on the corner.
+  // Every tile keeps room beside its number for the widest number on the map, so that all of them say
+  // their pattern the same way ("P0" on all, not "Pat 0" on panel 1 and "P0" on panel 3).
+  const chipRoom = { n: -1, w: 0, fresh: false };    // measured once a frame (draw)
+  function chipWide() {
+    if (chipRoom.fresh) return chipRoom.w;
+    let n = 0;
+    for (const p of S.panels.values()) n = Math.max(n, p.id || 0);
+    if (n !== chipRoom.n) {
+      pen.font = `700 11px ${colors.sans}`;
+      chipRoom.n = n;
+      chipRoom.w = pen.measureText(String(n)).width + 17;
+    }
+    chipRoom.fresh = true;
+    return chipRoom.w;
+  }
   function tileFace(p, st, x, y, tw, th) {
-    drawInfo(x, y, tw, th, st.pat, st.k, st.lit);
-    // Showing its mark: the tile shows the same shape in the same colour as
-    // the panel in the room, so the one on the wall and the one on the map
-    // are matched by eye. No number in it, as on the panel.
-    if (st.idf && st.lit) {
-      const m = idMark(p.id), cx = x + tw / 2, cy = y + th / 2;
-      pen.fillStyle = '#000';
-      pen.fillRect(x, y, tw, th);
-      pen.fillStyle = m.colour;
-      const r = th / 2 - Math.max(1, th * 0.05);
-      pen.beginPath();
-      if (m.shape === 'circle') pen.arc(cx, cy, r, 0, Math.PI * 2);
-      else if (m.shape === 'square') pen.rect(cx - r, cy - r, 2 * r, 2 * r);
-      else { pen.moveTo(cx, cy - r); pen.lineTo(cx - r * 1.2, cy + r); pen.lineTo(cx + r * 1.2, cy + r); pen.closePath(); }
-      pen.fill();
-    }
-    if (st.asleep) {
-      // Asleep: dark, as the panel is.
-      pen.fillStyle = '#0B0A09';
-      pen.fillRect(x, y, tw, th);
-      pen.fillStyle = '#6F685D';
-      pen.font = `${clamp(Math.round(th * 0.22), 9, 16)}px ${colors.sans}`;
-      pen.textAlign = 'center';
-      pen.textBaseline = 'middle';
-      pen.fillText('Asleep', x + tw / 2, y + th / 2);
-    }
+    if (isScreen(p)) screenFace(p, st, x, y, tw, th);
+    else panelFace(p, st, x, y, tw, th);
     // The number rides on the tile's corner, with the state as a dot beside it.
     const chip = String(p.id);
     pen.font = `700 11px ${colors.sans}`;
@@ -1755,6 +2509,79 @@
     pen.arc(x + cw - 6, y + 7.5, 2.5, 0, Math.PI * 2);
     pen.fill();
   }
+  // The shape a panel shows while it is identified, in a box (the whole tile, or a screen's glass).
+  function markIn(p, x, y, w, h) {
+    const m = idMark(p.id), cx = x + w / 2, cy = y + h / 2;
+    pen.fillStyle = '#000';
+    pen.fillRect(x, y, w, h);
+    pen.fillStyle = m.colour;
+    const r = h / 2 - Math.max(1, h * 0.05);
+    pen.beginPath();
+    if (m.shape === 'circle') pen.arc(cx, cy, r, 0, Math.PI * 2);
+    else if (m.shape === 'square') pen.rect(cx - r, cy - r, 2 * r, 2 * r);
+    else { pen.moveTo(cx, cy - r); pen.lineTo(cx - r * 1.2, cy + r); pen.lineTo(cx + r * 1.2, cy + r); pen.closePath(); }
+    pen.fill();
+  }
+  // Asleep: dark, as the panel is.
+  function asleepIn(x, y, w, h) {
+    pen.fillStyle = '#0B0A09';
+    pen.fillRect(x, y, w, h);
+    pen.fillStyle = '#6F685D';
+    pen.font = `${clamp(Math.round(h * 0.22), 9, 16)}px ${colors.sans}`;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillText('Asleep', x + w / 2, y + h / 2);
+  }
+  function panelFace(p, st, x, y, tw, th) {
+    drawInfo(x, y, tw, th, st.pat, st.k, st.lit, chipWide());
+    // Showing its mark: the tile shows the same shape in the same colour as
+    // the panel in the room, so the one on the wall and the one on the map
+    // are matched by eye. No number in it, as on the panel.
+    if (st.idf && st.lit) markIn(p, x, y, tw, th);
+    if (st.asleep) asleepIn(x, y, tw, th);
+  }
+  // A screen (a computer's display, in the ensemble as one more panel) looks like a screen on the map, so it
+  // is not taken for a panel: 16:9, a frame round dark glass, and in the glass what it shows. That is its
+  // own picture while this page draws it (its window is open, or it is chosen and its preview runs beside
+  // the map), else the word Screen. Its number and pattern sit on the frame's top as on a panel, and its four
+  // knobs are a thin row of bars under the glass.
+  function screenFace(p, st, x, y, tw, th) {
+    pen.fillStyle = st.lit ? '#2B2721' : '#15130F';
+    pen.fillRect(x, y, tw, th);
+    const pad = Math.max(2, Math.round(tw * 0.04));
+    const head = Math.max(15, th * 0.3);
+    pen.textBaseline = 'middle';
+    pen.textAlign = 'right';
+    const [say, size] = headFit(st.pat, clamp(Math.round(head * 0.62), 9, 26), tw - pad - chipWide() - 3);
+    if (say) {
+      pen.fillStyle = st.lit ? '#EDE7DB' : '#6F685D';
+      pen.font = `700 ${size}px ${colors.sans}`;
+      pen.fillText(say, x + tw - pad, y + head / 2 + 1);
+    }
+    const kh = th >= 40 ? Math.max(2, Math.round(th * 0.06)) : 0;
+    const gx = x + pad, gy = y + head, gw = tw - pad * 2, gh = th - head - pad - (kh ? kh + pad : 0);
+    if (gh < 4) return;
+    pen.fillStyle = st.lit ? '#050505' : '#0B0A09';
+    pen.fillRect(gx, gy, gw, gh);
+    if (st.idf && st.lit) markIn(p, gx, gy, gw, gh);
+    else if (st.asleep) asleepIn(gx, gy, gw, gh);
+    else if (!(st.lit && scrThumbOn(p, gx, gy, gw, gh))) {
+      pen.fillStyle = st.lit ? '#8F877A' : '#4A453D';
+      pen.font = `600 ${clamp(Math.round(gh * 0.42), 8, 18)}px ${colors.sans}`;
+      pen.textAlign = 'center';
+      pen.textBaseline = 'middle';
+      if (pen.measureText('Screen').width <= gw - 4) pen.fillText('Screen', gx + gw / 2, gy + gh / 2 + 0.5);
+    }
+    if (!kh) return;
+    const gap = Math.max(2, Math.round(gw * 0.03)), bw = (gw - gap * 3) / 4, by = gy + gh + pad;
+    for (let n = 0; n < 4; n++) {
+      const bx = gx + n * (bw + gap);
+      pen.fillStyle = 'rgba(237,231,219,0.12)';
+      pen.fillRect(bx, by, bw, kh);
+      pen.fillStyle = st.lit ? colors.led : '#4A453D';
+      pen.fillRect(bx, by, bw * clamp(st.k[n], 0, 1), kh);
+    }
+  }
 
   const subLabel = (p, pat) => (p.n ? p.n + ' · ' : '') + (!p.on ? 'Offline' : isSolo(p) ? 'Playing a show' : (S.names[pat] || `Pattern ${pat}`)) + (p.l ? '' : ' · unlinked');
 
@@ -1767,7 +2594,7 @@
     // A dot at every whole unit: the map's ruler.
     const z = S.cam.z;
     if (z > 26) {
-      ctx.fillStyle = '#C9C4B9';
+      ctx.fillStyle = ROOM.dot;
       const [wx0, wy0] = toWorld(0, 0), [wx1, wy1] = toWorld(W, H);
       for (let gx = Math.floor(wx0); gx <= wx1; gx++)
         for (let gy = Math.floor(wy0); gy <= wy1; gy++) {
@@ -1795,9 +2622,10 @@
 
     drawWires((i) => { const p = S.panels.get(i); return p ? toScreen(p.x, p.y) : null; }, now);
 
-    const tw = TILE_W * z, th = TILE_H * z;
+    const tw = TILE_W * z;
     for (const [i, p] of S.panels) {
       const [cx, cy] = toScreen(p.x, p.y);
+      const th = tileH(p) * z;
       const x = cx - tw / 2, y = cy - th / 2;
       if (x > W || y > H || x + tw < 0 || y + th + 12 < 0) continue;
       const st = tileState(p);
@@ -1824,11 +2652,11 @@
   }
 
   function tileAt(sx, sy) {
-    const tw = TILE_W * S.cam.z, th = TILE_H * S.cam.z;
+    const tw = TILE_W * S.cam.z;
     let hit = null;
     for (const [i, p] of S.panels) {
       const [cx, cy] = toScreen(p.x, p.y);
-      if (Math.abs(sx - cx) <= tw / 2 + 3 && Math.abs(sy - cy) <= th / 2 + 3) hit = i;
+      if (Math.abs(sx - cx) <= tw / 2 + 3 && Math.abs(sy - cy) <= tileH(p) * S.cam.z / 2 + 3) hit = i;
     }
     return hit;
   }
@@ -2054,8 +2882,6 @@
   const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
   const place = (p) => [p.x, p.z || 0, -p.y];
   const mouse = { x: 0, y: 0, over: false };
-  // The room is on white: the panels are the dark things in it.
-  const ROOM = { bg: '#FFFFFF', grid: '#DDD9D1', text: '#4E493F', line: '#6B655B', dark: '#1B1813' };
 
   // How a panel is turned: three angles in degrees about X, Y and Z, in that
   // order, as Blender keeps them (XYZ Euler). Matrices are rows.
@@ -2198,9 +3024,10 @@
 
   // A tile's face is drawn flat, once, and laid on its four corners as two triangles.
   const FACE_W = 168, FACE_H = 84, FACE_SCALE = 2;
+  const FACE_SH = FACE_W * SCREEN_H / TILE_W;      // a screen's face: the same width, 16:9
   const face = document.createElement('canvas');
   face.width = FACE_W * FACE_SCALE;
-  face.height = FACE_H * FACE_SCALE;
+  face.height = Math.ceil(Math.max(FACE_H, FACE_SH)) * FACE_SCALE;
   const faceCtx = face.getContext('2d');
   function texTriangle(p0, p1, p2, u0, v0, u1, v1, u2, v2) {
     const d = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
@@ -2222,7 +3049,7 @@
   }
   // The four corners of a panel on the canvas: top left, top right, bottom right, bottom left as its front shows them.
   function corners(p, B) {
-    const c = place(p), M = rotOf(p), hw = TILE_W / 2, hh = TILE_H / 2;
+    const c = place(p), M = rotOf(p), hw = TILE_W / 2, hh = tileH(p) / 2;
     const q = [[-hw, 0, hh], [hw, 0, hh], [hw, 0, -hh], [-hw, 0, -hh]].map((v) => project(add(c, apply(M, v)), B));
     return q.every(Boolean) ? q : null;
   }
@@ -2244,7 +3071,7 @@
     if (edge) {
       // Thick enough to see and to take hold of, with its number beside it.
       const flashedAt = S.flash.get(i);
-      ctx.strokeStyle = S.picked.has(i) || (flashedAt && now - flashedAt < 450) ? colors.led : p.on ? ROOM.dark : '#B5AFA3';
+      ctx.strokeStyle = S.picked.has(i) || (flashedAt && now - flashedAt < 450) ? colors.led : p.on ? ROOM.dark : ROOM.off;
       ctx.lineWidth = S.picked.has(i) ? 5 : 4;
       ctx.beginPath();
       ctx.moveTo(edge[0][0], edge[0][1]);
@@ -2274,9 +3101,10 @@
     if (front && wide >= 14) {
       pen = faceCtx;
       faceCtx.setTransform(FACE_SCALE, 0, 0, FACE_SCALE, 0, 0);
-      tileFace(p, st, 0, 0, FACE_W, FACE_H);
+      const fh = isScreen(p) ? FACE_SH : FACE_H;
+      tileFace(p, st, 0, 0, FACE_W, fh);
       pen = ctx;
-      const w = face.width, h = face.height;
+      const w = face.width, h = fh * FACE_SCALE;
       texTriangle(q[0], q[1], q[2], 0, 0, w, 0, w, h);
       texTriangle(q[0], q[2], q[3], 0, 0, w, h, 0, h);
     } else if (!front) {
@@ -2408,12 +3236,13 @@
       if (grab.mode === 'turn') text = `Rot: ${typed || f(grab.angle * 180 / Math.PI)}°  ${grab.axis == null ? 'about the view' : 'about ' + AXIS_NAME[grab.axis]}`;
       else if (grab.axis != null && !grab.plane) text = `D: ${typed || f(d[grab.axis])}  (${f(len)})  along ${AXIS_NAME[grab.axis]}`;
       else text = `Dx: ${f(d[0])}  Dy: ${f(d[1])}  Dz: ${f(d[2])}  (${f(len)})` + (grab.plane ? `  locking ${AXIS_NAME[grab.axis]}` : '');
-      ctx.fillStyle = '#111';
+      ctx.fillStyle = ROOM.dark;
       ctx.fillText(text + (grab.snap ? '  · snap' : ''), 12, 62);
     }
   }
 
   function draw(now) {
+    chipRoom.fresh = false;
     if (S.view === '3d') draw3d(now);
     else draw2d(now);
     drawWireTool();
@@ -2577,9 +3406,9 @@
         if (pts.some((q) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1)) out.push(i);
       }
     } else {
-      const tw = TILE_W * S.cam.z / 2, th = TILE_H * S.cam.z / 2;
+      const tw = TILE_W * S.cam.z / 2;
       for (const [i, p] of S.panels) {
-        const [cx, cy] = toScreen(p.x, p.y);
+        const [cx, cy] = toScreen(p.x, p.y), th = tileH(p) * S.cam.z / 2;
         if (cx + tw >= x0 && cx - tw <= x1 && cy + th >= y0 && cy - th <= y1) out.push(i);
       }
     }
@@ -2874,10 +3703,16 @@
   }, { passive: false });
 
   // Places for every panel at once, in the order of their numbers.
-  function arrange(kind) {
+  function arrange(kind, unsaid) {
     const ps = [...S.panels.values()].sort((a, b) => a.id - b.id);
     const n = ps.length;
     if (!n) return;
+    DID.quiet = true;
+    try { arrangeAll(ps, kind); } finally { DID.quiet = false; }
+    if (!unsaid) did(`Arranged in ${{ row: 'a row', grid: 'a grid', ring: 'a ring', stagger: 'staggered rows' }[kind] || kind}`);
+  }
+  function arrangeAll(ps, kind) {
+    const n = ps.length;
     ps.forEach((p, i) => {
       let x = i, y = 0;
       if (kind === 'grid') {
@@ -3198,6 +4033,10 @@
     panels: new Map(),       // uid -> { checked, touched, have, state, text, done, total, tone }
     running: false,
     presets: null,           // the patterns built into the panels' firmware, in front of the set
+    presetNames: [],         // and what they are called
+    undo: null,              // the set as it was before the last row was removed, or before Clear
+    ask: '',                 // Install was pressed and waits for a yes: the set and the panels it was pressed for
+    job: null,               // the install under way: { started, units, uids }
   };
 
   function saveSet() {
@@ -3242,7 +4081,7 @@
       if (status === 404) throw new Error(from.kind === 'd' ? 'There is no such deck' : 'There is no such pattern');
       if (data.state === 'ready') break;
       if (data.state !== 'building' && status !== 202) throw new Error(data.error || 'This pattern has no file for a panel');
-      setPatStatus('The community is building the panel file …');
+      patSay('The community is building the panel file …');
       await sleep(2000);
     }
     const { status, data } = await communityJson(from, 'list=1');
@@ -3350,23 +4189,47 @@
       ({ slug: showSlug(f), file: f, title: showSlug(f), seconds: 0, size: 0, from, data: null, state: 'idle', error: '' }));
     if (!slugs.length && !tables.length) throw new Error('There are no files for a panel there');
     const fresh = slugs.map((slug) => ({ slug, name: slug, author: '', size: 0, from, pfm: null, json: null, state: 'idle', error: '' }));
+    const had = new Set([...P.set.map((e) => e.slug), ...P.shows.map((e) => 'show ' + e.slug)]);
+    const again = fresh.filter((e) => had.has(e.slug)).length + tables.filter((e) => had.has('show ' + e.slug)).length;
     for (const e of fresh) putEntry(e);
     for (const e of tables) putShow(e);
     renderSet();
     await Promise.all([mapLimit(fresh, 4, fetchEntry), mapLimit(tables, 2, fetchShow)]);
-    return fresh.length + tables.length;
+    return { patterns: fresh.filter((e) => !had.has(e.slug)).length, shows: tables.filter((e) => !had.has('show ' + e.slug)).length, again };
   }
 
+  // What the box under "Set" has to say: it stays there until the next thing
+  // is done, and what was typed stays in the box until it has worked.
+  function patSay(text, tone, undo) {
+    $('pat-says-text').textContent = text || '';
+    $('pat-says').className = 'pat-says' + (tone ? ' ' + tone : '');
+    $('pat-says').hidden = !text;
+    $('pat-undo').hidden = !undo;
+    if (!undo) P.undo = null;
+    $('pat-link').setAttribute('aria-invalid', String(tone === 'bad' && !!$('pat-link').value.trim()));
+  }
+  const linkText = (from) => (from.kind === '?' ? from.id : `${COMMUNITY_PAGE}/${from.kind}/${from.id}`);
+  const countOf = (patterns, tables) => [patterns ? nOf(patterns, 'pattern') : '', tables ? nOf(tables, 'show') : ''].filter(Boolean).join(' and ');
+
   async function addText(text) {
+    const box = $('pat-link');
     const found = linksIn(text);
-    if (!found.length) { toast('That is not a community pattern or deck link'); return; }
+    if (!found.length) {
+      if (!box.value.trim()) box.value = text.trim().replace(/\s+/g, ' ').slice(0, 300);
+      patSay('That is not a community link. Copy the address of a deck or of a pattern from the community and paste it here.', 'bad');
+      return;
+    }
+    if (P.adding) return;                    // one fetch at a time: what is in the box is being fetched
     P.adding++;
-    let added = 0;
+    box.value = found.map(linkText).join(' ');
+    renderGo();
+    patSay('Fetching from the community …');
+    let patterns = 0, tables = 0, again = 0;
     const problems = [];
-    setPatStatus('Fetching from the community …');
     try {
       for (const from of found) {
-        try { added += await addFrom(from); } catch (e) { problems.push(e.message); }
+        try { const got = await addFrom(from); patterns += got.patterns; tables += got.shows; again += got.again; }
+        catch (e) { problems.push({ from, why: e.message }); }
       }
     } finally {
       P.adding--;
@@ -3374,7 +4237,18 @@
     saveSet();
     renderSet();
     compareAll();
-    setPatStatus(problems.length ? problems[0] : `Added ${added} to the set`, problems.length ? 'bad' : '');
+    const added = countOf(patterns, tables);
+    const came = added ? `Added ${added}.${again ? ` ${again} more ${again === 1 ? 'was' : 'were'} in the set already.` : ''}`
+      : again ? `${again === 1 ? 'That one is' : `Those ${again} are`} in the set already.` : '';
+    if (problems.length) {
+      // What did not come stays in the box, to press Add again when the reason is gone.
+      box.value = problems.map((x) => linkText(x.from)).join(' ');
+      const rest = problems.length > 1 ? ` (and ${nOf(problems.length - 1, 'more link')})` : '';
+      patSay(`${problems[0].why}${rest}. ${came ? came + ' ' : ''}${problems.length > 1 ? 'Those links are' : 'The link is'} still in the box: Add tries again.`, 'bad');
+    } else {
+      box.value = '';
+      patSay(came, 'ok');
+    }
   }
 
   // Files from this computer: <slug>.pfm, with its <slug>.json if it came along.
@@ -3382,13 +4256,16 @@
     const files = [...fileList];
     const mods = files.filter((f) => /\.pfm$/i.test(f.name));
     const tables = files.filter((f) => /\.pfs$/i.test(f.name));
-    if (!mods.length && !tables.length) { toast('There are no .pfm or .pfs files there'); return; }
+    if (!mods.length && !tables.length) { patSay('There are no pattern files (.pfm) or shows (.pfs) among those.', 'bad'); return; }
+    const refused = [];
+    let shown = 0;
     for (const f of tables) {
       const data = new Uint8Array(await f.arrayBuffer());
       const info = pfsInfo(data);
-      if (!info) { toast(`${f.name}: not a show file (.pfs)`); continue; }
+      if (!info) { refused.push(f.name); continue; }
       putShow({ slug: showSlug(f.name), title: info.title || showSlug(f.name), seconds: info.seconds, size: data.length, from: null, data, state: 'ready', error: '' });
       libAdd(data, { title: info.title || showSlug(f.name), slug: showSlug(f.name) });
+      shown++;
     }
     for (const f of mods) {
       const slug = f.name.slice(0, -4).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
@@ -3402,6 +4279,9 @@
     }
     renderSet();
     compareAll();
+    const added = countOf(mods.length, shown);
+    if (refused.length) patSay(`${refused[0]} is not a show file (.pfs)${refused.length > 1 ? `, and ${refused.length - 1} more are not` : ''}.${added ? ` Added ${added} from this computer.` : ''}`, 'bad');
+    else patSay(`Added ${added} from this computer.`, 'ok');
   }
 
   function setPatStatus(text, tone) {
@@ -3413,8 +4293,39 @@
   const kb = (n) => (n >= 1024 * 1024 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
   let dragFrom = -1;
+  // One of a row's small buttons.
+  function rowButton(text, label, onClick, cls) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn small quiet' + (cls ? ' ' + cls : '');
+    b.textContent = text;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  // The set as it is now, for the Undo beside what the box says.
+  function patKeep() { P.undo = { set: P.set.slice(), shows: P.shows.slice() }; }
+  // A row to another place: by its arrows, so the order does not need a mouse.
+  function moveEntry(from, to, which) {
+    if (P.running || from < 0 || to < 0 || to >= P.set.length) return;
+    const [moved] = P.set.splice(from, 1);
+    P.set.splice(to, 0, moved);
+    if (P.undo) patSay('');                 // the order is newer than what Undo would bring back
+    saveSet();
+    renderSet();
+    compareAll();
+    // The hand stays on the row it moved, on the same arrow.
+    const row = $('pat-list').children[to];
+    const b = row && row.querySelector('.' + which);
+    if (b) b.focus();
+  }
   function renderSet() {
     const list = $('pat-list');
+    // The list is drawn again whenever a file or a panel's answer comes in. A button that had the
+    // keyboard's focus has it again afterwards, on the row in the same place.
+    const hand = document.activeElement, held = list.contains(hand) && hand.closest('li')
+      ? { i: +hand.closest('li').dataset.i, cls: ['play', 'up', 'down', 'drop'].find((c) => hand.classList.contains(c)) } : null;
     list.textContent = '';
     P.set.forEach((e, i) => {
       const li = document.createElement('li');
@@ -3433,23 +4344,37 @@
       const size = document.createElement('span');
       size.className = 'size num';
       size.textContent = e.size ? kb(e.size) : '';
-      const play = document.createElement('button');
-      play.type = 'button';
-      play.className = 'btn small quiet';
-      play.textContent = '▶';
-      play.title = 'Play this pattern on every panel';
+      const at = () => P.set.indexOf(e);
+      const play = rowButton('▶', `Play ${e.name} on every panel`, () => send({ c: 'set', to: 'all', pat: P.presets + at() }), 'play');
       play.hidden = P.presets == null || !isEverywhere(e.slug);
-      play.addEventListener('click', () => send({ c: 'set', to: 'all', pat: P.presets + P.set.indexOf(e) }));
-      const drop = document.createElement('button');
-      drop.type = 'button';
-      drop.className = 'btn small quiet';
-      drop.textContent = '✕';
-      drop.title = 'Remove from the set';
+      // At the list's end an arrow goes grey but keeps the focus: a key held on it stops there
+      // instead of landing on the other arrow and sending the row back.
+      const up = rowButton('↑', `Move ${e.name} up`, () => moveEntry(at(), at() - 1, 'up'), 'up');
+      up.disabled = P.running;
+      up.setAttribute('aria-disabled', String(i === 0));
+      const down = rowButton('↓', `Move ${e.name} down`, () => moveEntry(at(), at() + 1, 'down'), 'down');
+      down.disabled = P.running;
+      down.setAttribute('aria-disabled', String(i === P.set.length - 1));
+      const drop = rowButton('✕', `Remove ${e.name} from the set`, () => {
+        patKeep();
+        P.set.splice(at(), 1);
+        saveSet();
+        patSay(`Removed ${e.name}.`, '', true);
+        renderSet();
+        compareAll();
+      }, 'drop');
       drop.disabled = P.running;
-      drop.addEventListener('click', () => { P.set.splice(P.set.indexOf(e), 1); saveSet(); renderSet(); compareAll(); });
-      li.append(n, name, by, size, play, drop);
+      const acts = document.createElement('span');
+      acts.className = 'acts';
+      acts.append(play, up, down, drop);
+      li.append(n, name, by, size, acts);
       list.append(li);
     });
+    if (held && held.cls) {
+      const row = list.children[Math.min(held.i, list.children.length - 1)];
+      const b = row ? row.querySelector('.' + held.cls) : $('pat-undo');          // the last row went: Undo is what is left to press
+      if (b && !b.hidden && !b.disabled) b.focus();
+    }
     const showList = $('pat-shows');
     showList.textContent = '';
     for (const e of P.shows) {
@@ -3467,22 +4392,44 @@
       const size = document.createElement('span');
       size.className = 'size num';
       size.textContent = e.size ? kb(e.size) : '';
-      const drop = document.createElement('button');
-      drop.type = 'button';
-      drop.className = 'btn small quiet';
-      drop.textContent = '✕';
-      drop.title = 'Remove from the set';
+      const drop = rowButton('✕', `Remove ${e.title || e.slug} from the set`, () => {
+        patKeep();
+        P.shows.splice(P.shows.indexOf(e), 1);
+        saveSet();
+        patSay(`Removed ${e.title || e.slug}.`, '', true);
+        renderSet();
+      });
       drop.disabled = P.running;
-      drop.addEventListener('click', () => { P.shows.splice(P.shows.indexOf(e), 1); saveSet(); renderSet(); });
-      li.append(n, name, by, size, document.createElement('span'), drop);
+      const acts = document.createElement('span');
+      acts.className = 'acts';
+      acts.append(drop);
+      li.append(n, name, by, size, acts);
       showList.append(li);
     }
     $('pat-shows-head').hidden = !P.shows.length;
     $('pat-empty').hidden = P.set.length > 0 || P.shows.length > 0;
+    // The numbers in front of the set are the firmware's own patterns: said, so a set that starts at 3 is no riddle.
+    const built = $('pat-built');
+    built.hidden = !(P.presetNames.length && P.set.length);
+    if (!built.hidden) {
+      built.textContent = 'Built into the panels: ';
+      numbered(built, P.presetNames.map((name, i) => [i, name || `pattern ${i}`]));
+      built.append(`. The set starts at ${P.presetNames.length}.`);
+    }
     const total = P.set.reduce((n, e) => n + (e.size || 0), 0);
     $('pat-total').textContent = P.set.length ? `${nOf(P.set.length, 'pattern')} · ${kb(total)}` : '';
     $('pat-clear').hidden = !P.set.length && !P.shows.length;
+    $('pat-clear').disabled = P.running;
     renderGo();
+  }
+  // "3 ember tide · 4 slow orbit" into an element, the numbers set apart from the names.
+  function numbered(el, pairs) {
+    pairs.forEach(([n, name], i) => {
+      if (i) el.append(' · ');
+      const num = document.createElement('i');
+      num.textContent = n;
+      el.append(num, ' ' + name);
+    });
   }
 
   // ── The panels' side ───────────────────────────────────────────────────
@@ -3505,7 +4452,8 @@
     if (res.status !== 200 || !res.json || !Array.isArray(res.json.patterns)) throw new Error('Could not get the pattern list');
     const entries = [...res.json.patterns].sort((a, b) => (a.index || 0) - (b.index || 0));
     return { mounted: res.json.mounted !== false, presets: entries.filter((p) => !p.module).map((p) => p.name || ''),
-             modules: entries.filter((p) => p.module).map((p) => p.module) };
+             modules: entries.filter((p) => p.module).map((p) => p.module),
+             names: new Map(entries.filter((p) => p.module).map((p) => [p.module, p.name || p.module])) };
   }
 
   // What each panel holds now, next to the set.
@@ -3520,11 +4468,12 @@
         const list = await panelList(p.uid);
         if (run !== comparing || P.running) return;
         row.have = list.modules;
+        row.names = list.names;
         P.presets = list.presets.length;
-        const same = P.set.length > 0 && sameList(list.modules, setOrder());
-        row.text = same ? 'same as the set' : nOf(list.modules.length, 'module');
-        row.tone = same ? 'ok' : '';
-        if (!row.touched) row.checked = !same;
+        P.presetNames = list.presets;
+        row.text = '';                  // what it holds is said from the list itself (renderGo)
+        row.tone = '';
+        if (!row.touched) row.checked = !(P.set.length > 0 && sameList(list.modules, setOrder()));
       } catch (e) {
         if (run !== comparing || P.running) return;
         row.have = null;
@@ -3536,10 +4485,145 @@
     if (run === comparing) renderSet();
   }
 
+  // What a panel calls one of its modules; the set's name for it if the panel gave none.
+  function moduleName(row, slug) {
+    const mine = P.set.find((e) => e.slug === slug);
+    return (row.names && row.names.get(slug)) || (mine && mine.name) || slug;
+  }
+
+  // 3, 4, 5, 8 -> "3–5 and 8"
+  function numberRuns(nums) {
+    const parts = [];
+    for (let i = 0; i < nums.length; i++) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      if (j - i >= 2) { parts.push(`${nums[i]}–${nums[j]}`); i = j; } else parts.push(`${nums[i]}`);
+    }
+    return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] || '';
+  }
+
+  // How long an install takes. No install was timed on real panels when this
+  // was written (2026-12): the figures are a first guess. So after every
+  // install over USB or Wi-Fi the console keeps how far off the guess was,
+  // and the next estimate is the guess times that.
+  const PAT_PACE_KEY = 'pfe-install-pace';
+  function installGuess(load) {
+    const sending = load.panels * (load.files * 0.4 + load.bytes / 25000);                  // one line to the hub, which the panels share
+    const waiting = Math.ceil(load.panels / RELAY_SLOTS) * (4 + load.patterns * 0.6);       // checking, clearing, the panel reading them in: four panels at a time
+    return sending + waiting;
+  }
+  function installPace() {
+    try { return +JSON.parse(localStorage.getItem(PAT_PACE_KEY) || '{}')[S.mode] || 0; } catch (_) { return 0; }
+  }
+  function installTimed(secs, load) {
+    const guess = installGuess(load);
+    if (S.mode === 'demo' || !(guess > 0) || secs < 3) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(PAT_PACE_KEY) || '{}');
+      all[S.mode] = Math.min(10, Math.max(0.1, secs / guess));
+      localStorage.setItem(PAT_PACE_KEY, JSON.stringify(all));
+    } catch (_) { /* no storage here: the guess stays a guess */ }
+  }
+  const about = (secs) => (secs < 50 ? `${Math.max(10, Math.round(secs / 10) * 10)} s` : `${Math.max(1, Math.round(secs / 60))} min`);
+
+  // What Install would do to the ticked panels: how much goes there, and
+  // which pattern numbers come to mean another pattern. A scene keeps a
+  // number for each panel, and so does a Program Change in a DAW's clip;
+  // neither is told when the set behind the numbers changes, so it is said
+  // here, before the panels are emptied.
+  function installPlan(chosen) {
+    const order = setOrder();
+    const pre = P.presets || 0;
+    const rows = new Map(chosen.map((p) => [p.uid, panelRow(p.uid)]));
+    const plan = {
+      panels: chosen.length, patterns: order.length, shows: P.shows.length,
+      bytes: P.set.reduce((n, e) => n + (e.size || 0), 0) + P.shows.reduce((n, e) => n + (e.size || 0), 0),
+      files: P.set.reduce((n, e) => n + (e.json || (e.from && !e.pfm) ? 2 : 1), 0) + (order.length ? 1 : 0) + P.shows.length,
+      holding: [...rows.values()].filter((r) => !r.have || r.have.length).length,
+      moved: [], scenes: [], scenesKnown: true,
+    };
+    if (!order.length) return plan;               // shows alone: the patterns stay as they are
+    const moved = new Set();
+    for (const r of rows.values()) (r.have || []).forEach((slug, i) => { if (order[i] !== slug) moved.add(pre + i); });
+    plan.moved = [...moved].sort((a, b) => a - b);
+    if (!plan.moved.length) return plan;
+    for (let s = 0; s < SCENE_COUNT; s++) {
+      if (!scnUsed(s)) continue;
+      const d = S.scn.data[s];
+      if (!d || !d.e) { plan.scenesKnown = false; continue; }       // a hub that does not say what its scenes hold
+      const lines = new Map();
+      for (const e of d.e) {
+        const r = rows.get(e[0]);
+        const i = e[1] - pre;
+        if (!r || !r.have || i < 0 || i >= r.have.length || order[i] === r.have[i]) continue;
+        const was = moduleName(r, r.have[i]), now = i < P.set.length ? P.set[i].name : '';
+        lines.set(`${e[1]}|${was}|${now}`, { n: e[1], was, now });
+      }
+      if (lines.size) plan.scenes.push({ slot: s, lines: [...lines.values()].sort((a, b) => a.n - b.n) });
+    }
+    return plan;
+  }
+  // The set and the panels an Install was asked for: if either changes, it is asked again.
+  const planKey = (chosen) => [setOrder().join(' '), P.shows.map((e) => e.slug).join(' '), chosen.map((p) => p.uid).join(' ')].join('|');
+
+  function renderPlan(plan) {
+    const box = $('pat-plan');
+    box.hidden = !plan;
+    if (!plan) return;
+    box.classList.toggle('ask', !!P.ask);
+    const n = plan.panels, what = countOf(plan.patterns, plan.shows);
+    $('pat-plan-what').textContent = !plan.patterns
+      ? `Adds ${what} to ${nOf(n, 'panel')}. The patterns on ${n === 1 ? 'it' : 'them'} stay.`
+      : plan.holding
+        ? `Empties ${nOf(n, 'panel')} and fills ${n === 1 ? 'it' : 'each'} with ${what} (${kb(plan.bytes)}).`
+        : `Fills ${nOf(n, 'panel')} with ${what} (${kb(plan.bytes)}). ${n === 1 ? 'It holds' : 'They hold'} no patterns now.`;
+    const pace = installPace();
+    const secs = installGuess(plan) * (pace || 1);
+    $('pat-plan-when').textContent = S.mode === 'demo' ? 'A few seconds here: the demo\'s panels are not real ones.'
+      : pace ? `Takes about ${about(secs)}.` : `Takes perhaps ${about(secs)}. That is a guess until one install has been timed here.`;
+    const moved = plan.moved.length > 0, one = plan.moved.length === 1, nums = numberRuns(plan.moved);
+    $('pat-plan-nums').hidden = !moved;
+    $('pat-plan-midi').hidden = !moved;
+    const ul = $('pat-plan-scenes');
+    ul.hidden = !plan.scenes.length;
+    ul.textContent = '';
+    if (!moved) return;
+    const called = plan.scenes.length;
+    $('pat-plan-nums').textContent = `${one ? 'Number' : 'Numbers'} ${nums} will be ${one ? 'another pattern' : 'other patterns'}.` +
+      (called ? ` ${nOf(called, 'scene')} ${called === 1 ? 'calls' : 'call'} ${one ? 'it' : 'them'}:` : '');
+    for (const sc of plan.scenes) {
+      const li = document.createElement('li');
+      const name = document.createElement('b');
+      name.textContent = `Scene ${sc.slot + 1}${S.scn.n[sc.slot] ? ' · ' + S.scn.n[sc.slot] : ''}`;
+      const to = document.createElement('span');
+      numbered(to, sc.lines.map((l) => [l.n, `${l.was} → ${l.now || 'nothing'}`]));
+      li.append(name, to);
+      ul.append(li);
+    }
+    $('pat-plan-midi').textContent = (called ? '' : plan.scenesKnown ? `No scene calls ${one ? 'it' : 'them'}. ` : `A scene that calls ${one ? 'it' : 'them'} will show the new ${one ? 'pattern' : 'patterns'}. `) +
+      `A MIDI Program Change ${nums} gets the new ${one ? 'pattern' : 'patterns'} too.`;
+  }
+
+  // The install under way, in one line: how many panels are through and how long the rest takes at this pace.
+  function jobSays() {
+    const j = P.job;
+    const rows = j.uids.map((uid) => panelRow(uid));
+    const through = rows.filter((r) => r.over).length;
+    const done = rows.reduce((n, r) => n + (r.over ? j.units : Math.min(r.done || 0, j.units)), 0);
+    const part = done / Math.max(1, j.units * rows.length);
+    const secs = (performance.now() - j.started) / 1000;
+    const left = part > 0.1 && part < 1 && secs > 4 ? ` · about ${about(secs * (1 - part) / part)} left` : '';
+    return `${through} of ${nOf(rows.length, 'panel')} done${left}`;
+  }
+
   function renderGo() {
     const panels = patPanels();
+    const order = setOrder();
+    const pre = P.presets || 0;
     const ul = $('pat-panels');
+    const heldBox = ul.contains(document.activeElement) ? [...ul.children].indexOf(document.activeElement.closest('li')) : -1;      // a tick box in hand keeps the focus
     ul.textContent = '';
+    const firstWith = new Map();          // a list of modules -> the first panel that holds exactly that
     for (const p of panels) {
       const row = panelRow(p.uid);
       const li = document.createElement('li');
@@ -3556,10 +4640,26 @@
       name.className = 'name';
       name.textContent = p.n || `Panel ${p.id}`;
       label.append(box, id, name);
+      // What it holds now: by name, once for each different list (ten panels with one list say it once).
+      let text = row.text, tone = row.tone, holds = null;
+      if (!text && row.have) {
+        const key = row.have.join('\n');
+        if (P.set.length && sameList(row.have, order)) { text = 'Same as the set'; tone = 'ok'; }
+        else if (!row.have.length) text = 'No patterns yet';
+        else if (firstWith.has(key)) text = `Same as panel ${firstWith.get(key)}`;
+        else { firstWith.set(key, p.id); text = nOf(row.have.length, 'pattern'); holds = row.have; }
+      }
       const state = document.createElement('span');
-      state.className = 'state' + (row.tone ? ' ' + row.tone : '');
-      state.textContent = row.text;
+      state.className = 'state' + (tone ? ' ' + tone : '');
+      state.textContent = text;
       li.append(label, state);
+      if (holds) {
+        const line = document.createElement('p');
+        line.className = 'holds';
+        numbered(line, holds.map((slug, i) => [pre + i, moduleName(row, slug)]));
+        line.title = line.textContent;
+        li.append(line);
+      }
       if (row.total) {
         const bar = document.createElement('progress');
         bar.max = row.total;
@@ -3568,15 +4668,35 @@
       }
       ul.append(li);
     }
+    if (heldBox >= 0 && ul.children[heldBox]) { const box = ul.children[heldBox].querySelector('input'); if (box && !box.disabled) box.focus(); }
     $('pat-none').hidden = panels.length > 0;
-    const chosen = panels.filter((p) => panelRow(p.uid).checked).length;
+    const chosen = panels.filter((p) => panelRow(p.uid).checked);
     const ready = (P.set.length > 0 || P.shows.length > 0) && !P.adding &&
                   P.set.every((e) => e.state !== 'loading') && P.shows.every((e) => e.state !== 'loading');
+    const can = !P.running && chosen.length > 0 && ready && S.connected;
+    if (P.ask && (!can || P.ask !== planKey(chosen))) P.ask = '';        // not what the yes was asked for any more
+    const plan = can ? installPlan(chosen) : null;
+    renderPlan(plan);
     const go = $('pat-install');
-    go.textContent = P.running ? 'Installing …' : chosen ? `Install on ${nOf(chosen, 'panel')}` : 'Install';
-    go.disabled = P.running || !chosen || !ready || !S.connected;
+    go.textContent = P.running ? 'Installing …' : chosen.length ? `Install on ${nOf(chosen.length, 'panel')} …` : 'Install';
+    go.disabled = !can;
+    go.hidden = !!P.ask;
+    $('pat-confirm').hidden = !P.ask;
+    if (P.ask) $('pat-yes').textContent = !plan.patterns ? `Put on ${nOf(plan.panels, 'panel')}` : plan.holding ? `Empty and fill ${nOf(plan.panels, 'panel')}` : `Fill ${nOf(plan.panels, 'panel')}`;
+    if (P.running && P.job) setPatStatus(jobSays());
+    // Why Install cannot be pressed, when it cannot.
+    const why = can || P.running || !panels.length ? ''
+      : !S.connected ? 'Not connected to a hub.'
+      : !P.set.length && !P.shows.length ? 'The set is empty: add patterns on the left first.'
+      : !ready ? 'Waiting for the set\'s files …'
+      : order.length && panels.every((p) => { const h = panelRow(p.uid).have; return h && sameList(h, order); }) ? ''      // every panel holds the set: nothing to do
+      : 'Tick the panels to fill.';
+    $('pat-why').textContent = why;
+    $('pat-why').hidden = !why;
     $('pat-check-all').hidden = panels.length < 2;
     $('pat-check-all').disabled = P.running;
+    $('pat-add-go').disabled = P.adding > 0 || P.running;
+    $('pat-file-pick').disabled = P.running;
   }
 
   async function panelStatus(uid, timeout = 6000) {
@@ -3688,10 +4808,14 @@
     if (P.running) return;
     const panels = patPanels().filter((p) => panelRow(p.uid).checked);
     if (!panels.length || (!P.set.length && !P.shows.length)) return;
+    const plan = installPlan(panels);       // what the numbers meant, before the panels forget it
+    let sending = false;
     P.running = true;
+    P.job = null;
     comparing++;
+    for (const p of panels) { const row = panelRow(p.uid); row.over = false; row.done = 0; row.total = 0; row.text = 'Waiting …'; row.tone = ''; }
     renderSet();
-    setPatStatus('');
+    setPatStatus('Getting the files ready …');
     try {
       // Everything here first: a set with a hole in it goes to no panel.
       await mapLimit(P.set.filter((e) => !e.pfm), 4, fetchEntry);
@@ -3712,6 +4836,11 @@
       if (order.length) files.push({ name: 'catalog.txt', data: new TextEncoder().encode(order.map((s) => s + '\n').join('')) });
       let failed = 0;
       const started = performance.now(), againBefore = relay.again;
+      const load = { panels: panels.length, files: files.length + tables.length, patterns: order.length,
+                     bytes: files.reduce((n, x) => n + x.data.length, 0) + tables.reduce((n, x) => n + x.data.length, 0) };
+      P.job = { started, units: (order.length ? files.length + 2 : 0) + tables.length, uids: panels.map((p) => p.uid) };
+      sending = true;
+      renderGo();
       await mapLimit(panels, RELAY_SLOTS, async (p) => {
         const row = panelRow(p.uid);
         try {
@@ -3724,22 +4853,33 @@
           failed++;
           row.text = e.message;
           row.tone = 'bad';
+          if (order.length) row.have = null;          // emptied, or half filled: what it holds is not known now
           log('err', `Panel ${p.id}: ${e.message}`);
         }
         row.total = 0;
+        row.over = true;
         renderGo();
       });
+      P.job = null;
       const secs = Math.round((performance.now() - started) / 1000);
       // The hub's list of names is from before: give it this one.
       if (!failed && order.length) sendNames();
-      const what = [order.length ? nOf(order.length, 'pattern') : '', tables.length ? nOf(tables.length, 'show') : ''].filter(Boolean).join(' and ');
-      setPatStatus(failed ? `${panels.length - failed} done, ${failed} failed` : `Put ${what} on ${nOf(panels.length, 'panel')} (${secs} s)`, failed ? 'bad' : '');
+      if (!failed) installTimed(secs, load);
+      const what = countOf(order.length, tables.length);
+      // The scenes that kept the old numbers, said once more now that it has happened.
+      const slots = plan.scenes.map((sc) => sc.slot + 1);
+      const scenesNow = failed || !slots.length ? '' :
+        ` ${slots.length === 1 ? `Scene ${slots[0]} calls` : `Scenes ${numberRuns(slots)} call`} other patterns now: on the Stage, call ${slots.length === 1 ? 'it' : 'each'}, choose the patterns again and save.`;
+      setPatStatus(failed ? `${panels.length - failed} done, ${failed} failed. A panel that failed may be empty now. ${failed === 1 ? 'It is' : 'They are'} still ticked: Install tries ${failed === 1 ? 'it' : 'them'} again.`
+        : `Put ${what} on ${nOf(panels.length, 'panel')} (${secs} s).${scenesNow}`, failed ? 'bad' : '');
       const again = relay.again - againBefore;
       log(failed ? 'err' : '', `Install: ${panels.length - failed} done${failed ? `, ${failed} failed` : ''} (${secs} s${again ? `, ${nOf(again, 'request')} asked again` : ''})`);
     } catch (e) {
-      setPatStatus(e.message, 'bad');
+      for (const p of panels) { const row = panelRow(p.uid); if (row.text === 'Waiting …') row.text = ''; }
+      setPatStatus(sending ? e.message : `${e.message}. Nothing was sent: no panel was emptied.`, 'bad');
     } finally {
       P.running = false;
+      P.job = null;
       renderSet();
     }
   }
@@ -4237,6 +5377,7 @@
   function wireSetup() {
     $('page-setup').addEventListener('click', () => setPage('setup'));
     $('su-scan').addEventListener('click', () => {
+      $('su-scan').classList.remove('due');
       if (SU.busy || SU.looking) return;
       SU.looking = true;
       SU.nets = [];
@@ -4271,13 +5412,24 @@
     $('pat-add').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const text = $('pat-link').value.trim();
-      if (!text) return;
-      $('pat-link').value = '';
-      addText(text);
+      if (!text) { $('pat-link').focus(); return; }
+      addText(text);                   // the box keeps it until it has come
+    });
+    $('pat-link').addEventListener('input', () => $('pat-link').setAttribute('aria-invalid', 'false'));
+    $('pat-file-pick').addEventListener('click', () => $('pat-file').click());
+    $('pat-file').addEventListener('change', (ev) => { if (ev.target.files.length) addFiles(ev.target.files); ev.target.value = ''; });
+    $('pat-undo').addEventListener('click', () => {
+      if (!P.undo || P.running) return;
+      P.set = P.undo.set;
+      P.shows = P.undo.shows;
+      saveSet();
+      renderSet();
+      compareAll();
+      patSay('Brought back.', 'ok');
     });
     // A link pasted anywhere on the page, not only in the box.
     document.addEventListener('paste', (ev) => {
-      if (S.page !== 'patterns' || P.running) return;
+      if (S.page !== 'patterns' || P.running || P.adding) return;
       const el = document.activeElement;
       if (el && el !== $('pat-link') && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
       const text = (ev.clipboardData && ev.clipboardData.getData('text')) || '';
@@ -4327,6 +5479,7 @@
       const [moved] = P.set.splice(dragFrom, 1);
       P.set.splice(to, 0, moved);
       dragFrom = -1;
+      if (P.undo) patSay('');
       saveSet();
       renderSet();
       compareAll();
@@ -4335,11 +5488,13 @@
 
     $('pat-clear').addEventListener('click', () => {
       if (P.running) return;
+      patKeep();
       P.set = [];
       P.shows = [];
       saveSet();
       renderSet();
       compareAll();
+      patSay('The set is empty.', '', true);
     });
     $('pat-check-all').addEventListener('click', () => {
       const rows = patPanels().map((p) => panelRow(p.uid));
@@ -4347,7 +5502,15 @@
       for (const r of rows) { r.checked = on; r.touched = true; }
       renderGo();
     });
-    $('pat-install').addEventListener('click', installAll);
+    // Install empties panels and takes minutes: one press says what it will do, the second does it.
+    $('pat-install').addEventListener('click', () => {
+      P.ask = planKey(patPanels().filter((p) => panelRow(p.uid).checked));
+      renderGo();
+      if (P.ask) $('pat-yes').focus();
+    });
+    $('pat-yes').addEventListener('click', () => { P.ask = ''; installAll(); });
+    $('pat-no').addEventListener('click', () => { P.ask = ''; renderGo(); $('pat-install').focus(); });
+    $('pat-confirm').addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); $('pat-no').click(); } });
   }
 
   // ── Shows: a panel playing on its own ──────────────────────────────────
@@ -5203,6 +6366,7 @@
         const fader = el && el.querySelector('input[type="range"]');
         if (fader && document.activeElement !== fader) fader.value = m.v;
         if (el) { el.querySelector('.gn-cc-v').textContent = m.v; el.classList.add('heard'); setTimeout(() => el.classList.remove('heard'), 250); }
+        if (S.scn.mine.has(`c ${m.ch} ${m.cc}`)) throttled('scnState', renderScenes, 200);
       }
     }
   }
@@ -5333,8 +6497,8 @@
           node.p.v = +fader.value;
           v.textContent = fader.value;
           send({ c: 'midi', ch: +node.p.ch, cc: +node.p.cc, v: +fader.value });
-          // Where a controller is is kept with a scene: moved from here, it is a change to the one the panels are in.
-          if (S.scn.cur >= 0 && !S.scn.touched) { S.scn.touched = true; throttled('scnState', renderScenes, 200); }
+          // Where a controller is is kept with a scene: moved from here, it is looked at against the one the panels are in.
+          scnMine(`c ${+node.p.ch} ${+node.p.cc}`, +fader.value);
           ngSave();
         });
         const learn = document.createElement('button');
@@ -5637,7 +6801,7 @@
     NG.pending = 0;
     NG.made = PFG.compile(NG.graph);
     if (S.connected) { send({ c: 'graph', op: 'get' }); ngWatch(true); }
-    if (S.connected && S.mode === 'demo') { NG.said = ''; ngApply(true); }      // the demo's hub starts with none
+    if (S.connected && S.mode === 'demo') { NG.said = ''; byItself(() => ngApply(true)); }      // the demo's hub starts with none
     if (NG.made.errors.length) ngStatus(NG.made.errors[0].text, 'bad');
   }
 
@@ -5854,8 +7018,23 @@
 
   // ── Wiring the controls ────────────────────────────────────────────────
   function wire() {
-    $('conn-demo').addEventListener('click', () => connect('demo'));
-    $('conn-usb').addEventListener('click', () => connect('usb'));
+    // Demo, pressed: this tab stays in the demo, hub on the cable or not, until USB or Wi-Fi is pressed.
+    const toDemo = () => { setStayDemo(true); connect('demo'); };
+    $('conn-demo').addEventListener('click', toDemo);
+    $('conn-usb').addEventListener('click', () => linkUsb(false));
+    $('conn-port').addEventListener('click', () => linkUsb(true));
+    $('stage-lost-port').addEventListener('click', () => linkUsb(true));
+    $('stage-lost-demo').addEventListener('click', toDemo);
+    if ('serial' in navigator && typeof navigator.serial.addEventListener === 'function') {
+      navigator.serial.addEventListener('connect', linkCable);
+      navigator.serial.addEventListener('disconnect', (ev) => {
+        const t = S.transport;
+        if (t && t.name === 'usb' && ev.target === t.port) dropped(t, 'The USB connection dropped: the port is gone');
+        usbMark();
+      });
+    }
+    // Back at the page (the lid opened, the tab came to the front): look at once, not at the next turn of a slowed clock.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && LINK.lost) linkLook(100); });
     $('conn-wifi').addEventListener('click', () => {
       let host = '192.168.66.1';
       try { host = localStorage.getItem('pfe-host') || host; } catch (_) { /* no storage here */ }
@@ -5872,12 +7051,10 @@
         const h = row.querySelector('input').value.trim();
         row.remove();
         try { localStorage.setItem('pfe-host', h); } catch (_) { /* no storage here */ }
+        setStayDemo(false);
         connect('wifi', h);
       });
     });
-    if (!('serial' in navigator)) {
-      $('conn-usb').title = 'Needs a browser with Web Serial (Chrome, Edge), with this file opened directly';
-    }
 
     $('cfg-speed').addEventListener('input', (ev) => {
       const v = +ev.target.value;
@@ -5886,8 +7063,7 @@
     });
     $('cfg-glide').addEventListener('input', (ev) => {
       const v = +ev.target.value;
-      $('cfg-glide-v').textContent = `${v} ms`;
-      keepGlide(v);
+      $('cfg-glide-v').textContent = v ? `${v} ms` : 'At once';
       throttled('glide', () => send({ c: 'cfg', glide: v }));
     });
     $('cfg-k4-pattern').addEventListener('click', () => send({ c: 'cfg', k4: true }));
@@ -5944,10 +7120,11 @@
       }
     });
 
-    // The side column: as a turn of the panel's own knob, or direct - and then to whom. Kept as it was
-    // left, in this browser. (It used to begin at "Selected" on every load, and changed to a turn only
-    // when "Only along wires" was pressed on: with the wires already on, nothing here said that the
-    // sliders reached one panel, and pressing things until they did was how it was found out.)
+    // The side column: where a value set in it goes - the selected panels, a wave to all, all at once, or
+    // as a turn of the panel's own knob (the rules decide). Kept as it was left, in this browser. (It used
+    // to begin at "Selected" on every load, and changed to a turn only when "Only along wires" was pressed
+    // on: with the wires already on, nothing here said that the sliders reached one panel, and pressing
+    // things until they did was how it was found out.)
     const setHow = (turn, scope) => {
       S.turn = turn;
       if (scope) S.scope = scope;
@@ -5963,7 +7140,6 @@
       if (sc === 'one' || sc === 'wave' || sc === 'all') S.scope = sc;
     } catch (_) { /* no storage here */ }
     $('set-turn').addEventListener('click', () => setHow(true));
-    $('set-direct').addEventListener('click', () => setHow(false));
     for (const sc of ['one', 'wave', 'all']) $('scope-' + sc).addEventListener('click', () => setHow(false, sc));
     $('set-wait-stop').addEventListener('click', () => showControl({ op: 'stop' }, renderSetHow.showing || []));
     renderSetHow();
@@ -6022,7 +7198,21 @@
       renderInspector();
     });
 
-    $('log-clear').addEventListener('click', () => { logEl.textContent = ''; });
+    $('log-clear').addEventListener('click', () => { logEl.textContent = ''; logLast(null); LOG.unseen = 0; logOpenSays(); });
+    $('log-line').addEventListener('click', () => logShow(!LOG.open));
+    $('rules-fold').addEventListener('click', () => rulesShow(!$('rules-rest').classList.contains('open')));
+    $('demo-play-btn').addEventListener('click', () => {
+      demoPlay(!DEMO.auto);
+      try { localStorage.setItem('pfe-demo-auto', DEMO.auto ? '1' : '0'); } catch (_) { /* no storage here */ }
+    });
+    // No panels on the hub yet: Setup is where new ones are brought in.
+    $('stage-empty-go').addEventListener('click', () => {
+      setPage('setup');
+      const b = $('su-scan');
+      b.classList.add('due');           // the button to press, marked until it is pressed
+      b.scrollIntoView({ block: 'nearest' });
+      b.focus();
+    });
     $('log-form').addEventListener('submit', (ev) => {
       ev.preventDefault();
       const text = $('log-input').value.trim();
@@ -6039,22 +7229,51 @@
     wireShowPage();
     wireNodes();
 
-    // Help: what is easy to forget (the MIDI numbers, the map's keys).
+    // Help: the steps from a box of panels to a show first (Getting started), then what is easy to
+    // forget (the Stage, the MIDI numbers, the map's keys).
     const help = $('help');
-    const helpTabs = ['midi', 'map', 'patterns', 'nodes'];
+    const helpTabs = ['start', 'link', 'map', 'patterns', 'nodes', 'midi'];
     const showHelp = (tab) => {
       setPressed(helpTabs.map((t) => 'help-tab-' + t), 'help-tab-' + tab);
       for (const t of helpTabs) $('help-' + t).hidden = t !== tab;
+      if (tab === 'start') startNow();
       help.scrollTop = 0;
     };
+    // Where things stand, beside the steps the console can tell: the link, the panels, the scenes.
+    const startNow = () => {
+      const t = S.transport && S.connected ? S.transport.name : '';
+      $('start-now-link').textContent = t === 'demo' ? 'Now: the demo, virtual panels.' : t === 'usb' ? 'Now: connected over USB.'
+        : t === 'wifi' ? 'Now: connected over Wi-Fi.' : 'Now: not connected.';
+      const n = [...S.panels.values()].filter((p) => p.on).length;
+      $('start-now-panels').textContent = !t ? '' : `Now: ${n} ${n === 1 ? 'panel' : 'panels'} on the hub.`;
+      let kept = 0;
+      for (let i = 0; i < 8; i++) if (scnUsed(i)) kept++;
+      $('start-now-scenes').textContent = !t ? '' : `Now: ${kept} of 8 kept.`;
+    };
     for (const t of helpTabs) $('help-tab-' + t).addEventListener('click', () => showHelp(t));
+    // A step's button goes where that step is done.
+    for (const b of document.querySelectorAll('#help-start [data-go]'))
+      b.addEventListener('click', () => { help.close(); setPage(b.dataset.go); });
+    // The hub's line in the top bar opens what it counts; a press anywhere else, or Esc, closes it.
+    $('hub-sum').addEventListener('click', () => hubMore($('hub-more').hidden));
+    document.addEventListener('pointerdown', (ev) => { if (!$('hub-more').hidden && !$('hub-stats').contains(ev.target)) hubMore(false); });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || $('hub-more').hidden) return;
+      hubMore(false);
+      $('hub-sum').focus();
+    });
+    // Colours: Auto follows the computer; Light or Dark stays so in this browser.
+    for (const t of THEMES) $('theme-' + t).addEventListener('click', () => themeSet(t));
+    themeShow();
+
     $('help-open').addEventListener('click', () => {
-      showHelp(S.page === 'nodes' ? 'nodes' : S.page === 'patterns' || S.page === 'shows' ? 'patterns' : help.dataset.last || 'midi');
+      showHelp(LINK.lost || LINK.deaf ? 'link'          // the hub is not there: what to do about that
+        : S.page === 'nodes' ? 'nodes' : S.page === 'patterns' || S.page === 'shows' ? 'patterns' : help.dataset.last || 'start');
       help.showModal();
     });
     $('help-close').addEventListener('click', () => help.close());
     help.addEventListener('click', (ev) => { if (ev.target === help) help.close(); });      // beside the window
-    help.addEventListener('close', () => { help.dataset.last = helpTabs.find((t) => !$('help-' + t).hidden) || 'midi'; });
+    help.addEventListener('close', () => { help.dataset.last = helpTabs.find((t) => !$('help-' + t).hidden) || 'start'; });
 
     new ResizeObserver(() => { resize(); S.cam.fitted = false; }).observe(canvas);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColors);
@@ -6067,11 +7286,7 @@
     scrTick();
     scrFramePreviews(now);
     draw(now);
-    // A hub that has gone quiet (unplugged, out of range) should not look alive.
-    if (S.connected && S.mode !== 'demo' && S.hub && !S.quiet && now - S.lastHubLineAt > 4000) {
-      S.quiet = true;
-      status('The hub has gone quiet', 'warn');
-    }
+    linkWatch(now);
     requestAnimationFrame(frame);
   }
 
@@ -6386,7 +7601,10 @@
   const scrNamed = (label) => S.names.some((n) => scrSame(label, n));
   function scrPatTitle(pat) {
     const slot = scrSlot(pat);
-    return S.names[pat] || (slot && slot.label) || `Pattern ${pat + 1}`;
+    // Numbered from 0, as everywhere else in the console. A slot kept under
+    // the old 1-based stand-in name ("Pattern 3" for pattern 2) is unnamed.
+    const label = slot && slot.label && !/^Pattern \d+$/.test(slot.label) ? slot.label : '';
+    return S.names[pat] || label || `Pattern ${pat}`;
   }
   function scrSlot(pat) {
     const name = S.names[pat];
@@ -6508,8 +7726,9 @@
       return true;
     }
     if (openIfMissing) {
-      scrSetupOpen();
-      scrEditOpen(pat, mode === 'glsl' ? 'glsl' : 'js');
+      // Not there yet: the pictures window, at this pattern, with the box to paste it into.
+      scrSetupOpen(pat);
+      $('scrs-paste').focus();
     }
     return false;
   }
@@ -6735,6 +7954,7 @@
     const known = [SCR.heard, SCR.heard, SCR.heard, SCR.heard && !SCR.k4];
     const wrong = st.stage.frame(dt, (ms - (st.began || ms)) / 1000, SCR.shown, known);
     if (wrong) { st.err = wrong; st.said = undefined; }
+    else if (pic && !st.err) scrThumbTake(st);
     if (st === SCR.big) scrMirrorFromBig();
     scrMark(st);
     const light = SCR.bright ? SCR.bright / 255 : 1;
@@ -6751,6 +7971,40 @@
       }
       scrSays();
     }
+  }
+
+  // The screen's picture for its tile on the map. A WebGL picture is gone once its frame is shown, so it is
+  // copied small right after a frame, from whichever of the screen's pictures this page is drawing (its
+  // window, or the preview beside the map). The map shows it while the copies keep coming.
+  const SCR_THUMB = { c: null, g: null, at: 0, px: false };
+  function scrThumbTake(st) {
+    const src = st.stage.canvas, now = performance.now();
+    if (!src || !src.width || !src.height || now - SCR_THUMB.at < 60) return;     // 15 a second is plenty for a tile
+    const turned = /rotate\(90deg\)/.test(src.style.transform);                    // a panel's picture laid on its side
+    const sw = turned ? src.height : src.width, sh = turned ? src.width : src.height;
+    const s = Math.min(1, 256 / sw, 144 / sh), w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
+    if (!SCR_THUMB.c) { SCR_THUMB.c = document.createElement('canvas'); SCR_THUMB.g = SCR_THUMB.c.getContext('2d'); }
+    const c = SCR_THUMB.c, g = SCR_THUMB.g;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    SCR_THUMB.px = st.stage.way === 'code';
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.imageSmoothingEnabled = !SCR_THUMB.px;
+    g.clearRect(0, 0, w, h);
+    try {
+      if (turned) { g.translate(w, 0); g.rotate(Math.PI / 2); g.drawImage(src, 0, 0, h, w); }
+      else g.drawImage(src, 0, 0, w, h);
+    } catch (_) { return; }     // its window mid-close
+    SCR_THUMB.at = now;
+  }
+  // Draws this computer's screen picture into a box on the map (contained), if it is coming: true if drawn.
+  function scrThumbOn(p, x, y, w, h) {
+    const c = SCR_THUMB.c;
+    if (!c || p.uid !== SCR.uid || !SCR.on || SCR.asleep || performance.now() - SCR_THUMB.at > 400) return false;
+    const s = Math.min(w / c.width, h / c.height), dw = c.width * s, dh = c.height * s;
+    pen.imageSmoothingEnabled = !SCR_THUMB.px;
+    pen.drawImage(c, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    pen.imageSmoothingEnabled = true;
+    return true;
   }
 
   function scrFramePreviews(now) {
@@ -6787,7 +8041,7 @@
     const slot = scrSlot(SCR.pat), pic = slot && slot.pic;
     const mode = scrPicMode(pic);
     const tag = mode === 'glsl' ? 'GLSL' : mode === 'js' ? 'JS' : mode === 'wall' ? 'Wall' : 'Empty';
-    scrHud(`${SCR.pat + 1} · ${scrPatTitle(SCR.pat)}  [${tag}]`);
+    scrHud(`${SCR.pat} · ${scrPatTitle(SCR.pat)}  [${tag}]`);
   }
 
   function scrOpen() {
@@ -6810,7 +8064,7 @@
       + '#hud{position:fixed;left:20px;bottom:16px;padding:5px 10px;border-radius:6px;background:rgba(12,11,9,.72);color:#EDE7DB;font:13px/1.35 ui-monospace,Consolas,monospace;pointer-events:none;opacity:0;transition:opacity .45s;text-shadow:0 1px 2px #000}'
       + '#hint{position:fixed;right:18px;bottom:14px;color:#8a8478;font:12px/1.3 ui-monospace,Consolas,monospace;pointer-events:none;transition:opacity .6s}'
       + 'body.idle{cursor:none}'
-      + '</style></head><body><div id="area"></div><div id="label" hidden></div><div id="hud"></div><div id="hint">F fullscreen · ←→ pattern · 1-4 ↑↓ knobs · M JS/GLSL · S settings</div></body></html>');
+      + '</style></head><body><div id="area"></div><div id="label" hidden></div><div id="hud"></div><div id="hint">F fullscreen · ←→ pattern · 1-4 ↑↓ knobs · M JS/GLSL · S pictures</div></body></html>');
     doc.close();
     const area = doc.getElementById('area');
     SCR.win = w;
@@ -6839,7 +8093,7 @@
           const cur = scrPicMode(slot && slot.pic);
           scrSetMode(SCR.pat, cur === 'glsl' ? 'js' : 'glsl', false);
         } else {
-          scrHud('Add both JS and GLSL to toggle modes (press S for settings)');
+          scrHud('M switches between JS and GLSL once it has both. S opens its pictures');
         }
       } else if (key === 's') {
         window.focus();
@@ -6885,41 +8139,55 @@
     return SCR.big || SCR.dlg || SCR.mini;
   }
 
+  // What draws a pattern on this screen, and in words. 'black' is a pattern
+  // given nothing on purpose (Wall / black); 'none' is one never given a picture.
+  function scrDrawnBy(pat) {
+    const slot = scrSlot(pat), pic = slot && slot.pic, own = scrOwnPanel(slot);
+    let mode = scrPicMode(pic);
+    if (mode === 'none' && slot && slot.was) mode = 'black';
+    return {
+      mode, hasJs: !!(own && own.code), hasGlsl: !!(own && own.glsl), wall: mode === 'wall' ? pic.name : '',
+      words: mode === 'glsl' ? 'Drawn by its GLSL shader' : mode === 'js' ? 'Drawn by its JS code'
+        : mode === 'wall' ? `A wall shader in its place, ${pic.name}` : mode === 'black' ? 'Black on this screen' : 'Nothing to draw yet',
+    };
+  }
+  function scrMissing() {
+    const out = [];
+    for (let i = 0, n = scrPatternCount(); i < n; i++) if (scrDrawnBy(i).mode === 'none') out.push(i);
+    return out;
+  }
+
   function scrMetaUpdate() {
     const winOpen = !!(SCR.win && !SCR.win.closed);
     const st = scrActiveStage();
-    const slot = scrSlot(SCR.pat), pic = slot && slot.pic;
-    const mode = scrPicMode(pic);
-    const modeTag = mode === 'glsl' ? 'GLSL' : mode === 'js' ? 'JS' : mode === 'wall' ? 'Wall' : 'Empty';
+    const by = scrDrawnBy(SCR.pat);
     const [rw, rh] = scrTargetRes();
     const sz = st && st.stage ? st.stage.size : [0, 0];
-    let resText;
-    if (mode === 'js') resText = sz[0] ? `${sz[0]}×${sz[1]} grid` : '128×64 grid';
-    else if (mode === 'glsl' || mode === 'wall') resText = sz[0] ? `${sz[0]}×${sz[1]}` : (rw > 0 ? `${rw}×${rh}` : scrResLabel());
-    else resText = rw > 0 ? `${rw}×${rh}` : 'Auto';
-
-    const badge = `${modeTag} · ${resText}`;
-    if ($('scr-mode-badge').textContent !== badge) $('scr-mode-badge').textContent = badge;
+    let resText = '';
+    if (by.mode === 'js') resText = sz[0] ? `${sz[0]}×${sz[1]} grid` : '128×64 grid';
+    else if (by.mode === 'glsl' || by.mode === 'wall') resText = sz[0] ? `${sz[0]}×${sz[1]}` : (rw > 0 ? `${rw}×${rh}` : scrResLabel());
+    const tag = { glsl: 'GLSL', js: 'JS', wall: 'Wall', black: 'Black', none: 'No picture' }[by.mode];
+    const badge = resText ? `${tag} · ${resText}` : tag;
+    const el = $('scr-mode-badge');
+    if (el.textContent !== badge) el.textContent = badge;
+    el.classList.toggle('none', by.mode === 'none');
 
     if ($('scr-setup').open) {
       const p = scrPanel();
-      const headMeta = [
-        p && p.on ? `Panel ${p.id}` : (SCR.on ? 'Joining…' : 'Not added'),
-        `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`,
-        winOpen ? `${Math.round(SCR.fps)} fps` : 'Window closed',
+      const head = [
+        p && p.on ? `Panel ${p.id}` : (SCR.on ? 'Joining …' : 'Not in the ensemble yet'),
+        winOpen ? `window open, ${Math.round(SCR.fps)} fps` : 'window closed',
       ].join(' · ');
-      if ($('scrs-status').textContent !== headMeta) $('scrs-status').textContent = headMeta;
-
-      const winSize = winOpen ? `${SCR.win.innerWidth}×${SCR.win.innerHeight}` : 'closed';
-      const parts = [
-        `Mode: ${modeTag}`,
-        mode === 'js' ? `Matrix: ${sz[0] || 128}×${sz[1] || 64}` : `Render: ${resText}`,
-        `Output: ${scrResLabel()}`,
-        `Window: ${winSize}`,
-      ];
-      if (winOpen) parts.push(`${Math.round(SCR.fps)} fps`);
+      if ($('scrs-status').textContent !== head) $('scrs-status').textContent = head;
+      const cur = SCRS.pat >= 0 ? SCRS.pat : SCR.pat;
+      const shown = cur === SCR.pat ? by : scrDrawnBy(cur);
+      const parts = [shown.words];
+      if (cur === SCR.pat && resText) parts.push(shown.mode === 'js' ? resText : `drawn at ${resText}`);
+      parts.push(winOpen ? `window ${SCR.win.innerWidth}×${SCR.win.innerHeight}` : 'window closed');
       const line = parts.join(' · ');
       if ($('scrs-meta').textContent !== line) $('scrs-meta').textContent = line;
+      const sum = `${scrResLabel()} · ${SCR.set.turn}°`;
+      if ($('scrs-display-sum').textContent !== sum) $('scrs-display-sum').textContent = sum;
     }
   }
 
@@ -6930,37 +8198,66 @@
     if (SCR.refused) lines.push('This hub does not take a screen yet. Update the hub\'s firmware.');
     else if (!S.connected) lines.push('Not connected to a hub.');
     else if (!p || !p.on) lines.push('Joining …');
-    if (st && st.said) lines.push(st.said);
-    lines.push(SCR.win && !SCR.win.closed ? 'Output window open (F or double-click for fullscreen).' : 'Output window closed.');
-    $('scr-says').textContent = lines.join(' ');
+    // "No picture for …" is said once, by the line with the button under the picture.
+    if (st && st.said && scrDrawnBy(SCR.pat).mode !== 'none') lines.push(st.said);
+    if (SCR.win && !SCR.win.closed) lines.push('The window is open. F or a double-click there for full screen.');
+    const text = lines.join(' ');
+    if ($('scr-says').textContent !== text) $('scr-says').textContent = text;
   }
 
   function scrApplyModeButtons(jsBtn, glslBtn, pat) {
-    const slot = scrSlot(pat), pic = slot && slot.pic, own = scrOwnPanel(slot);
-    const mode = scrPicMode(pic);
-    const hasJs = !!(own && own.code);
-    const hasGlsl = !!(own && own.glsl);
-    jsBtn.setAttribute('aria-pressed', String(mode === 'js'));
-    glslBtn.setAttribute('aria-pressed', String(mode === 'glsl'));
-    jsBtn.classList.toggle('missing', !hasJs);
-    glslBtn.classList.toggle('missing', !hasGlsl);
-    jsBtn.textContent = hasJs ? 'JS' : '+ JS';
-    glslBtn.textContent = hasGlsl ? 'GLSL' : '+ GLSL';
-    jsBtn.title = hasJs ? 'Use JavaScript pattern (panel grid)' : 'No JS code yet — click to add or generate JS';
-    glslBtn.title = hasGlsl ? 'Use GLSL shader (full screen resolution)' : 'No GLSL shader yet — click to add or generate GLSL';
+    const by = scrDrawnBy(pat);
+    jsBtn.setAttribute('aria-pressed', String(by.mode === 'js'));
+    glslBtn.setAttribute('aria-pressed', String(by.mode === 'glsl'));
+    jsBtn.classList.toggle('missing', !by.hasJs);
+    glslBtn.classList.toggle('missing', !by.hasGlsl);
+    jsBtn.textContent = by.hasJs ? 'JS' : '+ JS';
+    glslBtn.textContent = by.hasGlsl ? 'GLSL' : '+ GLSL';
+    jsBtn.title = by.hasJs ? 'Draw it with its JavaScript, the panel\'s own grid' : 'No JS code yet: paste it';
+    glslBtn.title = by.hasGlsl ? 'Draw it with its GLSL shader, at the screen\'s resolution' : 'No GLSL shader yet: paste one, or have an AI write it from the JS';
   }
 
   function scrRender() {
     const p = scrPanel();
+    const here = !!(p && p.on);
     const winOpen = !!(SCR.win && !SCR.win.closed);
-    $('scr-join').textContent = SCR.on ? 'Remove this computer' : 'Add this computer';
-    $('scr-join').disabled = !S.connected;
+    const missing = scrMissing(), count = scrPatternCount();
+
+    // The Setup page: the button, and once it is added, three steps that light up as they are done.
+    const join = $('scr-join');
+    join.textContent = SCR.on ? 'Remove this computer' : 'Add this computer';
+    join.disabled = !S.connected;
+    join.title = S.connected ? '' : 'Connect to a hub first: USB, Wi-Fi, or the demo';
+    join.classList.toggle('primary', !SCR.on && S.connected);
+    join.classList.toggle('quiet', SCR.on);
+    $('scr-join-intro').hidden = SCR.on;
     $('scr-join-more').hidden = !SCR.on;
-    $('scr-open2').textContent = winOpen ? 'Focus window' : 'Open screen';
-    $('scr-goto-stage').hidden = !(p && p.on);
-    $('scr-join-says').textContent = !SCR.on ? ''
-      : SCR.refused ? 'This hub does not take a screen yet: its firmware is from before. Update the hub, or try it in the demo.'
-        : p && p.on ? `Active as Panel ${p.id}${p.n ? ` ("${p.n}")` : ''}.` : 'Joining …';
+    if (SCR.on) {
+      const step = (n, done, due, says) => {
+        const li = $(`scr-step-${n}`);
+        li.classList.toggle('done', done);
+        li.classList.toggle('due', !done && due);
+        const el = n === 1 ? $('scr-join-says') : $(`scr-step-${n}-says`);
+        if (el.textContent !== says) el.textContent = says;
+      };
+      step(1, here && !SCR.refused, SCR.refused, SCR.refused ? 'This hub does not take a screen yet: its firmware is from before. Update the hub, or try it in the demo.'
+        : here ? `Panel ${p.id}${p.n ? `, "${p.n}"` : ''}. It takes turns, rules, scenes and MIDI like any panel.` : 'Joining …');
+      step(2, !missing.length, missing.length > 0, missing.length ? `${missing.length} of ${count} patterns have nothing to draw yet. Paste each one's code.` : `All ${count} patterns have a picture.`);
+      step(3, winOpen, false, winOpen ? 'Open. Drag it to the large display and press F there.' : 'Opens a window. Drag it to the large display and press F.');
+      $('scr-open2').textContent = winOpen ? 'Focus window' : 'Open screen';
+      $('scr-goto-stage').hidden = !here;
+    }
+
+    // The Stage page with no panel chosen: where this computer comes in.
+    const none = S.sel == null || !S.panels.get(S.sel);
+    $('scr-invite').hidden = !(none && S.connected && !SCR.refused);
+    if (!$('scr-invite').hidden) {
+      const says = SCR.on ? (here ? `This computer is panel ${p.id} on the map.` : 'This computer is joining …')
+        : 'A large display on this computer can be one more panel. It follows the knobs, the rules and the scenes like the others, and draws each pattern in this browser.';
+      if ($('scr-invite-says').textContent !== says) $('scr-invite-says').textContent = says;
+      $('scr-join3').hidden = SCR.on;
+      $('scr-select3').hidden = !(SCR.on && here);
+    }
 
     scrSetupRender();
     const mine = SCR.on && S.sel != null && S.panels.get(S.sel) && S.panels.get(S.sel).uid === SCR.uid;
@@ -6970,21 +8267,26 @@
     $('scr-win-pill').hidden = !winOpen;
     $('scr-open').textContent = winOpen ? 'Focus window' : 'Open screen';
     $('scr-close-win').hidden = !winOpen;
-    $('scr-cur-pat').textContent = `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`;
+    const title = `${SCR.pat} · ${scrPatTitle(SCR.pat)}`;
+    if ($('scr-cur-pat').textContent !== title) $('scr-cur-pat').textContent = title;
+    const by = scrDrawnBy(SCR.pat);
+    $('scr-mode-seg').hidden = !(by.hasJs && by.hasGlsl);
     scrApplyModeButtons($('scr-mode-js'), $('scr-mode-glsl'), SCR.pat);
-
-    const named = S.names.filter(Boolean);
-    const without = named.filter((n) => { const q = SCR.deck.slots.find((d) => scrSame(d.label, n)); return !q || !q.pic; });
-    $('scr-have').textContent = !named.length ? ''
-      : without.length ? `Missing pictures for ${without.length} of ${named.length} patterns: ${without.slice(0, 5).join(', ')}${without.length > 5 ? ' …' : ''}`
-        : `All ${named.length} patterns have pictures ready.`;
+    $('scr-miss').hidden = by.mode !== 'none';
+    $('scr-have').textContent = missing.length && !(missing.length === 1 && missing[0] === SCR.pat)
+      ? `${missing.length} of ${count} patterns have nothing to draw yet.` : missing.length ? '' : `All ${count} patterns have a picture.`;
     scrSays();
     scrMetaUpdate();
   }
 
-  // ── PC Screen Settings & Pattern Studio Dialog ──────────────────────────
+  // ── The pictures window ─────────────────────────────────────────────────
+  // The patterns down the left, the one on the screen on the right with its
+  // picture and one box to paste into. The pattern the window works on is the
+  // one the screen shows: choosing one puts it on this screen (no other
+  // panel), and the screen moving on by itself moves the choice with it.
   const SCRS = {
     pat: -1,
+    pickedAt: 0,
     tab: 'js',            // 'js' | 'glsl' | 'prompt' | 'wall'
     pmMode: 'convert',    // 'convert' | 'new-glsl' | 'new-js'
     busy: new Set(),
@@ -6992,13 +8294,53 @@
     glslCheck: 0,
     wallCheck: 0,
     fileTarget: null,
+    tookAt: 0,
   };
 
-  function scrSetupOpen() {
+  function scrSetupOpen(pat) {
     const dlg = $('scr-setup');
-    if (!dlg.open) dlg.showModal();
-    scrSetupRender();
+    if (!dlg.open) { SCRS.pat = -1; dlg.showModal(); }
+    scrSelect(Number.isInteger(pat) ? pat : (SCRS.pat >= 0 ? SCRS.pat : SCR.pat));
     scrMetaUpdate();
+    // Nothing to draw: the box to paste into is where to start.
+    if (scrDrawnBy(SCRS.pat).mode === 'none') {
+      scrPasteHint();
+      $('scrs-paste').focus();
+    } else $('scrs-list').focus();
+  }
+
+  function scrSelect(pat) {
+    const count = scrPatternCount();
+    pat = ((pat % count) + count) % count;
+    const changed = pat !== SCRS.pat;
+    SCRS.pat = pat;
+    SCRS.pickedAt = performance.now();
+    if (pat !== SCR.pat) scrPreviewPat(pat);
+    if (changed) {
+      scrEditFill();
+      if (!$('scrs-paste').value.trim()) scrPasteHint();
+    }
+    scrSetupRender();
+    const li = $('scrs-list').children[pat];
+    if (li) li.scrollIntoView({ block: 'nearest' });
+  }
+
+  function scrPasteHint() {
+    const by = scrDrawnBy(SCRS.pat);
+    const name = scrPatTitle(SCRS.pat);
+    scrSetStatus('scrs-paste-says', by.mode === 'none' ? `${name} has nothing to draw yet. Paste its code.`
+      : by.hasJs && !by.hasGlsl ? `A GLSL shader pasted here draws ${name} at the screen's full resolution.`
+        : `Anything pasted here replaces that part of ${name}'s picture.`, by.mode === 'none' ? 'due' : '');
+    $('scrs-paste-go').disabled = !$('scrs-paste').value.trim();
+  }
+
+  // Typed into the editor or the box and not used yet: the choice stays put.
+  function scrEditDirty() {
+    if (SCRS.pat < 0) return false;
+    if ($('scrs-paste').value.trim()) return true;
+    if (!$('scrs-source').open) return false;
+    const own = scrOwnPanel(scrSlot(SCRS.pat));
+    return $('scrs-code-js').value !== ((own && own.code) || '') || $('scrs-code-glsl').value !== ((own && own.glsl) || '');
   }
 
   function scrCommunity(pat) {
@@ -7012,12 +8354,29 @@
     const winOpen = !!(SCR.win && !SCR.win.closed);
     $('scrs-open').textContent = winOpen ? 'Focus window' : 'Open screen';
     $('scrs-open').disabled = !SCR.on;
+    $('scrs-open').title = SCR.on ? '' : 'Add this computer first, on the Setup page';
     $('scrs-close-win').hidden = !winOpen;
     $('scrs-win-pill').hidden = !winOpen;
 
-    // Preview bar
-    $('scrs-pat-now').textContent = `#${SCR.pat + 1} ${scrPatTitle(SCR.pat)}`;
-    scrApplyModeButtons($('scrs-cur-js'), $('scrs-cur-glsl'), SCR.pat);
+    if (SCRS.pat !== SCR.pat && performance.now() - SCRS.pickedAt > 1500 && !scrEditDirty()) {
+      SCRS.pat = SCR.pat;
+      scrEditFill();
+      scrPasteHint();
+    }
+    const cur = SCRS.pat >= 0 ? SCRS.pat : SCR.pat;
+
+    // The pattern in hand
+    const title = $('scrs-pat-now'), tsig = `${cur}|${scrPatTitle(cur)}`;
+    if (title.dataset.sig !== tsig) {
+      title.dataset.sig = tsig;
+      const n = document.createElement('span');
+      n.className = 'num';
+      n.textContent = String(cur);
+      title.replaceChildren(n, document.createTextNode(scrPatTitle(cur)));
+    }
+    const now = scrDrawnBy(cur);
+    $('scrs-cur-seg').hidden = !(now.hasJs || now.hasGlsl);
+    scrApplyModeButtons($('scrs-cur-js'), $('scrs-cur-glsl'), cur);
 
     // Display settings — never snap custom inputs back while editing!
     const presetSel = $('scr-res-preset');
@@ -7034,24 +8393,52 @@
     }
     $('scr-hud').checked = !!SCR.set.hud;
 
-    // Pattern rows
+    // The patterns
     const count = scrPatternCount();
-    const rows = [];
+    const list = $('scrs-list');
+    while (list.children.length > count) list.lastElementChild.remove();
+    while (list.children.length < count) list.append(scrRow());
     let jsCount = 0, glslCount = 0, anyCommunity = false;
+    const missing = [];
     for (let i = 0; i < count; i++) {
-      const slot = scrSlot(i), pic = slot && slot.pic, own = scrOwnPanel(slot);
-      const hasJs = !!(own && own.code), hasGlsl = !!(own && own.glsl), isWall = !!(pic && pic.kind === 'shader');
-      if (hasJs) jsCount++;
-      if (hasGlsl) glslCount++;
-      const from = !!scrCommunity(i);
+      const by = scrDrawnBy(i), from = !!scrCommunity(i);
+      if (by.hasJs) jsCount++;
+      if (by.hasGlsl) glslCount++;
       if (from) anyCommunity = true;
-      rows.push({
-        i, name: scrPatTitle(i), hasJs, hasGlsl, isWall, wallName: isWall ? pic.name : '',
-        mode: scrPicMode(pic), from, busy: SCRS.busy.has(i), says: SCRS.says.get(i) || '',
-        now: i === SCR.pat, editing: i === SCRS.pat,
-      });
+      if (by.mode === 'none') missing.push(i);
+      const sub = SCRS.busy.has(i) ? 'Fetching …' : (SCRS.says.get(i) || '');
+      const li = list.children[i];
+      const sig = [scrPatTitle(i), by.mode, by.hasJs, by.hasGlsl, by.wall, i === cur, i === SCR.pat, sub].join('|');
+      if (li.dataset.sig === sig) continue;
+      li.dataset.sig = sig;
+      li.dataset.pat = String(i);
+      li.setAttribute('aria-selected', String(i === cur));
+      li.classList.toggle('live', i === SCR.pat);
+      li.title = i === SCR.pat ? 'On the screen now' : '';
+      li.parts.n.textContent = String(i);
+      li.parts.nm.textContent = scrPatTitle(i);
+      li.parts.sub.textContent = sub;
+      li.parts.sub.hidden = !sub;
+      const tags = [];
+      const tag = (text, cls) => { const s = document.createElement('span'); s.className = 'tag' + (cls ? ' ' + cls : ''); s.textContent = text; tags.push(s); };
+      if (by.mode === 'none') tag('none', 'none');
+      if (by.mode === 'black') tag('black', '');
+      if (by.mode === 'wall') tag('wall', 'wall');
+      if (by.hasJs) tag('JS', by.mode === 'js' ? 'on' : '');
+      if (by.hasGlsl) tag('GLSL', by.mode === 'glsl' ? 'on' : '');
+      li.parts.by.replaceChildren(...tags);
     }
-    $('scrs-summary').textContent = `${count} patterns · ${jsCount} JS · ${glslCount} GLSL`;
+    const sum = $('scrs-summary');
+    const ssig = `${count}|${missing.length}`;
+    if (sum.dataset.sig !== ssig) {
+      sum.dataset.sig = ssig;
+      if (missing.length) {
+        const b = document.createElement('b');
+        b.textContent = `${missing.length} without a picture`;
+        sum.replaceChildren(document.createTextNode(`${count} patterns · `), b);
+      } else sum.textContent = `All ${count} patterns have a picture`;
+    }
+    $('scrs-next-missing').hidden = !missing.length || (missing.length === 1 && missing[0] === cur);
     $('scrs-all-js').textContent = `All → JS (${jsCount})`;
     $('scrs-all-js').disabled = jsCount === 0;
     $('scrs-all-glsl').textContent = `All → GLSL (${glslCount})`;
@@ -7059,77 +8446,88 @@
     $('scrs-fetch-all').hidden = !anyCommunity;
     $('scrs-fetch-all').disabled = !anyCommunity || SCRS.busy.size > 0;
 
-    const body = $('scrs-list').tBodies[0];
-    while (body.rows.length > rows.length) body.deleteRow(-1);
-    while (body.rows.length < rows.length) body.append(scrRow());
-    const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
-    rows.forEach((r, k) => {
-      const tr = body.rows[k], part = tr.parts;
-      tr.dataset.pat = String(r.i);
-      tr.classList.toggle('now', r.now);
-      tr.classList.toggle('editing', r.editing);
-      put(part.num, `${r.now ? '● ' : ''}${r.i + 1}`);
-      put(part.name, r.name);
-
-      // Tags showing what assets exist for this slot
-      const tagKey = `${r.hasJs}|${r.hasGlsl}|${r.isWall}|${r.wallName}`;
-      if (part.tags.dataset.sig !== tagKey) {
-        part.tags.dataset.sig = tagKey;
-        part.tags.textContent = '';
-        const addTag = (txt, cls) => {
-          const s = document.createElement('span');
-          s.className = 'scr-tag' + (cls ? ' ' + cls : '');
-          s.textContent = txt;
-          part.tags.append(s);
-        };
-        if (r.hasJs) addTag('JS', 'has');
-        if (r.hasGlsl) addTag('GLSL', 'has');
-        if (r.isWall) addTag(`Wall: ${r.wallName}`, 'wall');
-        if (!r.hasJs && !r.hasGlsl && !r.isWall) addTag('Empty', '');
-      }
-
-      scrApplyModeButtons(part.jsBtn, part.glslBtn, r.i);
-      part.fetch.hidden = !r.from;
-      part.fetch.disabled = r.busy;
-      put(part.fetch, r.busy ? 'Getting…' : 'Fetch');
-      put(part.says, r.says);
-    });
-
-    if (SCRS.pat >= 0 && SCRS.pat < count && SCRS.tab === 'prompt') scrPromptRefresh();
+    if (SCRS.pat >= 0 && SCRS.tab === 'prompt' && $('scrs-source').open) scrPromptRefresh();
     scrMetaUpdate();
   }
 
   function scrRow() {
-    const tr = document.createElement('tr');
-    const td = (cls) => { const c = document.createElement('td'); if (cls) c.className = cls; tr.append(c); return c; };
-    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-    const num = td('num'), who = td(''), modeTd = td('nowrap'), acts = td('nowrap'), says = td('says');
-    const patCell = el('div', 'pat-cell');
-    const name = el('div', 'pat-name'), tags = el('div', 'pat-tags');
-    patCell.append(name, tags);
-    who.append(patCell);
+    const li = document.createElement('li');
+    li.setAttribute('role', 'option');
+    const el = (cls) => { const e = document.createElement('span'); e.className = cls; return e; };
+    const dot = el('dot'), n = el('n'), who = el('who'), nm = el('nm'), sub = el('sub'), by = el('by');
+    who.append(nm, sub);
+    li.append(dot, n, who, by);
+    li.parts = { n, nm, sub, by };
+    return li;
+  }
 
-    const seg = el('div', 'scr-mode-seg');
-    const jsBtn = el('button', '', 'JS'), glslBtn = el('button', '', 'GLSL');
-    jsBtn.type = glslBtn.type = 'button';
-    jsBtn.dataset.act = 'mode-js';
-    glslBtn.dataset.act = 'mode-glsl';
-    seg.append(jsBtn, glslBtn);
-    modeTd.append(seg);
+  // Whatever is pasted or dropped for the pattern in hand: its JavaScript,
+  // its shader from Pattern Lab, a wall shader, a deck file, a community
+  // pattern's link or a file's address. It is read for what it is and used
+  // at once. Code whose name is another pattern's in the set goes there:
+  // pictures are found by name.
+  async function scrTake(raw) {
+    const box = $('scrs-paste');
+    const say = (t, tone) => scrSetStatus('scrs-paste-says', t, tone);
+    const text = String(raw || '').trim();
+    if (!text) { say('There is nothing to use: the clipboard is empty.', 'bad'); return false; }
+    const keep = () => { box.value = text; $('scrs-paste-go').disabled = false; };
+    let got = PICS.readText(text);
+    if (!got) {
+      const link = linksIn(text)[0];
+      const url = /^https?:\/\/\S+$/i.test(text) ? text : '';
+      if (link && link.kind === 'd') { keep(); say('That is a deck\'s link. Decks go onto the panels on the Patterns page; here goes one pattern\'s code.', 'bad'); return false; }
+      if (!link && !url) { keep(); say('This is not a pattern: it has no draw() function, no mainImage() and no main(). Paste the whole file.', 'bad'); return false; }
+      say(link ? 'Getting its code from the community …' : 'Getting the file …', '');
+      try {
+        const body = link ? await scrCommunityCode({ kind: 'p', id: link.id }, null) : await scrFetchText(url);
+        got = PICS.readText(body);
+        if (!got) throw new Error('What came back is not a pattern: no draw(), mainImage() or main() in it.');
+      } catch (e) { keep(); say(e.message, 'bad'); return false; }
+    }
+    if (got.what === 'deck') {
+      scrTakeDeck(got.deck);
+      box.value = '';
+      say('A deck: each picture went to the pattern of its name.', 'ok');
+      scrEditFill();
+      scrSetupRender();
+      return true;
+    }
+    let pat = SCRS.pat >= 0 ? SCRS.pat : SCR.pat;
+    let moved = false;
+    if (got.what !== 'wall' && got.name && !scrSame(got.name, S.names[pat] || '')) {
+      const named = S.names.findIndex((n) => scrSame(got.name, n));
+      if (named >= 0) { pat = named; moved = true; }
+    }
+    if (got.what === 'glsl' && scrNeedsWrapperClean(got.cleaned)) got = { ...got, cleaned: window.PFStage.cleanGlslWrapper(got.cleaned) };
+    const kind = got.what === 'code' ? 'JS code' : got.what === 'glsl' ? 'a GLSL shader' : 'a wall shader';
+    const wrong = got.what === 'code' ? scrCodeWrong(got.cleaned)
+      : got.what === 'glsl' ? (window.PFStage.twinCheck(got.cleaned) || window.PFStage.twinCompiles(got.cleaned))
+        : window.PFStage.wallCompiles(got.cleaned);
+    if (wrong) { keep(); say(`This is ${kind}, but it does not run: ${String(wrong).replace(/[.\s]*$/, '')}.`, 'bad'); return false; }
+    if (got.what === 'wall') scrReplaceSlot(pat, got.pic);
+    else scrPutText(pat, got.cleaned, got, null, got.what === 'glsl' ? 'glsl' : 'js');
+    SCRS.says.delete(pat);
+    box.value = '';
+    $('scrs-paste-go').disabled = true;
+    const grid = got.what === 'code' ? ` (${window.PFStage.matrixOf(got.cleaned).join('×')} grid)` : '';
+    if (moved) scrSelect(pat);
+    say(`${moved ? `That is ${scrPatTitle(pat)}'s ${got.what === 'code' ? 'code' : 'shader'}: it went to pattern ${pat}. ` : ''}${scrPatTitle(pat)} is drawn by ${kind === 'JS code' ? 'its JS code' : kind === 'a GLSL shader' ? 'its GLSL shader' : `the wall shader "${got.pic.name}"`}${grid} now.`, 'ok');
+    const zone = $('scrs-drop');
+    zone.classList.add('took');
+    clearTimeout(SCRS.tookAt);
+    SCRS.tookAt = setTimeout(() => zone.classList.remove('took'), 1400);
+    scrRedraw();
+    scrEditFill();
+    if (pat === SCR.pat) scrHudPattern();
+    return true;
+  }
 
-    const box = el('div', 'actions');
-    const edit = el('button', 'btn small', 'Edit');
-    const prompt = el('button', 'btn small', 'AI Prompt');
-    const fetch = el('button', 'btn small', 'Fetch');
-    edit.type = prompt.type = fetch.type = 'button';
-    edit.dataset.act = 'edit';
-    prompt.dataset.act = 'prompt';
-    fetch.dataset.act = 'fetch';
-    box.append(edit, prompt, fetch);
-    acts.append(box);
-
-    tr.parts = { num, name, tags, jsBtn, glslBtn, fetch, says };
-    return tr;
+  async function scrFetchText(url) {
+    let res;
+    try { res = await fetch(url, { cache: 'no-store' }); } catch (_) { throw new Error('That address cannot be reached from this page, or it does not let other pages read it.'); }
+    if (!res.ok) throw new Error(`That address answered ${res.status}.`);
+    return res.text();
   }
 
   // ── Inline Pattern Editor & AI Prompt Studio ────────────────────────────
@@ -7152,12 +8550,11 @@
     else if (tab === 'wall') { scrRenderWallPicks(); scrCheckWall(); }
   }
 
-  function scrEditOpen(pat, tab) {
-    if (pat < 0 || pat >= scrPatternCount()) return;
-    SCRS.pat = pat;
+  // The editor below the box: the pattern in hand's code, shader and wall.
+  function scrEditFill() {
+    const pat = SCRS.pat;
+    if (pat < 0) return;
     const slot = scrSlot(pat), own = scrOwnPanel(slot), pic = slot && slot.pic;
-    $('scrs-editor').hidden = false;
-    $('scrs-ed-title').textContent = `Pattern #${pat + 1} · ${scrPatTitle(pat)}`;
     $('scrs-code-js').value = (own && own.code) || '';
     $('scrs-code-glsl').value = (own && own.glsl) || '';
     $('scrs-code-wall').value = (pic && pic.kind === 'shader' && pic.frag) ? pic.frag : '';
@@ -7165,21 +8562,27 @@
     $('scrs-url-glsl').value = '';
     $('scrs-js-clear-btn').disabled = !(own && own.code);
     $('scrs-glsl-clear-btn').disabled = !(own && own.glsl);
-
     // Pick sensible default prompt mode: convert if JS exists, else new GLSL.
     SCRS.pmMode = (own && own.code) ? 'convert' : 'new-glsl';
-    const defaultTab = tab || (scrPicMode(pic) === 'glsl' ? 'glsl' : scrPicMode(pic) === 'wall' ? 'wall' : 'js');
-    scrEditTab(defaultTab);
-    scrSetupRender();
-    $('scrs-editor').scrollIntoView({ block: 'nearest' });
+    const mode = scrPicMode(pic);
+    scrEditTab(SCRS.tab === 'prompt' ? 'prompt' : mode === 'glsl' ? 'glsl' : mode === 'wall' ? 'wall' : 'js');
+  }
+
+  // Open the editor on a pattern, at one of its parts.
+  function scrEditOpen(pat, tab) {
+    if (pat < 0 || pat >= scrPatternCount()) return;
+    if (!$('scr-setup').open) scrSetupOpen(pat);
+    else if (pat !== SCRS.pat) scrSelect(pat);
+    $('scrs-source').open = true;
+    if (tab) scrEditTab(tab);
+    $('scrs-source').scrollIntoView({ block: 'nearest' });
   }
 
   function scrEditClose() {
     SCRS.pat = -1;
     clearTimeout(SCRS.glslCheck);
     clearTimeout(SCRS.wallCheck);
-    $('scrs-editor').hidden = true;
-    scrSetupRender();
+    $('scrs-paste').value = '';
   }
 
   function scrSetStatus(id, text, tone) {
@@ -7247,7 +8650,7 @@
     if (!got) return;
     if (got.what === 'deck') {
       scrTakeDeck(got.deck);
-      scrEditOpen(pat, 'js');
+      scrEditFill();
       return;
     }
     if (got.what !== 'code' || scrCodeWrong(got.cleaned)) return;
@@ -7358,7 +8761,7 @@
         slot.pic = back;
         scrSaveDeck();
         scrRedraw();
-        scrEditOpen(pat, scrPicMode(slot.pic) === 'wall' ? 'wall' : 'js');
+        scrEditFill();
       });
       box.append(b);
     }
@@ -7371,7 +8774,7 @@
         scrReplaceSlot(pat, PICS.clone(q));
         SCRS.says.set(pat, `Wall: ${q.name}`);
         scrRedraw();
-        scrEditOpen(pat, 'wall');
+        scrEditFill();
       });
       box.append(b);
     }
@@ -7540,7 +8943,7 @@
     }
     SCRS.busy.delete(pat);
     scrRedraw();
-    if (SCRS.pat === pat) scrEditOpen(pat, SCRS.tab);
+    if (SCRS.pat === pat) scrEditFill();
   }
   async function scrFetchAll() {
     for (let i = 0; i < scrPatternCount(); i++) if (scrCommunity(i)) await scrFetch(i);
@@ -7613,7 +9016,7 @@
     }
     if (applied) {
       scrRedraw();
-      if (SCRS.pat >= 0) scrEditOpen(SCRS.pat, SCRS.tab);
+      if (SCRS.pat >= 0) scrEditFill();
       toast(`Loaded ${nOf(applied, 'file')}.`);
     }
     if (strange.length && !decks) toast(`Could not load: ${strange.join(', ')}`);
@@ -7641,27 +9044,43 @@
     SCR.dlg = { stage: window.PFStage(dlgPv.querySelector('.scr-area')), host: dlgPv.querySelector('.scr-area'), label: dlgPv.querySelector('.scr-label'), want: undefined, err: '' };
 
     // Joining, opening, closing, navigating
+    const selectScreen = () => {
+      const p = scrPanel();
+      setPage('stage');
+      if (p) { S.sel = p.i; S.picked.clear(); S.picked.add(p.i); renderInspector(); }
+    };
     $('scr-join').addEventListener('click', () => scrJoin(!SCR.on));
+    $('scr-join3').addEventListener('click', () => {
+      scrJoin(true);
+      // Chosen on the map as soon as the hub has given it a number.
+      const t0 = performance.now();
+      const look = () => { const p = scrPanel(); if (p && p.on) selectScreen(); else if (SCR.on && performance.now() - t0 < 6000) setTimeout(look, 150); };
+      look();
+    });
+    $('scr-select3').addEventListener('click', selectScreen);
     $('scr-open').addEventListener('click', scrOpen);
     $('scr-open2').addEventListener('click', scrOpen);
     $('scrs-open').addEventListener('click', scrOpen);
     $('scr-close-win').addEventListener('click', scrCloseWin);
     $('scrs-close-win').addEventListener('click', scrCloseWin);
-    $('scr-setup-open').addEventListener('click', scrSetupOpen);
-    $('scr-setup-open2').addEventListener('click', scrSetupOpen);
-    $('scr-goto-stage').addEventListener('click', () => {
-      const p = scrPanel();
-      setPage('stage');
-      if (p) { S.sel = p.i; S.picked.clear(); S.picked.add(p.i); renderInspector(); }
-    });
+    $('scr-setup-open').addEventListener('click', () => scrSetupOpen(SCR.pat));
+    $('scr-setup-open2').addEventListener('click', () => scrSetupOpen(scrMissing()[0] ?? SCR.pat));
+    $('scr-miss-go').addEventListener('click', () => scrSetupOpen(SCR.pat));
+    $('scr-goto-stage').addEventListener('click', selectScreen);
 
-    // Inspector & dialog quick JS / GLSL switches
+    // What draws it: JS or GLSL, in the inspector and in the window
     $('scr-mode-js').addEventListener('click', () => scrSetMode(SCR.pat, 'js', true));
     $('scr-mode-glsl').addEventListener('click', () => scrSetMode(SCR.pat, 'glsl', true));
-    $('scrs-cur-js').addEventListener('click', () => scrSetMode(SCR.pat, 'js', true));
-    $('scrs-cur-glsl').addEventListener('click', () => scrSetMode(SCR.pat, 'glsl', true));
-    $('scrs-prev').addEventListener('click', () => scrPreviewPat(SCR.pat - 1));
-    $('scrs-next').addEventListener('click', () => scrPreviewPat(SCR.pat + 1));
+    $('scrs-cur-js').addEventListener('click', () => scrSetMode(SCRS.pat, 'js', true));
+    $('scrs-cur-glsl').addEventListener('click', () => scrSetMode(SCRS.pat, 'glsl', true));
+    $('scrs-prev').addEventListener('click', () => scrSelect(SCRS.pat - 1));
+    $('scrs-next').addEventListener('click', () => scrSelect(SCRS.pat + 1));
+    $('scrs-next-missing').addEventListener('click', () => {
+      const missing = scrMissing();
+      if (!missing.length) return;
+      scrSelect(missing.find((i) => i > SCRS.pat) ?? missing[0]);
+      $('scrs-paste').focus();
+    });
 
     // Dialog open/close (safe backdrop click: dragging out of textareas won't close it!)
     const dlg = $('scr-setup');
@@ -7722,12 +9141,17 @@
     // Batch mode & deck actions
     $('scrs-all-js').addEventListener('click', () => scrAllMode('js'));
     $('scrs-all-glsl').addEventListener('click', () => scrAllMode('glsl'));
-    $('scrs-import').addEventListener('click', () => $('scrs-file-multi').click());
+    $('scrs-import').addEventListener('click', () => { SCRS.fileTarget = null; $('scrs-file-multi').click(); });
     $('scrs-export').addEventListener('click', scrExportDeck);
     $('scrs-fetch-all').addEventListener('click', scrFetchAll);
-    $('scrs-file-multi').addEventListener('change', (e) => {
-      if (e.target.files && e.target.files.length) scrTakeFiles([...e.target.files], null);
+    $('scrs-file-multi').addEventListener('change', async (e) => {
+      const files = e.target.files ? [...e.target.files] : [];
       e.target.value = '';
+      const one = SCRS.fileTarget === 'any' && files.length === 1;
+      SCRS.fileTarget = null;
+      if (one) {
+        try { scrTake(await files[0].text()); } catch (_) { scrSetStatus('scrs-paste-says', `${files[0].name} could not be read.`, 'bad'); }
+      } else if (files.length) scrTakeFiles(files, null);
     });
     $('scrs-file-one').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
@@ -7735,53 +9159,101 @@
       if (!file) return;
       try {
         const text = await file.text();
-        if (SCRS.fileTarget === 'glsl') { $('scrs-code-glsl').value = text; scrCheckGlsl(); }
+        if (SCRS.fileTarget === 'any') scrTake(text);
+        else if (SCRS.fileTarget === 'glsl') { $('scrs-code-glsl').value = text; scrCheckGlsl(); }
         else { $('scrs-code-js').value = text; scrCheckJs(); }
       } catch (_) { toast(`Could not read ${file.name}.`); }
     });
 
-    // Pattern table clicks + drag-and-drop
-    const rows = $('scrs-list').tBodies[0];
-    rows.addEventListener('click', (e) => {
-      const tr = e.target.closest('tr');
-      if (!tr) return;
-      const pat = +tr.dataset.pat;
-      const b = e.target.closest('button');
-      if (b) {
-        if (b.disabled) return;
-        const act = b.dataset.act;
-        if (act === 'mode-js') { scrPreviewPat(pat); scrSetMode(pat, 'js', true); }
-        else if (act === 'mode-glsl') { scrPreviewPat(pat); scrSetMode(pat, 'glsl', true); }
-        else if (act === 'edit') { scrPreviewPat(pat); scrEditOpen(pat); }
-        else if (act === 'prompt') { scrPreviewPat(pat); scrEditOpen(pat, 'prompt'); }
-        else if (act === 'fetch') scrFetch(pat);
-        return;
-      }
-      // Clicking the row previews that pattern immediately!
-      scrPreviewPat(pat);
+    // The list: a click or the arrow keys choose; files dropped on a row are that pattern's
+    const list = $('scrs-list');
+    list.addEventListener('click', (e) => {
+      const li = e.target instanceof Element ? e.target.closest('li[data-pat]') : null;
+      if (li) scrSelect(+li.dataset.pat);
+    });
+    $('scr-setup').addEventListener('keydown', (e) => {
+      const el = document.activeElement;
+      const typing = el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|file)$/.test(el.type)));
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -8, PageDown: 8 }[e.key];
+      if (step) scrSelect(clamp(SCRS.pat + step, 0, scrPatternCount() - 1));
+      else if (e.key === 'Home') scrSelect(0);
+      else if (e.key === 'End') scrSelect(scrPatternCount() - 1);
+      else return;
+      e.preventDefault();
+      if (el !== list) list.focus();
     });
 
     const wrap = $('scrs-list-wrap');
     const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-    const clearDrop = () => { wrap.classList.remove('over'); for (const tr of rows.rows) tr.classList.remove('over'); };
+    const clearDrop = () => { wrap.classList.remove('over'); for (const li of list.children) li.classList.remove('over'); };
     wrap.addEventListener('dragover', (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
       clearDrop();
-      const tr = e.target instanceof Element ? e.target.closest('tr[data-pat]') : null;
-      (tr || wrap).classList.add('over');
+      const li = e.target instanceof Element ? e.target.closest('li[data-pat]') : null;
+      (li || wrap).classList.add('over');
     });
     wrap.addEventListener('dragleave', (e) => { if (!wrap.contains(e.relatedTarget)) clearDrop(); });
     wrap.addEventListener('drop', (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      const tr = e.target instanceof Element ? e.target.closest('tr[data-pat]') : null;
+      const li = e.target instanceof Element ? e.target.closest('li[data-pat]') : null;
       clearDrop();
-      scrTakeFiles([...e.dataTransfer.files], tr ? +tr.dataset.pat : null);
+      scrTakeFiles([...e.dataTransfer.files], li ? +li.dataset.pat : null);
+    });
+
+    // The box: whatever is pasted, dropped or picked is read and used at once
+    const box = $('scrs-paste'), zone = $('scrs-drop');
+    box.addEventListener('paste', (e) => {
+      const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+      if (!text.trim() || box.value.trim()) return;      // pasting into text already there is editing it
+      e.preventDefault();
+      scrTake(text);
+    });
+    box.addEventListener('input', () => { $('scrs-paste-go').disabled = !box.value.trim(); });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); scrTake(box.value); }
+    });
+    $('scrs-paste-go').addEventListener('click', () => scrTake(box.value));
+    $('scrs-paste-btn').addEventListener('click', async () => {
+      let text = '';
+      try { text = await navigator.clipboard.readText(); }
+      catch (_) { box.focus(); scrSetStatus('scrs-paste-says', 'This browser does not let the page read the clipboard: press Ctrl+V in the box.', 'due'); return; }
+      scrTake(text);
+    });
+    $('scrs-paste-file').addEventListener('click', () => {
+      SCRS.fileTarget = 'any';
+      $('scrs-file-multi').click();
+    });
+    // Anywhere in the window but a field: Ctrl+V is for the pattern in hand
+    $('scr-setup').addEventListener('paste', (e) => {
+      const el = e.target;
+      if (el === box || (el instanceof Element && el.closest('input, textarea, select'))) return;
+      const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+      if (!text.trim()) return;
+      e.preventDefault();
+      scrTake(text);
+    });
+    zone.addEventListener('dragover', (e) => {
+      const t = e.dataTransfer ? [...e.dataTransfer.types] : [];
+      if (!t.includes('Files') && !t.includes('text/plain') && !t.includes('text/uri-list')) return;
+      e.preventDefault();
+      zone.classList.add('over');
+    });
+    zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); });
+    zone.addEventListener('drop', async (e) => {
+      zone.classList.remove('over');
+      if (!e.dataTransfer) return;
+      e.preventDefault();
+      const files = [...e.dataTransfer.files];
+      if (files.length === 1) {
+        try { scrTake(await files[0].text()); } catch (_) { scrSetStatus('scrs-paste-says', `${files[0].name} could not be read.`, 'bad'); }
+      } else if (files.length) scrTakeFiles(files, null);
+      else scrTake(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'));
     });
 
     // Inline editor tabs & controls
-    $('scrs-ed-close').addEventListener('click', scrEditClose);
     for (const t of ['js', 'glsl', 'prompt', 'wall']) {
       $(`scrs-tab-btn-${t}`).addEventListener('click', () => scrEditTab(t));
     }
@@ -7887,17 +9359,29 @@
   buildRules();
   buildInspector();
   wire();
-  wireEasing();
   scrWire();
   resize();
   let lastView = '2d';
   try { lastView = localStorage.getItem('pfe-view') || '2d'; } catch (_) { /* no storage here */ }
   setView(lastView);
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) $('demo-auto').checked = false;
+  demoPlayStart();
+  try { if (localStorage.getItem('pfe-log-open') === '1') logShow(true); } catch (_) { /* no storage here */ }
+  try { if (localStorage.getItem('pfe-rules-open') === '1') rulesShow(true); } catch (_) { /* no storage here */ }
   // Served by the hub itself: talk to it. Opened from a file or anywhere
   // else: start in the demo.
   const fromHub = location.protocol === 'http:' && location.hostname && !/^(localhost|127\.|\[::1\])/.test(location.hostname) &&
                   document.querySelector('meta[name="pfe-hub"]');
-  connect(fromHub ? 'wifi' : 'demo', fromHub ? location.host : undefined);
+  // And opened from a file with the hub on the cable, on a port this browser was given before: go to the hub.
+  // With none there and the hub last on Wi-Fi: the demo, and that address is tried.
+  (async () => {
+    if (fromHub) { connect('wifi', location.host, { auto: true, orWait: true }); return; }
+    await usbMark();
+    const port = stayDemo() ? null : usbPick(await usbKnown());
+    if (port && await connect('usb', port, { auto: true })) return;
+    if (!S.transport && !LINK.going) await connect('demo', undefined, { auto: true });
+    // And the hub was last on Wi-Fi: try its address, with the demo up meanwhile.
+    const host = wifiLast();
+    if (host && S.mode === 'demo' && S.connected && !stayDemo() && !LINK.going) wifiAgain(host);
+  })();
   requestAnimationFrame(frame);
 })();
