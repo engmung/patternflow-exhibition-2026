@@ -22,6 +22,24 @@ START A SHOW
 If music is already running, Connect show finishes setup without restarting.
 Use X to stop audio. Press Play to rehearse without connecting a hub.
 
+SWITCH SETS WITHOUT STOPPING
+Leave the source on Internal. During playback, choose a cover in Perform
+or press a number in Perform or the audience window.
+
+    1   Christmas Eve       2   Saturn Eclipse       3   Neon Shift
+
+Choose Fade before switching. The default is 2 bars of the current set.
+Choose 1 for a quick change or 4 for a longer overlap. The music keeps
+playing while the next set loads. Cancel or Esc works during loading.
+Queued means the next set is ready. The fade begins on a bar line.
+The audience window stays open, and all four controls work throughout.
+X stops both sets. If stopped, choosing a cover opens it without playing.
+
+Each set starts at its first scene and keeps its own tempo. Recall restores
+its opening knob positions. The transition affects the PC image and sound.
+It leaves the patterns installed and running on the LED panels alone.
+For external Live MIDI, crossfade the audio in your DAW.
+
 CHRISTMAS EVE  /  FOUR LIVE CONTROLS
 K1   Spin     Groove    Brushed rhythm to syncopated steps and pulsing keys.
 K2   Bloom    Room      Close piano to a long hall with harp reflections.
