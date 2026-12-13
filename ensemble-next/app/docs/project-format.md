@@ -22,5 +22,5 @@ A file is a ZIP archive. Text is UTF-8. Relative paths are case-sensitive. Expor
 
 **Storage.** IndexedDB holds assets by digest and each local record's current recovery head plus up to ten explicit checkpoints. Restoring a checkpoint opens an independent copy. Auto-save follows document edits. Performance gestures are transient until captured, saved or exported. The saved knob positions become the home values in the next open. A .pfensemble export is the durable cross-device backup. File imports assign a new local record on first save.
 
-**Sharing.** Use the hosted app with #christmas, #rain or #open= followed by a percent-encoded direct public HTTPS URL. The latter asks the operator to load the asset. A shared file never includes the user's serial port selection, hardware binding, wireless credentials or browser storage. Review arbitrary user-supplied assets and credits before publishing.
+**Sharing.** Open a bundled performance with `#christmas`, `#saturn` or `#neon`. For a shared project, append `#open=` followed by a percent-encoded direct public HTTPS URL. Ensemble asks the operator to load the asset. A shared file never includes the user's serial port selection, hardware binding, wireless credentials or browser storage. Review arbitrary user-supplied assets and credits before publishing.
 

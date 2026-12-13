@@ -21,7 +21,7 @@ class AudioNode {
     for(const name of ['frequency','Q','gain','delayTime','threshold','ratio','knee','attack','release','playbackRate'])
       this[name]=param()
   }
-  connect(node){assert(node);return node}
+  connect(node){assert(node);this.context.trace?.(this,node);return node}
   disconnect(){this.gone=true}
   start(when,offset){this.startTime=when;this.offset=offset}
   stop(when){this.stopTime=when}
@@ -82,6 +82,54 @@ test('Saturn mix keeps the pedal fixed and binds each neutral section by macro',
   m.setKnobs(home);near(m.master.gain.value,1)
   assert.equal(m.osc.length,0)
   m.dispose()
+})
+test('Neon Shift anchors the beat, sweeps four independent groups and never feeds an effect back',async()=>{
+  const {w,L,V}=setup(),ctx=new Context()
+  const patch=fixture(V)
+  patch.mix={profile:'neon'}
+  assert.equal((await L.importPack(new Blob([JSON.stringify(L.clean(patch))]))).mix.profile,'neon')
+  const edges=new Map()
+  ctx.trace=(src,dst)=>{
+    if(!edges.has(src))edges.set(src,[])
+    edges.get(src).push(dst)
+  }
+  // Duplicate groups and move both anchors away from slot one.
+  const tracks=[4,0,3,1,2,3,0,4,2].map(macro=>({role:'neutral',macro,gain:0}))
+  const m=new w.PFMixer(ctx,tracks,108,ctx.destination,'neon')
+  near(m.fold.gain.value,1);near(m.wide.gain.value,0)
+  const home=[.5,.5,.5,.5]
+  for(let i=0;i<4;i++){
+    const values=home.slice()
+    values[i]=0;m.setKnobs(values)
+    const gains=m.strips.map(s=>s.fader.gain.value)
+    const cutoffs=m.strips.map(s=>s.stopFilter?.frequency.value)
+    const echo=m.echoWet.gain.value
+    values[i]=1;m.setKnobs(values)
+    m.strips.forEach((s,j)=>{
+      if(tracks[j].macro===i+1){
+        assert(s.fader.gain.value>gains[j], 'level K'+(i+1))
+        assert(s.stopFilter.frequency.value>cutoffs[j], 'filter K'+(i+1))
+      }else{
+        near(s.fader.gain.value,gains[j])
+        if(s.stopFilter)near(s.stopFilter.frequency.value,cutoffs[j])
+        if(tracks[j].macro===0)near(s.fader.gain.value,1)
+      }
+    })
+    if(i===3)assert(m.echoWet.gain.value>echo)
+  }
+  m.setMix({echo:1,room:1});m.setKnobs([1,1,1,1])
+  const active=new Set(),done=new Set()
+  function visit(node){
+    if(done.has(node))return
+    assert(!active.has(node),'feedback cycle in the Neon Shift audio graph')
+    active.add(node)
+    for(const next of edges.get(node)??[])visit(next)
+    active.delete(node);done.add(node)
+  }
+  for(const input of m.inputs)visit(input)
+  assert(done.has(ctx.destination)&&done.has(m.echoWet)&&done.has(m.roomWet))
+  m.setMix({echo:0,room:0});near(m.echoWet.gain.value,0);near(m.roomWet.gain.value,0)
+  m.dispose();assert.equal(m.nodes.length,0)
 })
 test('clean is idempotent and preserves portable IDs, overrides, edits and all audio',async()=>{
   const {L,V}=setup(),data=fixture(V)

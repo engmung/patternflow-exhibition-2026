@@ -9,9 +9,10 @@ const {Control,performances,performanceControls}=await import('data:text/javascr
 test('Home and Share use the same unique performance links and sound controls',()=>{
  const links=new Map(performances.map(({hash,name})=>[hash,name]))
  assert.equal(links.size,performances.length)
- assert.equal(links.get('#christmas'),'Christmas Eve')
- assert.equal(links.get('#rain'),'After Rain')
- assert.equal(links.get('#saturn'),'Saturn Eclipse')
+ assert.deepEqual([...links],[['#christmas','Christmas Eve'],['#saturn','Saturn Eclipse'],['#neon','Neon Shift']])
+ assert.equal(links.has('#rain'),false)
+ assert.deepEqual(performanceControls('neon').names,['Bass','Tone','Drums','Lift'])
+ assert.match(performanceControls('neon').cue,/Express/)
  assert.deepEqual(performanceControls('orbit').names,['Strings','Light','Pulse','Space'])
  assert.deepEqual(performanceControls('carol').names,['Groove','Room','Keys','Bells'])
  assert.equal(performanceControls('classic'),undefined)
@@ -30,19 +31,37 @@ for(const {name,art,bpm,scenes,tracks} of performances)test(name+' restores audi
   assert.equal(project.files.length,4);assert.equal(project.sound.scenes.flatMap(s=>s.clips).filter(Boolean).length,88)
   assert.equal(project.voyage.length,7)
  }
- if(name==='Saturn Eclipse'){
-  assert.equal(project.sound.mix.profile,'orbit')
+ if(name==='Saturn Eclipse'||name==='Neon Shift'){
+  const neon=name==='Neon Shift'
+  const slug=neon?'neon_shift':'saturn_eclipse'
+  assert.equal(project.sound.mix.profile,neon?'neon':'orbit')
   assert.equal(project.voyage.length,7)
-  assert.deepEqual(project.visual.labels,['Tilt','Phase','Density','Roll'])
+  assert.deepEqual(project.visual.labels,neon?['Speed','Spectrum','Traffic','Boost']:['Tilt','Phase','Density','Roll'])
   const assets=new Map(project.files.map(f=>[f.name,f.bytes]))
-  const panel=JSON.parse(new TextDecoder().decode(assets.get('saturn_eclipse.json')))
+  const panel=JSON.parse(new TextDecoder().decode(assets.get(slug+'.json')))
   assert.deepEqual(panel.knobs,project.visual.labels)
-  assert.equal(assets.get('saturn_eclipse.pfm').length,panel.size)
+  assert.equal(assets.get(slug+'.pfm').length,panel.size)
   for(let i=1;i<=4;i++){
    const routes=project.bindings.filter(b=>b.source==='k'+i).map(b=>b.target)
    assert.ok(routes.includes('v'+i)&&routes.includes('a'+i))
   }
  }
+ // An input-only knob turn interrupts a running cue without writing to the hub.
+ const sound=[],writes=[]
+ const remote=new Control({playing:true,setKnobs:k=>sound.push(k)},m=>writes.push(m),()=>{})
+ remote.reset(project)
+ const hardware=(hands,k)=>({connected:true,mode:'usb',k4:false,panels:[
+  {uid:'input',id:1,on:true,hands,k},{uid:'display',id:2,on:true,screen:true,hands:10,k:[0,0,0,0]}]})
+ remote.report(hardware(1,[110,220,330,440]));remote.tick(100)
+ remote.cue();remote.beat(0,0,0)
+ assert.ok(remote.journey)
+ remote.report(hardware(2,[660,720,830,990]));remote.tick(200)
+ assert.equal(remote.journey,null)
+ for(let i=0;i<4;i++){
+  assert.ok(sound.at(-1)[i]>sound[0][i],name+' sound K'+(i+1))
+  assert.ok(remote.visual[i]>[.11,.22,.33,.44][i],name+' visual K'+(i+1))
+ }
+ assert.deepEqual(writes,[])
  const clip=project.sound.scenes[0].clips.find(Boolean)
  project.sound.scenes[0].clips[1]=clip
  project.bindings[0].source='k2';project.name='Remix';project.sound.mix.master=-19

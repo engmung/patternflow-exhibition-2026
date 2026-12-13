@@ -460,11 +460,11 @@ function assets(){
  }
  if(p.files.length){
   const actions=row()
-  const saturn=p.files.filter(f=>/^saturn_eclipse\.(pfm|json)$/.test(f.name))
-  if(saturn.length===2)actions.append(button('Review Saturn in Patterns →',()=>stage(saturn),'mint'))
-  if(p.files.some(f=>f.name==='noel_portrait.pfm'))actions.append(button('Review tree · Right',()=>stage(p.files.filter(f=>f.name.startsWith('noel_portrait.'))),'mint'),
-   button('Review tree · Left',()=>stage(p.files.filter(f=>f.name.startsWith('noel_flip.')))))
-  if(saturn.length!==2||p.files.length>2)actions.append(button('Review all in Patterns →',()=>stage(p.files)))
+  for(const [slug,title] of [['noel_portrait','tree · Right'],['noel_flip','tree · Left'],['saturn_eclipse','Saturn in Patterns →'],['neon_shift','Neon Shift in Patterns →']]){
+   const pair=p.files.filter(f=>f.name===slug+'.pfm'||f.name===slug+'.json')
+   if(pair.length===2)actions.append(button('Review '+title,()=>stage(pair),actions.childElementCount?'':'mint'))
+  }
+  if(!actions.childElementCount||p.files.length>2)actions.append(button('Review all in Patterns →',()=>stage(p.files)))
   items.append(actions)
  }
  wrap.append(items)
@@ -865,6 +865,10 @@ function tick(now:number){
  if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
+ if(location.hash==='#rain'){
+  notify('After Rain has retired from Home. Open a saved copy in Your projects or choose Open file.')
+  return
+ }
  const name=performances.find(item=>item.hash===location.hash)?.name
  if(name){
   if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))

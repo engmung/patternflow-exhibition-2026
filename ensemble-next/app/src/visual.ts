@@ -9,7 +9,7 @@ export type Visual = {
 
 // Coordinates in the two paintings are fractions of screen height. This
 // keeps the lunar disc, the loom and the highlights circular at any size.
-const rain = `// After Rain · dusk on the inlet
+const rain = `// Dusk Inlet
 // @knobs Wind=0..1, Moon=0..1, Dusk=0..1, Rain=0..1
 float rHash(vec2 p) {
   vec3 a=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -208,7 +208,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 }`
 
 export const presets: Visual[] = [
-  { name: 'After Rain', kind: 'shader', labels: ['Wind', 'Moon', 'Dusk', 'Rain'], glsl: rain },
+  { name: 'Dusk Inlet', kind: 'shader', labels: ['Wind', 'Moon', 'Dusk', 'Rain'], glsl: rain },
   { name: 'Lumen Weave', kind: 'shader', labels: ['Turn', 'Aperture', 'Spectrum', 'Silk'], glsl: weave }
 ]
 

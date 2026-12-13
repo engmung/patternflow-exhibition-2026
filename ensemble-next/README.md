@@ -6,7 +6,11 @@
 
 The screen version of [Saturn Eclipse by @engmung](https://community.patternflow.work/community/p/cfa1b10a603e4284?k=0,2,0,0) adds an original 80 BPM score and an eight-bar Transit cue. Use Play to rehearse without hardware. The controls start at 50%. Press V while playing to hear and see the transit. Move a control to take over.
 
-[Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [Open After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain)
+[Play Neon Shift](https://engmung.github.io/patternflow-exhibition-2026/#neon) · [20-second preview](Neon-Express.mp4) · [Download the project](app/public/examples/Neon%20Shift.pfensemble) · [Screen GLSL](app/public/art/Neon-Shift.glsl)
+
+Ride through a city at 108 BPM. Press Play and then V to cue an eight-bar Express run. Turn a control to take over. The four controls pair speed with bass, the skyline palette with synth tone, traffic with drums and the boost effect with rising arpeggios and echoes. The project includes an optional portrait panel module with the knobs on the right.
+
+[Launch Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas)
 
 For an offline computer, download **[Ensemble-Portable.zip](Ensemble-Portable.zip)**, extract the entire folder and open **Ensemble/Open Ensemble.html**. The files in [examples](app/public/examples) are portable and editable. Choose **Share → Export** to carry your own work to another computer. The browser library stays on the current device.
 

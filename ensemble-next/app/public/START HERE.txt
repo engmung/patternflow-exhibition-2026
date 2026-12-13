@@ -9,7 +9,7 @@ connection. Windows may hide the .html extension.
 The hosted edition is at https://engmung.github.io/patternflow-exhibition-2026/
 Christmas Eve     https://engmung.github.io/patternflow-exhibition-2026/#christmas
 Saturn Eclipse    https://engmung.github.io/patternflow-exhibition-2026/#saturn
-After Rain        https://engmung.github.io/patternflow-exhibition-2026/#rain
+Neon Shift        https://engmung.github.io/patternflow-exhibition-2026/#neon
 
 START A SHOW
 1. Plug in your hub and turn on the panel. Close other hub consoles.
@@ -40,11 +40,20 @@ to take over. Recall returns the four knobs to their saved starting positions.
 If Saturn Eclipse is on your panel, select it there. The matching panel
 files are in Create → Assets → Review Saturn in Patterns.
 
+NEON SHIFT  /  FOUR LIVE CONTROLS
+K1   Speed     Bass    Move from deep sub bass to syncopated octave jumps.
+K2   Spectrum  Tone    Brighten the synth chords and lead.
+K3   Traffic   Drums   Bring in breakbeats, hi-hats and percussion.
+K4   Boost     Lift    Build arpeggios, rhythmic echoes and rising synths.
+Select Express during playback for an eight-bar ride at 108 BPM. Move a
+knob to take over. Recall returns the four controls to their saved positions.
+Find the panel files in Create → Assets → Review Neon Shift in Patterns.
+
 REHEARSE WITHOUT HARDWARE
 1. Choose a performance on Home. Set the room level low before you press Play.
 2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.
    Double-click a knob to recall its stored value. Click a scene for the next bar.
-3. Try Transit in Saturn Eclipse or Star Voyage in Christmas Eve.
+3. Select Star Voyage, Transit or Express to cue a move on the next bar.
    Scene link recalls the knob positions saved for each scene.
 4. Screen opens the audience view. Move the window to your display and press F.
    V cues the journey. T toggles scene linking. X stops internal playback.

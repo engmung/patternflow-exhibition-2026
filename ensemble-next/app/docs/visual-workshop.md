@@ -1,6 +1,6 @@
 # Visual studio
 
-Start with a project, then open Visual studio. The starting point list includes the current visual, saved alternatives in this project, After Rain and Lumen Weave. Christmas Eve includes the two-pass Aurora shader.
+Open a project and choose Create → Visual. The starting point list includes the current visual, saved alternatives in this project, Dusk Inlet and Lumen Weave. To edit a performance shader, first open Christmas Eve, Saturn Eclipse or Neon Shift.
 
 1. Choose a starting point or open a local GLSL file. Edit the code, visual name and four control labels.
 2. Press **Ctrl + Enter** or **Run preview**. A compile error leaves the last working image on screen. Only the editor preview changes.

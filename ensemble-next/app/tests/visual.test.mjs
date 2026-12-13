@@ -75,7 +75,7 @@ test('fenced JSON, synthesized loops, revision, and project validation preserve 
   const raw=readResponse('```json\n'+JSON.stringify(examples[0])+'\n```')
   const proposal=await buildCandidate(raw,project)
   const assembled=cleanProject({...project,...proposal})
-  assert.equal(assembled.visual.name,'After Rain')
+  assert.equal(assembled.visual.name,'Dusk Inlet')
   assert.deepEqual(Array.from(assembled.sound.scenes,s=>s.bars),[8,10,8])
   assert.equal(assembled.bindings.length,8)
   for(const scene of assembled.sound.scenes) for(const clip of scene.clips) {

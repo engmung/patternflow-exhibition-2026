@@ -1,0 +1,6 @@
+{
+  "name": "Neon Shift",
+  "namespace": "NeonShift",
+  "license": "MIT",
+  "knobs": ["Speed", "Spectrum", "Traffic", "Boost"]
+}

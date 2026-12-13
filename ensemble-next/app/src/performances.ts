@@ -1,13 +1,20 @@
 // These names are also the file stems in examples/ and keys in the portable kit.
 export const performances = [
   {name:'Christmas Eve',hash:'#christmas',art:'winter',genre:'Winter swing',bpm:120,scenes:8,tracks:11},
-  {name:'After Rain',hash:'#rain',art:'rain',genre:'Electronic',bpm:96,scenes:4,tracks:7},
-  {name:'Saturn Eclipse',hash:'#saturn',art:'saturn',genre:'Cinematic',bpm:80,scenes:8,tracks:9}
+  {name:'Saturn Eclipse',hash:'#saturn',art:'saturn',genre:'Cinematic',bpm:80,scenes:8,tracks:9},
+  {name:'Neon Shift',hash:'#neon',art:'neon',genre:'Synthwave',bpm:108,scenes:8,tracks:9}
 ]
 
 // A remixed project can have a different name and reordered connections.
 // Label the sound destination, independent of the physical knob that drives it.
 export function performanceControls(profile:string){
+  if(profile==='neon')return {
+    cue:'» Express',
+    names:['Bass','Tone','Drums','Lift'],
+    hints:['Move from deep sub bass to syncopated octave jumps','Brighten the synth chords and lead',
+      'Layer breakbeats, hi-hats and percussion','Open the arpeggiator, rhythmic delays and rising synths'],
+    help:'Neon Shift · K1 sets the bass movement, K2 brightens the synths, K3 adds drums and K4 lifts the arpeggios and echoes.'
+  }
   if(profile==='orbit')return {
     cue:'◐ Transit',
     names:['Strings','Light','Pulse','Space'],

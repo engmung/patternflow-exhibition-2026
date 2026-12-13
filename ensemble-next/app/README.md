@@ -1,16 +1,25 @@
 # Patternflow Ensemble
 
-[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [After Rain](https://engmung.github.io/patternflow-exhibition-2026/#rain) · [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [Operator guide](public/START%20HERE.txt)
+[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [Neon Shift](https://engmung.github.io/patternflow-exhibition-2026/#neon) · [Operator guide](public/START%20HERE.txt)
 
 Ensemble is a browser-based performance workspace for connected LED panels, MIDI, generative visuals and live loops. Chrome or Edge on a desktop is the primary target. The separate device console starts in simulation. Each project can run without a serial device or an external DAW.
 
 ### Working locally
 
-Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. For the served production build, run `npm run preview`. The production build creates the offline web cache, icons, audio test helpers and the self-contained launcher. `npm run dev` starts the editor without the production service worker or Soundcheck bundle. Rebuild example projects with `node scripts/examples.mjs` using the adjacent frozen concert kit.
+Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. For the served production build, run `npm run preview`. The production build creates the offline web cache, icons, audio test helpers and the self-contained launcher. `npm run dev` starts the editor without the production service worker or Soundcheck bundle. Rebuild Christmas Eve with `node scripts/examples.mjs` using the adjacent frozen concert kit.
 
 The portable distribution is the entire dist folder, including the runtime and all example files. Open **Open Ensemble.html** in the extracted folder. For web hosting, publish dist under HTTPS. Only the portable edition needs kits.js, portable.js and Open Ensemble.html. Serve all files with their original names. Keep the trailing slash in the site URL. A new service worker activates after windows using the previous version close.
 
 ### App boundaries
+
+Neon Shift runs at 108 BPM with eight loop scenes and nine tracks. Speed moves the bass between low notes and syncopated octaves. Spectrum brightens the synths, Traffic layers breakbeats and Boost opens the arpeggios and delay. Press **V** during playback to cue Express for eight bars. Move a knob to take over.
+
+The [Neon Shift screen shader](public/art/Neon-Shift.glsl) and score are original. To rebuild the score, install NumPy, SciPy and FFmpeg with libvorbis. From this directory run the commands below. The second command reuses the embedded [portrait panel pair](scripts/neon_panel/README.md). To include a new pair, pass the folder containing both files as the last argument.
+
+```sh
+python scripts/neon_score.py ../neon-audio
+node scripts/neon.mjs ../neon-audio
+```
 
 Saturn Eclipse pairs the [original panel pattern](https://community.patternflow.work/community/p/cfa1b10a603e4284?k=0,2,0,0) with a widescreen shader and a live score. The Orbit mixer maps Tilt to strings, Phase to harmonic brightness, Density to rhythmic layers and Roll to brass and space. Play a scene and press **V** to cue Transit. The bundled panel files are available for review in Create → Assets. Opening a project never installs them.
 
