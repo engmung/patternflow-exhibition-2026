@@ -34,6 +34,15 @@ export class Control {
  resetTime(){
   this.take();this.lastBeat=this.lastBar=-Infinity;this.scene=-1;this.beatSerial=0
  }
+ // Adopt a cued deck without reattaching the hub or sending a knob reset.
+ // The real control retains the selected input, output permission and CCs.
+ adopt(next:Control){
+  this.resetTime();this.learn=null
+  this.project=next.project;this.player=next.player
+  this.visual=next.visual.slice();this.audio=next.audio.slice()
+  this.smooth=next.smooth;this.lastBeat=next.lastBeat;this.lastBar=next.lastBar
+  this.scene=next.scene;this.beatSerial=next.beatSerial
+ }
  take(){this.journey=null;this.tween=null}
  get hardware(){return this.state.mode==='usb'||this.state.mode==='wifi'}
  get policy(){return this.hardware?typeof this.choice==='string'?this.choice:'panel':this.source?'panel':'local'}

@@ -12,6 +12,8 @@ The portable distribution is the entire dist folder, including the runtime and a
 
 ### App boundaries
 
+During internal playback, click a cover in Perform or press **1** (Christmas Eve), **2** (Saturn Eclipse) or **3** (Neon Shift) in Perform or its audience window. Pick **1, 2 or 4 bars** of the outgoing set with Fade. After the first scene and shaders are ready, each deck plays at its own pitch and tempo, starting the crossfade on a bar line. The audio clock drives both displays. The selected knob input, levels and mono setting carry over. Press Esc while loading to cancel, or X to stop both decks. No panel files are installed when switching. Live MIDI leaves mixing to the external DAW.
+
 Neon Shift runs at 108 BPM with eight loop scenes and nine tracks. Speed moves the bass between low notes and syncopated octaves. Spectrum brightens the synths, Traffic layers breakbeats and Boost opens the arpeggios and delay. Press **V** during playback to cue Express for eight bars. Move a knob to take over.
 
 The [Neon Shift screen shader](public/art/Neon-Shift.glsl) and score are original. To rebuild the score, install NumPy, SciPy and FFmpeg with libvorbis. From this directory run the commands below. The second command reuses the embedded [portrait panel pair](scripts/neon_panel/README.md). To include a new pair, pass the folder containing both files as the last argument.

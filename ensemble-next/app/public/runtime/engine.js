@@ -4,6 +4,28 @@
 const minmax=(x,a,b)=>Math.max(a,Math.min(b,x));
 const playable=scene=>scene?.clips.some(c=>c&&(c.chance??1)>0);
 const ornaments=new Set(['silk','stars','sleigh','steps','harp','reed']);
+// When tempos differ, hand off the rhythmic stems before the other layers.
+// Retain each deck's own pitch, clock, reverb tails and channel automation.
+function rhythmic(track,profile){
+ if(profile==='neon')return ['neon-0','neon-1','neon-2','neon-4','neon-7'].includes(track.id);
+ if(profile==='orbit')return track.macro===3;
+ return ['kit','sleigh','steps'].includes(track.role);
+}
+function envelope(param,start,end,fn){
+ // Short ramps support an immediate Stop even partway through a scheduled fade.
+ param.cancelScheduledValues(start);
+ param.setValueAtTime(fn(0),start);
+ for(let n=1;n<=48;n++)param.linearRampToValueAtTime(fn(n/48),start+(end-start)*n/48);
+}
+function lift(t){
+ // The two gains sum to at most 1.28, including at the crossover.
+ const gain=Math.sin(t*Math.PI/2);
+ return gain*(1-.10*Math.sin(t*Math.PI));
+}
+function rhythm(t){
+ const u=minmax((t-.39)/.42,0,1);
+ return u*u*(3-2*u);
+}
 const passes=scene=>minmax(scene.repeats??1,1,16);
 function follow(pack,i){
  const value=pack.scenes[i]?.follow;
@@ -107,7 +129,7 @@ class Transport {
     s.buffer=clip.buf;s.loop=true;s.loopStart=offset;s.loopEnd=end;
     // Constant-duration clips are rate-matched to their declared bar count.
     s.playbackRate.value=rate;
-    s.connect(g);g.connect(this.mixer.inputs[j]);
+    s.connect(g);g.connect(this.stems?.[j]||this.mixer.inputs[j]);
     const amount=follow(this.pack,i)==='wander' && this.turn>0 && ornaments.has(this.pack.tracks[j].role)
       ?.73+.27*Math.random():1;
     g.gain.value=0;g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(amount,at+.009);
@@ -133,33 +155,90 @@ class Transport {
   if(this.mixer)this.mixer.setKnobs(this.knobs);
  }
  apply(){if(this.mixer)this.mixer.setMix(this.pack.mix);}
- async play(pack,i=0){
-  if(this.busy||this.playing)return;
-  this.busy=true;this.pack=pack;const rev=++this.rev;
-  this.idx=i;this.turn=0;this.failed=new Set();this.onState();
-  try{
-   await this.unlock();if(rev!==this.rev)return;
+ async prime(pack,i=0,knobs=pack.knobs||this.knobs){
+  if(this.busy||this.playing||!this.ctx)throw Error('A free player and audio clock are required.');
+  const rev=++this.rev;
+  try{return await this.prepare(pack,i,knobs,rev);}
+  catch(e){if(rev!==this.rev)return false;this.stop();throw e;}
+ }
+ async prepare(pack,i,knobs,rev){
+  this.busy=true;this.pack=pack;this.idx=i;this.turn=0;this.failed=new Set();
+  this.departing=false;this.knobs=knobs.slice();this.onState();
    this.master=this.ctx.createGain();this.master.connect(this.ctx.destination);
    this.master.gain.value=1;
    this.mixer=new PFMixer(this.ctx,pack.tracks,pack.bpm,this.master,pack.mix?.profile);
+   this.stems=pack.tracks.map((track,j)=>{
+    if(!rhythmic(track,pack.mix?.profile))return null;
+    const level=this.ctx.createGain();level.gain.value=1;
+    level.connect(this.mixer.inputs[j]);return level;
+   });
    this.apply();this.mixer.setKnobs(this.knobs);
-   const first=await this.buffersFor(i);if(rev!==this.rev)return;
+   const first=await this.buffersFor(i);if(rev!==this.rev)return false;
    if(!first.some(Boolean))throw Error('Empty scene. Add a clip with a nonzero chance in Sound.');
-   this.start=this.ctx.currentTime+.09;this.last=-1;
-   this.group=this.makeGroup(i,first,this.start);
-   this.playing=true;this.busy=false;this.plan();this.onState();
-   this.timer=setInterval(()=>this.tick(),36);
+   this.first=first;return true;
+ }
+ startAt(at,live=true){
+  if(!this.busy||!this.first||this.playing)throw Error('The incoming set is not ready.');
+  this.start=at;this.last=-1;
+  this.group=this.makeGroup(this.idx,this.first,at);
+  this.first=null;this.playing=true;this.busy=false;
+  if(live){this.plan();this.timer=setInterval(()=>this.tick(),36);}
+  this.onState();
+ }
+ async play(pack,i=0){
+  if(this.busy||this.playing)return;
+  const rev=++this.rev;
+  this.busy=true;this.idx=i;this.pack=pack;this.onState();
+  try{
+   await this.unlock();if(rev!==this.rev)return;
+   if(await this.prepare(pack,i,this.knobs,rev)&&rev===this.rev)this.startAt(this.ctx.currentTime+.09);
   }catch(e){if(rev===this.rev){this.stop();this.onError(e);}}
+ }
+ crossfade(next,bars=2,live=true){
+  if(!this.playing||this.departing||next.ctx!==this.ctx||![1,2,4].includes(bars))
+   throw Error('Choose a ready set and a fade of 1, 2 or 4 bars.');
+  const bar=this.bar,now=this.ctx.currentTime;
+  const start=this.start+Math.max(1,Math.ceil((now+.18-this.start)/bar))*bar;
+  const end=start+bars*bar;
+  // The outgoing deck stays untouched until the new sources have started
+  // successfully. The audio device plays out the complete fade, even if the
+  // operator tab is backgrounded and animation frames are suspended.
+  next.startAt(start,live);
+  envelope(next.master.gain,start,end,lift);
+  for(const node of next.stems)if(node)envelope(node.gain,start,end,rhythm);
+  envelope(this.master.gain,start,end,t=>lift(1-t));
+  for(const node of this.stems)if(node)envelope(node.gain,start,end,t=>rhythm(1-t));
+  this.departing=true;this.manual=null;
+  // Honour any scene already committed to the audio device, but do not
+  // schedule a third group while leaving this set.
+  if(!this.queued)this.next=null;
+  return {start,end};
+ }
+ restore(){
+  if(!this.departing)return;
+  this.departing=false;
+  const now=this.ctx.currentTime;
+  for(const node of [this.master,...this.stems])if(node){
+   const level=node.gain,at=level.value;
+   level.cancelScheduledValues(now);level.setValueAtTime(at,now);
+   level.linearRampToValueAtTime(1,now+.12);
+  }
+  if(this.playing&&!this.queued)this.plan();
  }
  stop(){
   this.rev++;clearInterval(this.timer);
-  const m=this.mixer,master=this.master;
+  const m=this.mixer,master=this.master,stems=this.stems||[];
   if(this.ctx){
    const now=this.ctx.currentTime;
    this.fade(this.group,now,true);this.fade(this.queued?.group,now,true);
-   if(master){master.gain.setTargetAtTime(0,now,.024);setTimeout(()=>{m?.dispose();master.disconnect();},165);}
+   if(master){
+    const level=master.gain,v=level.value;
+    level.cancelScheduledValues(now);level.setValueAtTime(v,now);level.setTargetAtTime(0,now,.024);
+    setTimeout(()=>{m?.dispose();master.disconnect();for(const node of stems)node?.disconnect();},165);
+   }
   }
   this.group=this.master=this.next=this.queued=this.manual=this.mixer=null;
+  this.first=this.stems=null;this.departing=false;
   this.playing=this.busy=false;this.last=-1;this.buffers.clear();this.onState();
  }
  choose(){
@@ -175,7 +254,7 @@ class Transport {
   return eligible.find(i=>i>this.idx)??eligible[0];
  }
  plan(i=this.choose(),manual=false){
-  if(!this.playing)return;
+  if(!this.playing||this.departing)return;
   if(this.queued){
    const now=this.ctx.currentTime;
    if(this.queued.at-now<=.165){if(manual)this.manual=i;return;}

@@ -1,5 +1,9 @@
 # Patternflow Ensemble · performance kit
 
+## Switching live
+
+In Perform, keep **Internal** selected and press **Play**. Click a cover or press **1** for Christmas Eve, **2** for Saturn Eclipse or **3** for Neon Shift. Numbers work in the audience window too. Once the next set is ready, sound and visuals blend on the next bar line. Pick a 1, 2 or 4 bar fade. Leave the audience window open. Use X to stop.
+
 ## Project editor
 
 [Play Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [26-second preview](Saturn-Transit.mp4) · [Download the project](app/public/examples/Saturn%20Eclipse.pfensemble) · [Screen GLSL](app/public/art/Saturn-Eclipse.glsl)

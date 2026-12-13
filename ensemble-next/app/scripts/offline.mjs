@@ -27,8 +27,13 @@ const version=async dir=>{
  for(const name of names)await fs.rename(out+dir+'/'+name,out+dir+'/'+id+'/'+name)
  return './'+dir+'/'+id+'/'
 }
+// Package the archive reader as a self-contained worker. A blob works on
+// both HTTPS and file://, where separate worker URLs can be inaccessible.
+const reader=await build({entryPoints:['src/set-reader.ts'],bundle:true,format:'iife',minify:true,write:false,target:'es2022'})
+await save('runtime/set-reader.js','window.__SET_READER='+JSON.stringify(reader.outputFiles[0].text)+';')
 const runtime=await version('runtime')
-const html=String(await read('index.html')).replace('id="rig"','id="rig" data-console="'+consolePath+'"').replaceAll('./runtime/',runtime)
+const html=String(await read('index.html')).replace('id="rig"','id="rig" data-console="'+consolePath+'"')
+ .replace('<head>','<head><script src="./runtime/set-reader.js"></script>').replaceAll('./runtime/',runtime)
 if(!html.includes(consolePath))throw Error('Missing versioned device console')
 const scripts=[...html.matchAll(/<script type="module" crossorigin src="\.\/(assets\/[^"]+)"><\/script>/g)]
 if(scripts.length!==1)throw Error('Unexpected Vite entry')

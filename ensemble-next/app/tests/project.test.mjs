@@ -103,6 +103,26 @@ test('Project and knob changes stay local until bound, disconnect drops the targ
  c.report(report(false));c.report(report());c.move(0,.8)
  assert.equal(sent.length,0);assert.equal(c.selected,'')
 })
+test('A live deck change preserves the hardware input, CCs and existing write permission without sending resets',()=>{
+ for(const returnPath of [false,true]){
+  const {c,sent}=rig()
+  c.bind('a',returnPath)
+  c.midi(5,44,127);c.tick(10)
+  const next=blank()
+  next.bindings[0].source='cc:5:44'
+  const player={setKnobs:k=>assert.equal(k[0],.35)}
+  const incoming=new Control(player,()=>assert.fail('standby must never send'),()=>{})
+  incoming.reset(next);incoming.k=c.k.slice();incoming.cc=c.cc;incoming.tick(50)
+  incoming.beat(0,0,0)
+  c.adopt(incoming);c.tick(65)
+  assert.equal(c.project,next);assert.equal(c.player,player)
+  assert.equal(c.panel.uid,'a');assert.equal(c.selected,returnPath?'a':'')
+  assert.equal(c.visual[0],1);assert.equal(c.audio[0],.35)
+  assert.equal(sent.length,0)
+  c.move(1,.88)
+  assert.equal(sent.length,returnPath?1:0)
+ }
+})
 test('Learn changes a routing once, reverses, and handles live pedals independently',()=>{
  const {c,p}=rig()
  c.learn=source=>{p.bindings[0]={...p.bindings[0],source,smooth:0,min:1,max:0};c.learn=null}

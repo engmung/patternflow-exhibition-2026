@@ -1,11 +1,14 @@
 import './theme.css'
-import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,unbase,safeAsset} from './archive'
+import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,safeAsset} from './archive'
 import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from './project'
 import {Control} from './control'
 import {ScreenLink} from './display'
 import {nextStep,liveStatus} from './show'
 import {performances,performanceControls} from './performances'
-import {createVisual,mountVisual,validateVisual,presets} from './visual'
+import {mountVisual,validateVisual,presets} from './visual'
+import {Dissolve} from './dissolve'
+import {mountSwitcher} from './switcher'
+import {bundledSet} from './set-bank'
 import {mountAI} from './ai'
 import {mountSound} from './sound'
 import * as local from './storage'
@@ -60,21 +63,33 @@ let cleanup:any,update:any,screen:any,win:Window
 let playingScene=0,locked=false
 let port:MessagePort,ready=false
 const send=(data:any)=>port?.postMessage(data)
-const player=new W.PFTransport({
- onBeat:(index,beat,offset)=>ctrl.beat(index,beat,offset),
- onState:()=>{if(player.busy||player.playing)playingScene=player.idx;transport()},
- onError:e=>notify(msg(e))
-})
+function deck(){
+ const d=new W.PFTransport({
+  onBeat:(index,beat,offset)=>{
+   if(player===d)ctrl.beat(index,beat,offset)
+   else if(handoff?.player===d)handoff.controls?.beat(index,beat,offset)
+  },
+  onState:()=>{if(player===d){if(d.busy||d.playing)playingScene=d.idx;transport()}},
+  onError:e=>notify(msg(e))
+ })
+ return d
+}
+let player=deck()
 const ctrl=new Control(player,send,notify);ctrl.reset(p)
 const output=new ScreenLink(send)
+let preview:Dissolve|null=null,fadeBars=2
+type Handoff={index:number,player:any,controls?:Control,window?:{start:number,end:number},timer?:number}
+let handoff:Handoff|null=null
 function resetEdits(){ctrl.reset(p,true)}
 const isLive=()=>player.playing||player.busy||ctrl.external
 function stop(){
+ cancelSet(false)
  endSetup()
  if(ctrl.external)notify('External sync stopped. Stop the DAW separately.')
  ctrl.external=false;ctrl.resetTime();player.stop();transport()
 }
 function play(i=playingScene){
+ if(handoff)return
  if(untitled){notify('Open a project or choose a performance on Home.');return}
  if(ctrl.external){notify('Live MIDI is active. Switch to Internal in Perform.');return}
  if(player.busy)return
@@ -122,14 +137,14 @@ function historyStep(back:boolean){
  rev++;statusText='Save •';dirty=true;lastEdit=-Infinity;clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>persist(),1000)
  go(current);refreshScreen()
 }
-async function replaceProject(raw:any,key='',text='Save',target='perform'){
+async function replaceProject(raw:any,key='',text='Save',target='perform',fromSet=false){
  const candidate=cleanProject(raw)
  if(dirty){await persist();if(dirty)throw Error('Export your current work first. Local storage could not save it.')}
  stop();resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
  p=candidate;ctrl.reset(p);playingScene=0;dirty=false;untitled=false;localId=key;rev++;lastEdit=-Infinity;statusText=text
  refreshScreen()
  graphStaged=false
- go(target)
+ go(target,false,fromSet)
 }
 function apply(partial:any){
  const next={...p,...partial}
@@ -159,8 +174,15 @@ function transport(){
 }
 $('play').onclick=()=>play();$('stop').onclick=stop
 $('save').onclick=()=>persist(true)
-$('level').oninput=()=>{p.sound.mix.master=+$('level').value;player.apply();changed()}
-$('mono').onclick=()=>{p.sound.mix.mono=!p.sound.mix.mono;player.apply();changed()}
+function outputLevel(){
+ player.apply()
+ if(!handoff)return changed()
+ const q=handoff.controls?.project
+ if(q){matchOutput(q);handoff.player.apply()}
+ transport()
+}
+$('level').oninput=()=>{p.sound.mix.master=+$('level').value;outputLevel()}
+$('mono').onclick=()=>{p.sound.mix.mono=!p.sound.mix.mono;outputLevel()}
 let graphStaged=false,capturePending=false
 rig.onload=()=>{
  const pair=new MessageChannel();port=pair.port1;ready=true
@@ -244,11 +266,18 @@ $('route').onclick=inputDialog
 async function openBytes(bytes:Uint8Array){
  const raw=await decode(unpack(bytes));await replaceProject(raw)
 }
-const example=(name:string)=>busy('Opening '+name+'…',async()=>{
- const root=document.body.dataset.examples||'./examples/'
- const bytes=W.__KITS?.[name]?unbase(W.__KITS[name]):await loadURL(new URL(root+name+'.pfensemble',location.href))
- await openBytes(bytes)
-})
+function example(name:string,fromSet=false){
+ if(player.playing&&!ctrl.external){
+  if(current!=='perform')go('perform')
+  return switchSet(performances.findIndex(item=>item.name===name))
+ }
+ return busy('Opening '+name+'…',async()=>{
+  const next=await bundledSet(name,loadURL)
+  if(fromSet)matchOutput(next)
+  await replaceProject(next,'','Save','perform',fromSet)
+  setAddress(name)
+ })
+}
 async function loadURL(url:URL){
  const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(90000)})
  assert(r.ok&&+r.headers.get('Content-Length')<=MAX,'Could not read this project. Download the file and use Open.')
@@ -494,7 +523,10 @@ function stopScreen(){
 function refreshScreen(){
  if(!win||win.closed)return
  screen?.destroy();screen=null
- try{screen=createVisual(win.document.body,p.visual)}catch(e){stopScreen();notify(msg(e))}
+ try{
+  screen=new Dissolve(win.document.body,p.visual)
+  if(handoff?.window)preparePicture(screen,handoff.controls,true)
+ }catch(e){stopScreen();notify(msg(e))}
 }
 function openScreen(){
  if(win&&!win.closed){win.focus();return !!screen}
@@ -508,6 +540,8 @@ function openScreen(){
  d.body.append(badge)
  win.addEventListener('keydown',e=>{
   if(e.repeat)return
+  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&setKey(e.key))return
+  if(handoff&&['v','t'].includes(e.key.toLowerCase()))return
   switch(e.key.toLowerCase()){
    case 'f':if(d.fullscreenElement)d.exitFullscreen();else d.documentElement.requestFullscreen();break
    case 'v':if(p.voyage.length)ctrl.cue();break
@@ -521,14 +555,18 @@ function openScreen(){
  const render=()=>{
   if(!win||win.closed||thisWindow!==win)return
   const now=performance.now()
-  if(document.hidden)ctrl.tick(now)
+  if(document.hidden){
+   ctrl.tick(now)
+   if(handoff?.controls)followKnobs(handoff.controls,now)
+   finishSet()
+  }
   try{
    const state=output.display
    const opacity=String(state?.asleep?0:(state?.bright??255)/255)
    if(d.body.style.opacity!==opacity)d.body.style.opacity=opacity
    const mark=state?.mark?'#'+state.id:''
    if(badge.textContent!==mark){badge.textContent=mark;badge.style.display=mark?'grid':'none'}
-   screen.frame(now,output.knobs(ctrl.visual),ctrl.pulses(now))
+   drawSet(screen,now,true)
    output.rendered(now)
   }catch(e){stopScreen();notify(msg(e));return}
   win.requestAnimationFrame(render)
@@ -556,7 +594,7 @@ function launchScreen(uid?:string){
  }
  if(uid!==undefined)output.join(uid,state,performance.now())
  deviceInfo()
- notify('Screen open · F full screen · V journey · T scene link · X stop')
+ notify('Screen open · F full screen · 1 / 2 / 3 sets · V journey · X stop')
 }
 function screenAction(uid?:string,fromPerform=false){
  const state=ctrl.state,{available,saved}=output.view(state)
@@ -683,7 +721,109 @@ function advanceSetup(){
  showStatus()
 }
 function toggleLink(){p.sceneLink=!p.sceneLink;ctrl.take();changed(false,true)}
-function perform(){
+function setAddress(name:string){
+ const entry=performances.find(item=>item.name===name)
+ if(entry)try{history.replaceState(null,'',entry.hash)}catch{}
+}
+function activeSet(){
+ return performances.findIndex(item=>item.name===p.name&&item.bpm===p.sound.bpm)
+}
+function matchOutput(next:any){
+ const {mono,master}=p.sound.mix
+ Object.assign(next.sound.mix,{mono,master})
+}
+function setKey(key:string){
+ if(current!=='perform'||!(/^[123]$/.test(key)))return false
+ attempt(()=>switchSet(Number(key)-1))
+ return true
+}
+function fadePosition(){
+ const w=handoff?.window
+ return w?Math.max(0,Math.min(1,(player.ctx.currentTime-w.start)/(w.end-w.start))):0
+}
+function lockChanges(value:boolean){
+ // Keep the fader, emergency stop and four live controls available on both decks.
+ for(const sel of ['#top','#mode','#songs','#remix','#cues','#performBottom','#startShow']){
+  const section=document.querySelector<HTMLElement>(sel)
+  if(section)section.inert=value
+ }
+}
+function cancelSet(restore=true){
+ const cue=handoff
+ if(!cue)return
+ handoff=null;clearInterval(cue.timer)
+ if(restore)player.restore()
+ cue.player.stop();preview?.cancel();screen?.cancel();lockChanges(false)
+}
+function preparePicture(view:Dissolve,c:Control,isScreen=false){
+ view.prepare(c.project.visual,performance.now(),isScreen?output.knobs(c.visual):c.visual,c.pulses())
+}
+function drawSet(view:Dissolve,now:number,isScreen=false){
+ const c=handoff?.controls
+ const k=isScreen?output.knobs(ctrl.visual):ctrl.visual
+ try{
+  view.frame(now,k,ctrl.pulses(now),fadePosition(),c&&(isScreen?output.knobs(c.visual):c.visual),c?.pulses(now))
+ }catch(e){
+  if(!handoff)throw e
+  cancelSet();notify('Switch cancelled. '+msg(e))
+  view.frame(now,k,ctrl.pulses(now))
+ }
+}
+function followKnobs(c:Control,now:number){
+ c.k=ctrl.k.slice();c.cc=ctrl.cc;c.tick(now)
+}
+function finishSet(){
+ const cue=handoff
+ if(!cue?.window||player.ctx.currentTime<cue.window.end)return
+ const previous=player
+ clearInterval(cue.timer);handoff=null
+ player=cue.player;followKnobs(cue.controls,performance.now())
+ p=cue.controls.project;ctrl.adopt(cue.controls)
+ playingScene=player.idx
+ previous.stop()
+ preview?.commit();screen?.commit()
+ resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(p)
+ dirty=false;untitled=false;localId='';rev++;lastEdit=-Infinity;statusText='Save';graphStaged=false
+ lockChanges(false);setAddress(p.name)
+ // Reuse the warmed operator canvas and the audience window's WebGL context.
+ const surface=preview;preview=null
+ go('perform',false,true,surface)
+}
+async function switchSet(index:number){
+ const target=performances[index]
+ if(!target||handoff||job||settingUp||index===activeSet())return
+ if(ctrl.external)return notify('Choose Internal to switch sets. External audio stays in your DAW.')
+ if(player.busy)return notify('Wait for playback to start.')
+ if(!player.playing)return example(target.name,true)
+ if(current!=='perform')return
+ const cue:Handoff={index,player:deck()}
+ handoff=cue;lockChanges(true)
+ try{
+  if(dirty){await persist();if(dirty)throw Error('Export the current project before switching.')}
+  if(cue!==handoff)return
+  const next=await bundledSet(target.name,loadURL)
+  if(cue!==handoff)return
+  matchOutput(next)
+  const c=cue.controls=new Control(cue.player,()=>{},notify)
+  c.reset(next);followKnobs(c,performance.now())
+  cue.player.ctx=player.ctx
+  await cue.player.prime(next.sound,0,c.audio)
+  if(cue!==handoff)return
+  if(dirty)throw Error('The project changed. Try the switch again.')
+  if(!preview&&!screen)throw Error('Open a working preview or screen first.')
+  if(preview)preparePicture(preview,c)
+  if(screen)preparePicture(screen,c,true)
+  const windowTimes=player.crossfade(cue.player,fadeBars)
+  cue.window=windowTimes;ctrl.take()
+  // A hidden operator window can lose animation frames. The audio device
+  // owns the schedule, so the next visible frame can immediately catch up.
+  cue.timer=window.setInterval(finishSet,45)
+ }catch(e){
+  if(cue!==handoff)return
+  cancelSet();notify('Current set kept playing. '+msg(e))
+ }
+}
+function perform(retained?:Dissolve){
  page.innerHTML=`<div class="concert">
  <section class="stagecol">
  <div class="row stagehead"><h2 id="concertTitle"></h2><div class="spacer"></div><button id="lock">Lock</button><button id="external">Screen ↗</button></div>
@@ -692,11 +832,18 @@ function perform(){
  </section>
  <aside class="card setlist">
  <div class="row"><h2 id="songTitle"></h2><div class="spacer"></div><button id="remix">Remix</button></div>
+ <div id="sets"></div>
  <div class="launch"><button class="mint" id="startShow" aria-describedby="showHint">▶  Start show</button><p id="showHint" aria-live="polite"></p></div>
  <div class="row" id="mode"></div><div class="row"><h3>Scenes</h3><span id="transportBeat" class="mono"></span></div>
  <div id="songs"></div><div id="performBottom"></div>
  </aside></div>`
  $('concertTitle').textContent=p.visual.name;$('songTitle').textContent=p.name
+ $('lock').textContent=locked?'Unlock':'Lock'
+ const renderSets=mountSwitcher($('sets'),i=>attempt(()=>switchSet(i)),bars=>fadeBars=bars,()=>cancelSet())
+ const drawSwitcher=()=>renderSets({active:activeSet(),next:handoff?.index??-1,bars:fadeBars,
+  phase:!handoff?'idle':!handoff.window?'loading':player.ctx.currentTime<handoff.window.start?'queued':'fading',
+  progress:fadePosition(),external:ctrl.external,playing:player.playing})
+ drawSwitcher()
  $('songTitle').title=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
  $('startShow').onclick=()=>attempt(()=>startShow())
  $('remix').onclick=()=>details(true)
@@ -738,12 +885,15 @@ function perform(){
   card.append(heading,wheel,knob)
   $('dials').append(card);return {knob,wheel,v}
  })
- let view
- try{view=createVisual($('preview'),p.visual)}catch(e){$('preview').append(note('Preview unavailable · '+msg(e)))}
+ try{
+  preview=retained||new Dissolve($('preview'),p.visual)
+  if(retained)retained.attach($('preview'))
+ }catch(e){$('preview').append(note('Preview unavailable · '+msg(e)))}
  let last=0
  update=(now:number)=>{
-  if(view)try{view.frame(now,ctrl.visual,ctrl.pulses(now))}catch(e){notify(msg(e));view.destroy();view=null}
+  if(preview)try{drawSet(preview,now)}catch(e){notify(msg(e));preview.destroy();preview=null}
   if(now-last<38)return;last=now
+  drawSwitcher()
   const active=ctrl.external?ctrl.extIdx:playingScene
   $('transportBeat').textContent=ctrl.external?(now-ctrl.extAt<1500?'Sync':'Waiting'):player.playing?'Bar '+player.position.bar+' · '+(player.position.beat+1):'Ready'
   ext.value=ctrl.external?'live':'internal'
@@ -751,7 +901,7 @@ function perform(){
   rows.forEach((b,i)=>{b.classList.toggle('active',i===active);b.classList.toggle('queued',player.next?.i===i);b.style.setProperty('--progress',((player.playing&&i===active?player.position.progress:0)*100)+'%')})
   dials.forEach(({knob,wheel,v},i)=>{knob.value=ctrl.k[i]*1000;v.textContent=Math.round(ctrl.k[i]*100)+'%';wheel.style.setProperty('--angle',(ctrl.k[i]*270)+'deg')})
  }
- return ()=>view?.destroy()
+ return ()=>{preview?.destroy();preview=null}
 }
 
 const tabs:any={
@@ -763,8 +913,9 @@ const tabs:any={
 const rigPages=new Set(['panels','stage','nodes','midi','patterns','shows','setup'])
 function group(name:string){return Object.keys(tabs).find(k=>tabs[k].some(([v])=>v===name))||name}
 function pageAPI(){return {project:p,pack:p.sound,player,changed,apply,stop,play,playing:isLive,notify,learn,knobs:()=>ctrl.k.slice(),visualKnobs:()=>ctrl.visual.slice(),pulses:()=>ctrl.pulses()}}
-function go(name:string,fromRig=false){
- if(locked)return notify('Unlock Perform to switch workspaces.')
+function go(name:string,fromRig=false,fromSet=false,retained?:Dissolve){
+ if(handoff)return notify('Finish the set change first.')
+ if(locked&&!fromSet)return notify('Unlock Perform to switch workspaces.')
  if(!name)return
  if(untitled&&['visual','sound','assets','perform','links','ai'].includes(name)){untitled=false;statusText='Save'}
  cleanup?.();cleanup=null;update=null;page.replaceChildren();page.scrollTop=0
@@ -797,7 +948,7 @@ function go(name:string,fromRig=false){
   try{
    switch(name){
     case 'home':home();break
-    case 'perform':cleanup=perform();break
+    case 'perform':cleanup=perform(retained);break
     case 'links':mappings();break
     case 'sound':cleanup=mountSound(page,pageAPI());break
     case 'visual':cleanup=mountVisual(page,pageAPI());break
@@ -824,6 +975,7 @@ function preferences(){
  const info=note('Checking local storage…');wrap.append(info)
  local.space().then(s=>info.textContent=s||'Export a file to back up your work.').catch(()=>info.textContent='Local storage is not available.')
  wrap.append(el('h2','','Keyboard'),note('Ctrl+O  Open   ·   Ctrl+S  Save   ·   Ctrl+Shift+S  Export   ·   Ctrl+Z  Undo   ·   Ctrl+Y  Redo'),note('X  Stop  ·   V  Cue journey (when available)   ·   T  Scene link   ·   F  Full screen in the audience window'))
+ wrap.append(note('In Perform or its Screen window, press 1 for Christmas Eve, 2 for Saturn Eclipse or 3 for Neon Shift. With Internal playing, the sound and picture fade together on a bar line.'))
  wrap.append(el('h2','','On this computer'),note('Connect USB or Wi-Fi in Panels. Perform follows a single physical panel automatically. With several panels, select an input in the footer. Choose Local only to ignore hardware knobs.'))
  const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
  wrap.append(hint);page.append(wrap)
@@ -837,6 +989,12 @@ window.addEventListener('keydown',e=>{
  if(dialog.open||e.isComposing||e.repeat)return
  const editing=(e.target as Element).closest?.('textarea,input:not([type=range]),select,[contenteditable=true]')
  const key=e.key.toLowerCase()
+ if(!editing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&setKey(key)){e.preventDefault();return}
+ if(handoff){
+  if(key==='x'&&!editing&&!e.ctrlKey&&!e.metaKey)stop()
+  if(key==='escape'&&!handoff.window)cancelSet()
+  return
+ }
  if(e.ctrlKey||e.metaKey){
   if(key==='s'){e.preventDefault();if(!untitled)e.shiftKey?exportProject():persist(true)}
   if(locked)return
@@ -854,14 +1012,19 @@ window.addEventListener('pagehide',()=>{stop();output.stop();screen?.destroy();i
 let lastMeter=-100,lastWatch=''
 function tick(now:number){
  requestAnimationFrame(tick)
- if(!document.hidden||!win||win.closed)ctrl.tick(now)
+ if(!document.hidden||!win||win.closed){
+  ctrl.tick(now)
+  if(handoff?.controls)followKnobs(handoff.controls,now)
+ }
+ finishSet()
  if(!document.hidden)update?.(now)
  if(now-lastMeter<130)return
  lastMeter=now
  const watch=!!(ctrl.external||ctrl.learn||p.bindings.some(b=>b.source.startsWith('cc:')))
  if(ready&&String(watch)!==lastWatch){send({type:'watch',on:watch});lastWatch=String(watch)}
  $('signal').textContent=ctrl.monitor
- $('meter').value=player.mixer?.meters().peak||0
+ const level=player.mixer?.meters().peak||0
+ $('meter').value=handoff?.window?Math.min(1,level*player.master.gain.value+handoff.player.mixer.meters().peak*handoff.player.master.gain.value):level
  if(player.playing)$('clock').textContent=p.sound.bpm+' BPM   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
@@ -871,7 +1034,8 @@ function openLink(){
  }
  const name=performances.find(item=>item.hash===location.hash)?.name
  if(name){
-  if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))
+  if(player.playing)modal('Switch to '+name+'?',note('The next set will fade in over '+fadeBars+' bars.'),button('Switch set',()=>{close();example(name)},'mint'))
+  else if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))
   else example(name)
   return
  }

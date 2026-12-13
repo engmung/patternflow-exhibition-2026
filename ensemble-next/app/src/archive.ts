@@ -8,8 +8,14 @@ export function assert(ok:any,msg:string):asserts ok {if(!ok) throw new Error(ms
 const safe=/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_ -]+\.[a-zA-Z0-9]+$/
 export const safeAsset=(name:string)=>/^[a-zA-Z0-9_-]{1,96}\.(pfm|json|pfs)$/.test(name)
 const audio=/^data:audio\/(ogg|mpeg|wav|flac|webm|mp4|aac|m4a|x-wav|wave|x-flac|x-m4a|mp3);base64,$/
-export function unbase(s:string){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+export function unbase(s:string){
+ if((Uint8Array as any).fromBase64)return (Uint8Array as any).fromBase64(s)
+ const text=atob(s),out=new Uint8Array(text.length)
+ for(let i=0;i<text.length;i++)out[i]=text.charCodeAt(i)
+ return out
+}
 export function base64(arr:Bytes){
+ if((arr as any).toBase64)return (arr as any).toBase64()
  let out=''
  for(let i=0;i<arr.length;i+=24576)out+=btoa(String.fromCharCode(...arr.subarray(i,i+24576)))
  return out

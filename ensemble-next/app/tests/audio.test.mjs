@@ -355,3 +355,176 @@ test('8 simulated hours · Christmas Eve scene clock, cache limits and complete 
     ' sources max, '+freed+'/'+created+' released, max visual tick lag '+worstMs.toFixed(2)+' ms')
 })
 
+// Two independent players share the audio device clock and the mock timer
+// queue. Each pack has one rhythmic channel and one sustained channel.
+function decks(){
+  const rig=setup(),{p,w,V,L,errors}=rig
+  const q=new w.PFTransport({onError:e=>errors.push(e.message)})
+  p.ctx=q.ctx=new Context()
+  const base=fixture(V)
+  const packs=[
+    ['carol',120,{role:'kit'}],['orbit',80,{macro:3}],['neon',108,{id:'neon-0'}]
+  ].map(([profile,bpm,beat])=>L.clean({...base,bpm,follow:'hold',mix:{profile},
+    tracks:[{...base.tracks[0],...beat},base.tracks[1]]}))
+  return {...rig,q,packs}
+}
+
+test('crossfade pre-schedules both envelopes on the outgoing clock without stretching the incoming set',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  await p.play(packs[0])
+  const knobs=[.1,.2,.3,.4]
+  assert(await q.prime(packs[1],2,knobs))
+  knobs.fill(0)
+  near(q.knobs[2],.3)
+  assert(q.busy&&!q.playing&&!q.group)
+  assert.equal(jobs.size,1)
+  // A click too close to the first bar line must wait one more bar.
+  await tick(p.start+p.bar-.05)
+  const {start,end}=p.crossfade(q)
+  near(start,p.start+4);near(end,start+4)
+  assert.equal(jobs.size,2);assert.equal(q.idx,2)
+  near(q.start,start);near(q.bar,3)
+  for(const {s} of q.group.nodes){
+    near(s.startTime,start);near(s.playbackRate.value,2/3)
+  }
+  assert(!q.stems[1]&&!p.stems[1])
+  const outgoing=p.master.gain.events,incoming=q.master.gain.events
+  const oldBeat=p.stems[0].gain.events,newBeat=q.stems[0].gain.events
+  for(const events of [outgoing,incoming,oldBeat,newBeat]){
+    assert.equal(events.length,outgoing.length)
+    near(events[0][1],start);near(events.at(-1)[1],end)
+  }
+  near(outgoing[0][0],1);near(incoming[0][0],0)
+  near(outgoing.at(-1)[0],0);near(incoming.at(-1)[0],1)
+  near(oldBeat[0][0],1);near(newBeat.at(-1)[0],1)
+  let crossover=false
+  for(const [i,[gain,t]] of outgoing.entries()){
+    const other=incoming[i][0]
+    for(const events of [incoming,oldBeat,newBeat])near(events[i][1],t)
+    assert(gain+other>=.999 && gain+other<=1.28,'unexpected gain dip or overshoot')
+    if(i){
+      assert(t>outgoing[i-1][1])
+      assert(gain<=outgoing[i-1][0]&&other>=incoming[i-1][0])
+    }
+    if(Math.abs(gain-other)<.02){
+      crossover=true
+      assert(gain>.6&&oldBeat[i][0]<.25&&newBeat[i][0]<.25,'competing beats')
+    }
+  }
+  assert(crossover)
+  // No JS timer ran during the fade. The arriving scene retains its own phase.
+  await tick(end+.01)
+  near(q.position.progress,1.01/3)
+  p.stop();assert.equal(jobs.size,1)
+  q.stop();assert.equal(jobs.size,0);assert.deepEqual(errors,[])
+})
+
+test('cancelling a pending prime cannot clobber a newer prime or interrupt playback',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  await p.play(packs[0])
+  const group=p.group
+  let release
+  const gate=new Promise(resolve=>{release=resolve})
+  q.decode=async()=>{await gate;return {duration:2}}
+  const pending=q.prime(packs[1])
+  const oldMixer=q.mixer,oldMaster=q.master
+  await assert.rejects(q.prime(packs[2]),/free player/)
+  q.stop()
+  assert(oldMaster.gone&&oldMixer.dead&&!q.busy&&!q.buffers.size)
+  delete q.decode
+  assert(await q.prime(packs[2]))
+  const first=q.first
+  release();assert.equal(await pending,false)
+  assert.equal(q.first,first);assert.equal(q.pack,packs[2])
+  await tick(3)
+  assert.equal(p.group,group);assert(!p.departing&&p.playing)
+  assert.equal(jobs.size,1);assert.deepEqual(errors,[])
+  q.stop();p.stop();assert.equal(jobs.size,0)
+})
+
+test('bad audio, wrong device, unsupported duration and failed start leave the live set intact',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  await p.play(packs[0]);await tick(.5)
+  const group=p.group
+  packs[1].scenes[0].clips[0].src='data:audio/wav;base64,AA=='
+  await assert.rejects(q.prime(packs[1]),/decode audio/)
+  assert(!q.busy&&!q.playing&&!q.mixer&&!q.buffers.size)
+  assert.throws(()=>p.crossfade(q),/not ready/)
+  q.ctx=new Context()
+  assert(await q.prime(packs[2]))
+  assert.throws(()=>p.crossfade(q),/ready set/)
+  q.stop();q.ctx=p.ctx
+  assert(await q.prime(packs[2]))
+  assert.throws(()=>p.crossfade(q,3),/1, 2 or 4/)
+  const started=[]
+  q.ctx.createBufferSource=()=>{
+    const source=new AudioNode(q.ctx)
+    if(started.length)source.start=()=>{throw Error('device rejected source')}
+    started.push(source)
+    return source
+  }
+  assert.throws(()=>p.crossfade(q),/device rejected/)
+  assert(Number.isFinite(started[0].stopTime))
+  q.stop();delete p.ctx.createBufferSource
+  await tick(5)
+  assert.equal(jobs.size,1);assert.equal(p.group,group)
+  assert(p.playing&&!p.departing)
+  for(const node of [p.master,p.stems[0]])near(node.gain.value,1)
+  assert(group.nodes.every(({s})=>s.stopTime===undefined))
+  assert.deepEqual(errors,[]);p.stop();assert.equal(jobs.size,0)
+})
+
+test('a committed scene lands during a set change, drops pending manual requests and resumes on restore',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  packs[0].follow='cycle'
+  await p.play(packs[0]);await q.prime(packs[1])
+  await tick(p.start+p.bar-.1)
+  const committed=p.queued
+  p.select(2);assert.equal(p.manual,2)
+  const {start,end}=p.crossfade(q,1)
+  assert.equal(p.manual,null);assert.equal(p.queued,committed)
+  assert.throws(()=>p.crossfade(q),/ready set/)
+  await tick(committed.at+.01)
+  assert.equal(p.idx,1);assert.equal(p.group,committed.group)
+  p.select(0);await tick(start-.4)
+  assert(!p.queued&&!p.next&&!p.manual)
+  await tick((start+end)/2)
+  q.stop();p.restore()
+  assert(!p.departing&&p.playing)
+  for(const node of [p.master,p.stems[0]]){
+    const [gain,at]=node.gain.events.at(-1)
+    near(gain,1);assert(at>p.ctx.currentTime&&at<end)
+  }
+  assert.equal(jobs.size,1);assert.equal(p.next.i,2)
+  await tick(end-.5);await tick(end+.01)
+  assert.equal(p.idx,2);assert.deepEqual(errors,[])
+  p.stop();assert.equal(jobs.size,0)
+})
+
+test('repeated set changes reuse both decks with no retained clocks or output nodes',async()=>{
+  const {p,q,packs,tick,jobs,errors}=decks()
+  let current=p,next=q
+  await current.play(packs[0])
+  for(let i=0;i<12;i++){
+    const bars=[1,2,4][i%3]
+    await tick(current.ctx.currentTime+.37)
+    assert(await next.prime(packs[(i+1)%3]))
+    const {master,stems,mixer,group}=current
+    const {start,end}=current.crossfade(next,bars)
+    assert(start>p.ctx.currentTime)
+    const elapsedBars=(start-current.start)/current.bar
+    near(elapsedBars,Math.round(elapsedBars))
+    near(end-start,bars*current.bar)
+    assert.equal(jobs.size,2)
+    await tick(start+.01);await tick(end+.02)
+    current.stop()
+    assert.equal(jobs.size,1);assert.equal(current.buffers.size,0)
+    assert(master.gone&&stems[0].gone&&!mixer.nodes.length)
+    assert(group.nodes.every(({s})=>Number.isFinite(s.stopTime)))
+    assert(next.playing&&!next.departing)
+    near(next.master.gain.value,1);near(next.stems[0].gain.value,1)
+    ;[current,next]=[next,current]
+  }
+  current.stop();assert.equal(jobs.size,0);assert.deepEqual(errors,[])
+})
+
