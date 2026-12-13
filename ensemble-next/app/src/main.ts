@@ -2,6 +2,7 @@ import './theme.css'
 import {MAX,assert,decode,encode,pack,unpack,resetAssetCache,unbase,safeAsset} from './archive'
 import {blank,cleanProject,cleanBindings,copy,defaultBindings,graphData,id} from './project'
 import {Control} from './control'
+import {ScreenLink} from './display'
 import {createVisual,mountVisual,validateVisual,presets} from './visual'
 import {mountAI} from './ai'
 import {mountSound} from './sound'
@@ -63,6 +64,12 @@ const player=new W.PFTransport({
  onError:e=>notify(msg(e))
 })
 const ctrl=new Control(player,send,notify);ctrl.reset(p)
+const output=new ScreenLink(send)
+function resetEdits(){
+ const source=ctrl.panel?.uid
+ ctrl.reset(p)
+ if(source)ctrl.bind(source)
+}
 const isLive=()=>player.playing||player.busy||ctrl.external
 function stop(){
  if(ctrl.external)notify('External sync stopped. Stop the DAW separately.')
@@ -112,7 +119,7 @@ function changed(restart=false,forceStep=false){
 function historyStep(back:boolean){
  const from=back?past:future,to=back?future:past
  if(!from.length){notify(back?'Nothing to undo.':'Nothing to redo.');return}
- to.push(copy(p));stop();p=from.pop();snapshot=copy(p);ctrl.reset(p);playingScene=0;graphStaged=false
+ to.push(copy(p));stop();p=from.pop();snapshot=copy(p);resetEdits();playingScene=0;graphStaged=false
  rev++;statusText='Save •';dirty=true;lastEdit=-Infinity;clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>persist(),1000)
  go(current);refreshScreen()
 }
@@ -121,7 +128,7 @@ async function replaceProject(raw:any,key='',text='Save',target='perform'){
  if(dirty){await persist();if(dirty)throw Error('Export your current work first. Local storage could not save it.')}
  stop();resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
  p=candidate;ctrl.reset(p);playingScene=0;dirty=false;untitled=false;localId=key;rev++;lastEdit=-Infinity;statusText=text
- if(win&&!win.closed){screen?.destroy();win.close();screen=null}
+ refreshScreen()
  graphStaged=false
  go(target)
 }
@@ -133,7 +140,7 @@ function apply(partial:any){
   next.cover=undefined
  }
  const result=cleanProject(next)
- stop();p=result;ctrl.reset(p);playingScene=0;changed(false,true)
+ stop();p=result;resetEdits();playingScene=0;changed(false,true)
  const before=current
  queueMicrotask(()=>{if(current===before)go(current==='ai'?'perform':current);refreshScreen()});return true
 }
@@ -158,7 +165,8 @@ let graphStaged=false,capturePending=false
 rig.onload=()=>{
  const pair=new MessageChannel();port=pair.port1;ready=true
  port.onmessage=({data:m})=>{
-  if(m.type==='status'){ctrl.report(m);deviceInfo()}
+  if(m.type==='status'){ctrl.report(m);output.report(m,performance.now());deviceInfo()}
+  if(m.type==='request-screen'&&!rig.hidden&&typeof m.uid==='string')screenAction(m.uid)
   if(m.type==='stop')stop()
   if(m.type==='cc')ctrl.midi(m.ch,m.cc,m.v)
   if(m.type==='page'&&!rig.hidden&&rigPages.has(m.page)&&current!==m.page)go(m.page,true)
@@ -183,7 +191,12 @@ rig.onload=()=>{
 }
 function deviceInfo(){
  const s=ctrl.state,live=s.panels.filter(x=>x.on&&!x.screen)
- const title=!s.connected?'Offline':(s.mode==='demo'?'Demo':s.mode==='usb'?'USB':'Wi-Fi')+' · '+live.length+(live.length===1?' panel':' panels')
+ const screens=s.panels.filter(x=>x.on&&x.screen).length
+ const title=!s.connected?'Offline':(s.mode==='demo'?'Demo':s.mode==='usb'?'USB':'Wi-Fi')+' · '+live.length+(live.length===1?' panel':' panels')+(screens?' + '+screens+(screens===1?' screen':' screens'):'')
+ const {label,available,online}=output.view(s),display=$('display')
+ display.textContent=label;display.setAttribute('aria-label',label)
+ display.dataset.live=String(online);display.dataset.reconnect=String(!!available&&!output.requested)
+ if($('external'))$('external').textContent=output.requested?'Screen options':available?label:'Screen ↗'
  $('status').textContent=title;$('status').dataset.live=String(s.connected&&s.mode!=='demo')
  $('route').textContent=ctrl.panel?'Input · #'+ctrl.panel.id:'Local only'
  if($('devtitle')){
@@ -433,16 +446,27 @@ function capture(){
  capturePending=true;send({type:'capture'})
 }
 function stageRig(){if(!p.layout)return;go('panels');send({type:'stage',layout:p.layout,scenes:p.scenes})}
+function stopScreen(){
+ output.stop();screen?.destroy();screen=null
+ const old=win;win=null
+ if(old&&!old.closed)old.close()
+ deviceInfo()
+}
 function refreshScreen(){
  if(!win||win.closed)return
  screen?.destroy();screen=null
- try{screen=createVisual(win.document.body,p.visual)}catch(e){notify(msg(e))}
+ try{screen=createVisual(win.document.body,p.visual)}catch(e){stopScreen();notify(msg(e))}
 }
 function openScreen(){
- if(win&&!win.closed){win.focus();return}
+ if(win&&!win.closed){win.focus();return !!screen}
+ if(win)stopScreen()
  win=window.open('','_blank','popup,width=1280,height=720')
- if(!win){notify('Allow pop-ups for the audience window.');return}
- const d=win.document;d.title='Ensemble · Screen';d.body.style.cssText='margin:0;background:black;color:white;width:100vw;height:100vh;overflow:hidden;cursor:none'
+ if(!win)return null
+ const d=win.document;d.title='Ensemble · Screen';d.documentElement.style.background='black'
+ d.body.style.cssText='margin:0;background:black;color:white;width:100vw;height:100vh;overflow:hidden;cursor:none'
+ const badge=d.createElement('div')
+ badge.style.cssText='position:fixed;inset:0;z-index:5;place-items:center;background:#000b;font:bold 32vh system-ui;display:none'
+ d.body.append(badge)
  win.addEventListener('keydown',e=>{
   if(e.repeat)return
   switch(e.key.toLowerCase()){
@@ -452,16 +476,69 @@ function openScreen(){
    case 'x':stop()
   }
  })
- refreshScreen();const thisWindow=win
+ const thisWindow=win
+ win.addEventListener('pagehide',()=>{if(win===thisWindow)stopScreen()},{once:true})
+ refreshScreen()
  const render=()=>{
   if(!win||win.closed||thisWindow!==win)return
   const now=performance.now()
   if(document.hidden)ctrl.tick(now)
-  try{screen?.frame(now,ctrl.visual,ctrl.pulses(now))}catch(e){notify(msg(e));screen?.destroy();screen=null}
+  try{
+   const state=output.display
+   const opacity=String(state?.asleep?0:(state?.bright??255)/255)
+   if(d.body.style.opacity!==opacity)d.body.style.opacity=opacity
+   const mark=state?.mark?'#'+state.id:''
+   if(badge.textContent!==mark){badge.textContent=mark;badge.style.display=mark?'grid':'none'}
+   screen.frame(now,output.knobs(ctrl.visual),ctrl.pulses(now))
+   output.rendered(now)
+  }catch(e){stopScreen();notify(msg(e));return}
   win.requestAnimationFrame(render)
  }
- render();notify('Screen open · F full screen · V journey · T scene link · X stop')
+ render()
+ return !!screen
 }
+setInterval(()=>{if(win?.closed)stopScreen()},500)
+function launchScreen(uid?:string){
+ const state=ctrl.state
+ if(uid!==undefined && (!state.connected || output.requested ||
+    uid && !output.view(state).saved.some(p=>p.uid===uid))){
+  close();notify('The hub changed. Check Panels and select an available screen.');return
+ }
+ close()
+ const opened=openScreen()
+ if(!opened){
+  if(opened===null)modal('Open audience screen',note('Allow pop-ups for Ensemble, then open the screen from here.'),button('Open screen ↗',()=>launchScreen(uid),'mint'))
+  return
+ }
+ if(uid!==undefined)output.join(uid,state,performance.now())
+ deviceInfo()
+ notify('Screen open · F full screen · V journey · T scene link · X stop')
+}
+function screenAction(uid?:string,fromPerform=false){
+ const state=ctrl.state,{available,saved}=output.view(state)
+ const open=win&&!win.closed
+ if(!output.requested){
+  if(uid || available)return launchScreen(uid||available.uid)
+  if(fromPerform&&!open&&!saved.length&&(state.mode==='demo'||!state.connected))return launchScreen()
+ }
+ const items=[note('Move the audience window to the display and press F for full screen. Closing it keeps its place and connections on the hub.')]
+ if(output.requested){
+  items.push(note('The screen follows the performance by default. Select hub controls to drive just this display from Nodes or the Map.'))
+  items.push(label('Visual controls',select('Visual controls',[['show','Follow performance'],['hub','Use screen knobs from hub']],output.separate?'hub':'show',v=>output.separate=v==='hub')))
+  items.push(button('Disconnect and keep window open',()=>{output.stop();deviceInfo();close()}))
+ }else if(state.connected){
+  items.push(note(state.mode==='demo'?'Demo hub only. Connect USB or Wi-Fi in Panels to join a real rig.':'Reuse a saved screen to keep its number, position and connections.'))
+  for(const target of saved)items.push(button('Connect screen #'+target.id+' ↗',()=>launchScreen(target.uid),'mint'))
+  if(!saved.length){
+   if(state.panels.some(x=>x.screen&&x.on))items.push(note('Online screens are in use. If you just closed one, wait a few seconds for it to become available.'))
+   items.push(button(state.mode==='demo'?'Add demo screen ↗':'Add new screen to hub ↗',()=>launchScreen(''),'mint'))
+  }
+ }else items.push(note('Connect a hub in Panels to register this window as a screen.'))
+ if(open)items.push(row(button('Focus window ↗',()=>{close();win?.focus()}),button('Close screen',()=>{close();stopScreen()})))
+ else items.push(button('Open standalone window ↗',()=>launchScreen()))
+ modal('Audience screen',...items)
+}
+$('display').onclick=()=>screenAction()
 function toggleLink(){p.sceneLink=!p.sceneLink;ctrl.take();changed(false,true)}
 function perform(){
  page.innerHTML=`<div class="concert">
@@ -479,7 +556,8 @@ function perform(){
  $('concertTitle').textContent=p.visual.name;$('songTitle').textContent=p.name
  $('songdesc').textContent=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
  $('remix').onclick=()=>details(true)
- $('external').onclick=openScreen
+ $('external').onclick=()=>screenAction(undefined,true)
+ deviceInfo()
  $('lock').onclick=()=>{locked=!locked;document.body.classList.toggle('locked',locked);$('lock').textContent=locked?'Unlock':'Lock'}
  const follow=select('Scene follow',[['wander','Wander'],['cycle','In order'],['shuffle','Shuffle'],['hold','Hold']],p.sound.follow,v=>{p.sound.follow=v;changed();if(player.playing)player.plan()})
  const ext=select('Audio source',[['internal','Internal'],['live','Live MIDI']],ctrl.external?'live':'internal',v=>{stop();ctrl.external=v==='live';if(ctrl.external)notify('Listening for hub CH 16 · CC 85, values 32–63.');transport()})
@@ -615,7 +693,7 @@ window.addEventListener('keydown',e=>{
 })
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}})
 setInterval(()=>{if(document.hidden&&(!win||win.closed)&&isLive())ctrl.tick(performance.now())},45)
-window.addEventListener('pagehide',()=>{stop();screen?.destroy();if(win&&!win.closed)win.close()})
+window.addEventListener('pagehide',()=>{stop();output.stop();screen?.destroy();if(win&&!win.closed)win.close()})
 let lastMeter=-100,lastWatch=''
 function tick(now:number){
  requestAnimationFrame(tick)

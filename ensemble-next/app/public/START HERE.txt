@@ -29,6 +29,18 @@ The footer starts on Local only. Click it and choose a specific physical panel.
 Turns now control sound and graphics. On-screen changes go to that panel too.
 When K4 selects panel patterns, its software macro stays local.
 
+To bring the PC display online, click Connect screen #2 in the footer
+(the number may differ). You can also select the offline screen in Panels
+or Map and click Connect screen. For a new rig, choose Screen options and
+Add new screen to hub. Allow the popup. Wait for Screen #2 · Online and
+press F in the audience window. Keep the console and display windows open.
+
+Screen options lets you switch between Follow performance and direct screen
+knob control from the hub. A standalone window does not join the hub.
+Closing the window takes its saved slot offline after a few seconds.
+Reconnect that same slot on a different laptop to keep its position and links.
+Select the physical input again after loading a different project.
+
 Use Panels → Map for linking and arrangement. Choose a panel's Settings for
 sensitivity. Nodes → Hub graph edits physical routing. Connections controls
 this computer. MIDI monitor shows hub messages and can listen to a selected

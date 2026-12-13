@@ -51,6 +51,11 @@ hr{border:none;border-top:1px solid var(--border);width:100%;margin:4px 0}
 #status,#route,#mono{background:none;color:#b9c5c9}
 #status:before{content:"";width:7px;height:7px;border-radius:50%;background:#acbbff}
 #status[data-live=true]:before{background:var(--mint)}
+#display{color:#c7d5e2;background:none}
+#display[data-live=true]{color:var(--mint);border-color:#396454;background:#192c26}
+#display[data-reconnect=true]{color:#ffdf9c;border-color:#745d37;background:#302819}
+#display:hover{background:#283139}
+@media(max-width:1320px){#bar #signal{display:none}#bar button{padding-inline:9px}}
 #signal{font-size:11px}
 #clock,#db{padding:0 8px;font-size:12px;white-space:pre}
 #play{min-width:85px}

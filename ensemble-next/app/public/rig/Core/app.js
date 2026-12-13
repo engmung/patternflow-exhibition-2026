@@ -650,6 +650,7 @@
     LINK.deaf = false;
     S.quiet = false;
     linkSay();
+    if (S.page === 'stage' && isScreen(S.panels.get(S.sel))) renderInspector();
   }
 
   // Every frame: a link that says nothing should not look alive.
@@ -666,7 +667,10 @@
       if (now - LINK.helloAt > 2000) { LINK.helloAt = now; S.transport.send('{"c":"hello"}'); }
       return;
     }
-    if (!S.quiet && now - S.lastHubLineAt > 4000) { S.quiet = true; linkSay(); }
+    if (!S.quiet && now - S.lastHubLineAt > 4000) {
+      S.quiet = true; linkSay();
+      if (S.page === 'stage' && isScreen(S.panels.get(S.sel))) renderInspector();
+    }
     // A socket stays open on a device that slept, with no hub at the other end any more. A new one finds it.
     // (Not so a USB port: opening one again can restart a hub on its COM jack.)
     if (S.quiet && S.mode === 'wifi' && now - S.lastHubLineAt > 9000) dropped(S.transport, 'The hub has said nothing for 9 s');
@@ -914,9 +918,9 @@
         break;
       }
       case 'log': log('', m.m); break;
-      case 'dg': break;  // The parent owns its own display.
+      case 'dg': rig?.screenLine(m); break;
       case 'err':
-        if (m.c === 'dg') break;          // a hub from before a screen: said once, not twice a second
+        if (m.c === 'dg') { rig?.screenLine(m); break; }
         if (m.c === 'graph') ngLine(m);
         log('err', `${m.c}: ${m.m}`);
         toast(m.m);
@@ -1840,10 +1844,12 @@
   function hubTrouble() {
     const h = S.hub, out = [];
     if (h.online < h.panels) {
-      const off = [...S.panels.values()].filter((p) => !p.on).sort((a, b) => a.id - b.id);
-      const who = off.length && off.length <= 3 ? off.map((p) => '#' + p.id).join(' ') : String(h.panels - h.online);
-      out.push(['warn', `${who} not answering`,
-        `${h.panels - h.online} of the ${h.panels} panels the hub knows have gone quiet. Is it on, and in reach of the hub's Wi-Fi? A panel you no longer use: choose it, then Diagnostics → Remove from the list.`]);
+      const offline = [...S.panels.values()].filter(p=>!p.on).sort((a,b)=>a.id-b.id);
+      const off=offline.filter(p=>!isScreen(p)), screens=offline.filter(isScreen);
+      const who=items=>items.length<=3 ? items.map(p=>'#'+p.id).join(' ') : String(items.length);
+      if(off.length)out.push(['warn',who(off)+' not answering','Check power and Wi-Fi on the missing physical panels.']);
+      if(screens.length)out.push(['warn',(screens.length===1?'Screen ':'Screens ')+who(screens)+' offline',
+        'This is a saved computer display. Select its tile and choose Connect screen to reuse its position and links.']);
     }
     if (memLow()) {
       const m = S.mem;
@@ -2132,8 +2138,18 @@
     $('insp-hand').hidden = !p || !demo || isScreen(p);      // a screen is no panel of the simulator's
     if (!p) return;
     const k4 = S.cfg && S.cfg.k4;
+    $('map-display').hidden=!isScreen(p);
+    if(isScreen(p)){
+      const here=rig?.display?.()?.uid===p.uid;
+      const action=$('map-display-connect');
+      action.hidden=!!p.on&&!here;
+      action.textContent=here?'Screen options':'Connect screen #'+p.id+' ↗';
+      action.disabled=!S.connected||!!LINK.lost||!!S.quiet;
+      action.onclick=()=>rig?.requestScreen(p.uid);
+      $('map-display-note').textContent=here?'This computer · audience output':p.on?'Another computer is supplying this screen.':'Open the audience window here and keep this screen’s place on the map.';
+    }
     $('insp-id').textContent = p.id;
-    $('insp-title').textContent = (p.n || `Panel ${p.id}`) + (S.picked.size > 1 ? ` + ${S.picked.size - 1} more` : '');
+    $('insp-title').textContent = (p.n || (isScreen(p)?'Screen ':'Panel ')+p.id) + (S.picked.size > 1 ? ` + ${S.picked.size - 1} more` : '');
     $('insp-uid').textContent = p.uid;
     const st = $('insp-state');
     if (!p.on) { st.textContent = 'Offline'; st.className = 'pill bad'; }
@@ -7433,6 +7449,7 @@
       connected:()=>!!(S.connected&&!LINK.lost&&!S.quiet)};
     midi=window.PFMidiDesk($('midi-page'),{...shared,graph:()=>NG.hub});
     overview=window.PFEnsemble({...shared,solo:isSolo,graph:()=>NG.hub,issues:()=>S.hub?hubTrouble():[],
+      display:()=>rig?.display?.(),requestScreen:uid=>rig?.requestScreen(uid),
       control:(p,kn,v)=>send({c:'set',to:p.uid,kn,v}),
       identify:p=>send({c:'identify',uid:p.uid,on:!p.idf}),
       calibrate:calibrateDevice,recall:scnCall,

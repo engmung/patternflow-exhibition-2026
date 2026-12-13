@@ -70,6 +70,11 @@ window.PFEnsemble=function(io){
  }
  function inspect(p){
    const real=p&&!io.isScreen(p),usable=p?.on&&io.connected();
+   const screen=p&&!real,here=screen&&io.display?.()?.uid===p.uid;
+   $('en-display-connect').hidden=!screen||!!p.on&&!here;
+   $('en-display-connect').disabled=!io.connected();
+   $('en-find').hidden=$('en-settings').hidden=!!screen;
+   if(screen)show('en-display-connect',here?'Screen options':'Connect screen #'+p.id+' ↗');
    $('en-find').disabled=!real||!usable;$('en-settings').disabled=!real||!usable||s.mode==='demo';
    show('en-find',p?.idf?'Stop identifying':'Identify');
    $('en-inspect').disabled=!p;
@@ -85,7 +90,7 @@ window.PFEnsemble=function(io){
     if(t.held)say(t.out,pct(+t.bar.value)+'%');
     if(s.cfg?.k4&&i===3)say(t.out,'Pattern');
    });
-   show('en-source-label',!p?'':!usable?'Offline':!real?'Remote screen':s.cfg?.k4?'K4 selects patterns':'Live knob values');
+   show('en-source-label',!p?'':here?'This computer · audience output':screen&&!p.on?'Saved screen · reconnect to reuse its place and links.':!usable?'Offline':!real?'Remote screen':s.cfg?.k4?'K4 selects patterns':'Live knob values');
  }
  function devices(){
    const all=[...s.panels.values()].sort((a,b)=>+io.isScreen(a)-+io.isScreen(b)||a.id-b.id);
@@ -133,6 +138,7 @@ window.PFEnsemble=function(io){
  const go={map:'stage',setup:'setup',midi:'midi',nodes:'nodes',patterns:'patterns',shows:'shows'};
  for(const [key,value] of Object.entries(go))on('en-'+key,()=>open(value));
  on('en-inspect',()=>{const p=current();if(p)io.inspect(p);});
+ on('en-display-connect',()=>{const p=current();if(p&&io.isScreen(p))io.requestScreen(p.uid);});
  on('en-manage',io.scenes);
  on('en-settings',()=>{const p=current();if(p)io.calibrate(p.uid);});
  on('en-find',()=>{const p=current();if(p?.on&&io.connected())io.identify(p);});

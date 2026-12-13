@@ -159,7 +159,13 @@ async function openRig(t, count, protocol = 'file:') {
   advance(4000)
   await until(() => latest('status').panels.length === count, 'device discovery')
   assert.equal(s.panels.size,count)
-  return {s, el, world, send, advance, commands, latest, received, transport}
+  async function expectError(message,pattern) {
+    const start = received.length
+    host.postMessage(message)
+    await until(() => received.slice(start).some(m => m.type === 'error'),'refusal')
+    assert.match(latest('error').message,pattern)
+  }
+  return {s, el, world, send, advance, commands, latest, received, transport, bridge, expectError}
 }
 
 test('Rig starts in Demo, follows seven workspaces and targets only named online devices', async t => {
@@ -263,5 +269,140 @@ test('24-device project capture, logical remapping and explicit scene restore us
   const row = s.scn.data[4].e.find(r => r[0] === panels[1].uid)
   assert.deepEqual(Array.from(row.slice(2,4)),[99,300])
   assert.equal(s.scn.u[1],24)
+})
+
+test('PC display joins Demo only on request and reuses an offline screen without changing its number', async t => {
+  const {send, advance, commands, latest, transport, bridge} = await openRig(t,5)
+  assert.equal(latest('status').display,null)
+  assert.ok(!commands.some(m => m.c === 'dg'))
+  bridge.requestScreen('')
+  await send()
+  assert.deepEqual(latest('request-screen'),{type:'request-screen',uid:''})
+  assert.equal(bridge.display(),null)
+  commands.length = 0
+  await send({type:'screen',on:true,uid:'',fps:48})
+  advance(800)
+  await send()
+  const active = latest('status').display
+  assert.match(active.uid,/^02504653[0-9a-f]{4}$/)
+  assert.equal(active.heard,true)
+  assert.ok(active.id > 0)
+  const {uid,id} = active
+  const panel = () => latest('status').panels.find(p => p.uid === uid)
+  assert.equal(panel().id,id)
+  assert.ok(panel().screen && panel().on)
+  assert.equal(panel().fps,48)
+  assert.ok(!commands.some(m => ['panel','forget','set'].includes(m.c)))
+
+  // The hub changes its own simulated device. The display only receives the datagrams.
+  transport.send(JSON.stringify({c:'set',to:uid,k:[44,400,888,null],pat:2,br:127}))
+  await send({type:'screen-frame',fps:51})
+  advance(1200)
+  await send()
+  const updated = latest('status').display
+  assert.deepEqual(updated.knobs.slice(0,3),[44,400,888])
+  assert.equal(updated.pat,2)
+  assert.equal(updated.bright,127)
+  assert.equal(panel().fps,51)
+  assert.equal(updated.k4,latest('status').k4)
+  transport.send(JSON.stringify({c:'identify',uid,on:true}))
+  transport.send(JSON.stringify({c:'set',to:uid,sleep:true}))
+  advance(500)
+  await send()
+  assert.equal(latest('status').display.mark,true)
+  assert.equal(latest('status').display.asleep,true)
+  transport.send(JSON.stringify({c:'set',to:uid,sleep:false}))
+  advance(500)
+  await send()
+  assert.equal(latest('status').display.asleep,false)
+  await send({type:'screen',on:false})
+  commands.length = 0
+  advance(5500)
+  await send()
+  assert.equal(latest('status').display,null)
+  assert.equal(panel().on,false)
+  assert.equal(panel().id,id)
+  assert.ok(!commands.some(m => ['dg','panel','forget','set'].includes(m.c)))
+
+  await send({type:'screen',on:true,uid,fps:50})
+  const boot = Buffer.from(commands.find(m => m.c === 'dg').d,'base64')
+  assert.equal(boot[5] & 1,1)
+  assert.equal(boot.subarray(6,12).toString('hex'),uid)
+  assert.equal(boot[16],updated.pat)
+  assert.deepEqual([0,1,2,3].map(k => boot.readUInt16LE(18+2*k)),updated.knobs)
+  advance(1100)
+  await send()
+  assert.equal(latest('status').display.id,id)
+  assert.equal(latest('status').display.heard,true)
+  assert.deepEqual(latest('status').display.knobs,updated.knobs)
+  assert.equal(latest('status').panels.length,6)
+  assert.ok(!commands.some(m => ['panel','forget','set'].includes(m.c)))
+})
+
+test('PC display rejects physical, unknown and online targets, and expires without a window heartbeat', async t => {
+  const {s, send, advance, commands, latest, expectError, bridge} = await openRig(t,4)
+  const join = uid => ({type:'screen',on:true,uid,fps:30})
+  const physical = s.panels.values().next().value
+  await expectError(join(physical.uid),/offline screen/)
+  physical.on = false
+  await expectError(join(physical.uid),/offline screen/)
+  physical.on = true
+  await expectError(join('02504653ffff'),/offline screen/)
+  assert.ok(!commands.some(m => m.c === 'dg'))
+
+  await send(join(''))
+  for (let i = 0; i < 12; i++) {
+    advance(500)
+    await send({type:'screen-frame',fps:54})
+  }
+  const {uid} = latest('status').display
+  assert.equal(latest('status').display.heard,true)
+  assert.equal(latest('status').panels.find(p => p.uid === uid).fps,54)
+  await send({type:'screen',on:false})
+  await expectError(join(uid),/offline screen/)
+  advance(5000)
+  await send(join(uid))
+  advance(3950)
+  assert.equal(bridge.display().uid,uid)
+  commands.length = 0
+  advance(50)
+  assert.equal(bridge.display(),null)
+  await send({type:'screen-frame',fps:55})
+  advance(500)
+  await send()
+  assert.equal(latest('status').display,null)
+  assert.ok(!commands.some(m => ['dg','panel','forget','set'].includes(m.c)))
+})
+
+test('PC display never migrates across transports or resumes after rejection and link loss', async t => {
+  const {s, send, advance, commands, latest, bridge, transport} = await openRig(t,3)
+  const join = {type:'screen',on:true,uid:'',fps:60}
+  await send(join)
+  advance(500)
+  s.transport = {send:() => assert.fail('screen crossed onto a different link')}
+  commands.length = 0
+  advance(500)
+  assert.equal(bridge.display(),null)
+  s.transport = transport
+  await send({type:'screen-frame',fps:30})
+  advance(500)
+  assert.ok(!commands.some(m => m.c === 'dg'))
+
+  await send(join)
+  s.quiet = true
+  commands.length = 0
+  assert.equal(bridge.display(),null)
+  s.quiet = false
+  advance(500)
+  assert.ok(!commands.some(m => m.c === 'dg'))
+
+  await send(join)
+  commands.length = 0
+  bridge.screenLine({t:'err',c:'dg'})
+  await until(() => latest('error'),'unsupported hub error')
+  assert.match(latest('error').message,/firmware/)
+  advance(1200)
+  assert.equal(bridge.display(),null)
+  assert.ok(!commands.some(m => ['dg','panel','forget','set'].includes(m.c)))
 })
 
