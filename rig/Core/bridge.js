@@ -19,11 +19,14 @@ window.PFRigBridge = function PFRigBridge(io) {
     io.toast(message);
   };
 
+  const screen = window.PFRigScreen(io, message => report(new Error(message)));
+  window.addEventListener('pagehide',screen.stop);
   function tick(now) {
+    screen.tick(now);
     if (!port || now - last < 100) return;
     const s = S(), m = s.midiOut || {};
     const data = {
-      type:'status', mode:s.mode, connected:io.connected(), k4:!!s.cfg?.k4,
+      type:'status', mode:s.mode, connected:io.connected(), k4:!!s.cfg?.k4, display:screen.display(),
       midi:{sent:m.sent || 0, queued:m.queued || 0, wait:m.wait || 0, on:!!m.on},
       panels:panels().map(p => ({
         uid:p.uid, id:p.id, n:p.n || '', on:!!p.on, k:Array.from(p.k || []),
@@ -299,6 +302,12 @@ window.PFRigBridge = function PFRigBridge(io) {
   let queue = Promise.resolve();
   function receive({data:m}) {
     if (!m) return;
+    if (m.type === 'screen-frame') { screen.frame(m.fps); return; }
+    if (m.type === 'screen') {
+      if (m.on === false) screen.stop();
+      if (m.on === true) screen.join(m.uid,m.fps);
+      return;
+    }
     if (m.type === 'knobs') { knobs(m); return; }
     queue = queue.then(() => {
       switch (m.type) {
@@ -334,8 +343,11 @@ window.PFRigBridge = function PFRigBridge(io) {
     if (e.key?.toLowerCase() === 'x' && !e.repeat && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey &&
         !e.target?.closest?.('input:not([type=range]),textarea,select,[contenteditable=true]')) post({type:'stop'});
   });
-  const reset = () => { dismiss(); previous = ''; };
-  return {tick:now => {lastFrame=now; tick(now);}, reset, drop:reset, stageGraph, graphChanged,
+  const reset = () => { dismiss(); previous = ''; screen.stop(); };
+  return {tick:now => {lastFrame=now; tick(now);}, reset, stageGraph, graphChanged,
+    drop:uid => { dismiss(); previous=''; screen.drop(uid); },
+    display:screen.display, screenLine:screen.line,
+    requestScreen:(uid = '') => post({type:'request-screen',uid}),
     page:page => {dismiss(); post({type:'page',page});},
     cc:({ch,cc,v}) => post({type:'cc',ch,cc,v})};
 };
