@@ -11,23 +11,124 @@ h1[data-state=pass],strong{color:#8dffd0}h1[data-state=error]{color:#f4a699}
 p{color:#b1bcc6}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font:13px/1.4 Consolas,monospace}
 td,th{border-bottom:1px solid #30363b;text-align:right;padding:10px 9px;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac3}small{color:#b1bcc6}
+h2{font-size:17px;margin-top:1.6em}.bad{color:#ffaf97}.scroll{overscroll-behavior:contain}
 </style>
 <body>
 <small>ENSEMBLE / AUDIO</small>
 <h1 aria-live="polite" id="state">QA RUNNING · Opening Christmas Eve</h1>
-<p>Offline rendering uses memory only. No sound is sent to an output device. Each row checks the first four seconds of a scene and the signal after playback stops.</p>
+<p>Offline rendering uses memory only. No sound is sent to an output device. <span id="scope">Each scene is sampled for four seconds. Skate Break runs for its full 20 seconds to catch repeated high notes.</span></p>
 <p id="summary"></p>
+<section id="pairs">
+<h2>Mono macro response · Jingle Bells</h2>
+<p>Each knob moves independently from minimum to maximum. The dry inputs must match sample for sample. Null shows the difference between the two renders relative to their average RMS. Matched removes level changes first. A value closer to 0 dB means a larger difference.</p>
+<div class="scroll"><table>
+<thead><tr><th>Macro</th><th>Null</th><th>Matched</th><th>Level Δ</th><th>Classic null</th><th>Classic matched</th><th>Classic level Δ</th></tr></thead>
+<tbody id="macros"></tbody></table></div>
+<p id="control"></p>
+<p>Current and classic settings use the same clips. An endpoint difference below −28 dB, less than 12 dB above the repeat noise floor, or below −32 dB after matching levels is flagged for listening review. Listen to the result at the intended performance level as well.</p>
+</section>
+<h2>Render levels and tonal checks</h2>
 <div class="scroll">
 <table>
-<thead><tr><th>Scene / check</th><th>Clips</th><th>Dry RMS</th><th>Mix RMS</th><th>Peak</th><th>Tail</th><th>L/R Δ</th></tr></thead>
+<thead><tr><th>Scene / check</th><th>Clips</th><th>Dry RMS</th><th>Mix RMS</th><th>Peak</th><th>4× est.</th><th>Tail</th><th>L/R Δ</th><th>880 Hz</th><th>High line</th></tr></thead>
 <tbody id="rows"></tbody>
 </table>
 </div>
-<p>Levels are dBFS. Peak is the largest absolute sample. Tail is measured four seconds after the fade. L/R Δ is the largest absolute difference between output channels.</p>
-<script src="./runtime/library.js"></script>
-<script src="./runtime/engine.js"></script>
-<script src="./runtime/mixer.js"></script>
-<script src="./runtime/synth.js"></script>
+<p>Levels are dBFS. Peak is the largest sample, with a separate 4× windowed-sinc peak estimate. Tail is the maximum from 4 to 4.25 seconds after fade. L/R Δ is the largest absolute difference between channels.</p>
+<p>The 880 Hz column shows the median A5 spectral peak. High line shows the longest continuous narrow tone at 1.1–20 kHz, above −54 dBFS and 12 dB above nearby frequencies. The check flags two seconds of that tone or 2.5 seconds of steady A5 above −40 dBFS. Brief musical peaks are expected.</p>
+<script src="./runtime/11c553a3a33384/library.js"></script>
+<script src="./runtime/11c553a3a33384/engine.js"></script>
+<script src="./runtime/11c553a3a33384/mixer.js"></script>
+<script src="./runtime/11c553a3a33384/synth.js"></script>
+<script id="sound-metrics">
+'use strict';
+// Keep the analysis independent from the rendering path. The Node tests feed
+// calibrated signals into these same functions, without simulating the mixer.
+const dbNumber=x=>20*Math.log10(Math.max(1e-12,x));
+function compareRenders(low,high){
+  const a=low.samples,b=high.samples;
+  if(a.length!==b.length||!a.length)throw Error('Mismatched sample count');
+  let aa=0,bb=0,ab=0,dryDelta=0;
+  for(let i=0;i<a.length;i++){
+    aa+=a[i]*a[i];bb+=b[i]*b[i];ab+=a[i]*b[i];
+    dryDelta=Math.max(dryDelta,Math.abs(low.input[i]-high.input[i]));
+  }
+  if(!(aa>0&&bb>0&&dryDelta<1e-6))throw Error('A/B inputs differ or a render is silent');
+  const gain=Math.sqrt(bb/aa),corr=Math.max(-1,Math.min(1,ab/Math.sqrt(aa*bb)));
+  return {raw:Math.sqrt(Math.max(0,2*(aa+bb-2*ab)/(aa+bb))),
+          matched:Math.sqrt(2*(1-corr)),level:dbNumber(gain)};
+}
+// Approximate intersample peaks at three additional phases. A Lanczos
+// windowed sinc with 16 taps is an estimate, not a certified true-peak meter.
+const phases=[.25,.5,.75].map(phase=>{
+  const sinc=x=>Math.sin(Math.PI*x)/(Math.PI*x);
+  const taps=Float64Array.from({length:16},(_,k)=>sinc(k-7-phase)*sinc((k-7-phase)/8));
+  const total=taps.reduce((a,b)=>a+b);
+  return taps.map(x=>x/total);
+});
+function reconstructedPeak(samples){
+  let peak=0;
+  for(let i=0;i<samples.length;i++){
+    peak=Math.max(peak,Math.abs(samples[i]));
+    if(i<7||i+8>=samples.length)continue;
+    for(let t=0;t<3;t++){
+      const taps=phases[t];let v=0;
+      for(let j=0;j<16;j++)v+=samples[i+j-7]*taps[j];
+      peak=Math.max(peak,Math.abs(v));
+    }
+  }
+  return peak;
+}
+// 170.7 ms Hann frames at 48 kHz, 50% overlap. A stationary line must
+// exceed both the absolute level and its local spectral neighbourhood.
+// Leave transient bell strikes and intentionally changing notes alone.
+const scanTones=(()=>{
+  const n=8192,hop=n/2;
+  const cos=Float64Array.from({length:n},(_,i)=>Math.cos(2*Math.PI*i/n));
+  const sin=Float64Array.from({length:n},(_,i)=>-Math.sin(2*Math.PI*i/n));
+  const reverse=new Uint16Array(n);
+  for(let i=1;i<n;i++)reverse[i]=(reverse[i>>1]>>1)|((i&1)*hop);
+  const re=new Float64Array(n),im=new Float64Array(n),power=new Float64Array(hop);
+  return function(samples,sr,activeLength){
+    const step=sr/n,first=Math.floor(850/step),last=Math.min(hop-13,Math.floor(20000/step));
+    const streak=new Uint16Array(hop),a5=[];
+    let run=0,hz=0,lower=0,level=0;
+    for(let t=0;t+n<=samples.length;t+=hop){
+      im.fill(0);
+      for(let j=0;j<n;j++)re[reverse[j]]=samples[t+j]*(1-cos[j])*.5;
+      for(let len=1;len<n;len*=2){
+        const stride=n/(len*2);
+        for(let start=0;start<n;start+=2*len)for(let k=0;k<len;k++){
+          const a=start+k,b=a+len,w=k*stride;
+          const u=re[b]*cos[w]-im[b]*sin[w],v=re[b]*sin[w]+im[b]*cos[w];
+          re[b]=re[a]-u;im[b]=im[a]-v;re[a]+=u;im[a]+=v;
+        }
+      }
+      for(let j=first-12;j<=last+12;j++)power[j]=(re[j]*re[j]+im[j]*im[j])*8/(n*n);
+      let a5peak=0;
+      for(let j=first;j<=last;j++){
+        const f=step*j,energy=Math.max(power[j-1],power[j],power[j+1]);
+        if(Math.abs(f-880)<12)a5peak=Math.max(a5peak,power[j]);
+        const high=f>=1100;
+        if(!high&&Math.abs(f-880)>18)continue;
+        if(energy<(high?10**(-5.4):1e-4)){streak[j]=0;continue}
+        let side=0;
+        for(let b=6;b<=11;b++)side+=power[j-b]+power[j+b];
+        if(energy<16*(side/12)){streak[j]=0;continue}
+        const seconds=(++streak[j])*hop/sr;
+        if(!high){lower=Math.max(lower,seconds);continue}
+        if(seconds>run||(seconds===run&&energy>level*level)){
+          run=seconds;level=Math.sqrt(energy);
+          hz=step*(power[j-1]===energy?j-1:power[j+1]===energy?j+1:j);
+        }
+      }
+      if(t+n<=activeLength)a5.push(Math.sqrt(a5peak));
+    }
+    a5.sort((a,b)=>a-b);
+    return {run,hz,lower,a5:a5[Math.floor(a5.length/2)],level};
+  };
+})();
+</script>
 <script>
 (async()=>{
   'use strict';
@@ -39,6 +140,7 @@ th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac
     tag.onerror=()=>reject(Error('Missing '+path+'. Run this check in the built distribution.'));
     document.head.append(tag);
   });
+  let macroNames=['Spin','Bloom','Palette','Spark'];
   async function readExample(){
     if(!window.pfRead)await script('./read.js');
     let bytes;
@@ -50,29 +152,37 @@ th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac
       bytes=new Uint8Array(raw.length);
       for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
     }else{
-      const response=await fetch('./examples/Christmas%20Eve.pfensemble');
+      const response=await fetch('./examples/756c91b2bc9a43/Christmas%20Eve.pfensemble');
       requireTrue(response.ok,'Example unavailable · HTTP '+response.status);
       bytes=new Uint8Array(await response.arrayBuffer());
     }
     const project=await window.pfRead(bytes);
+    if(Array.isArray(project.visual?.labels)&&project.visual.labels.length===4)macroNames=project.visual.labels;
     return PFLibrary.clean(project.sound);
   }
-  function report(title,count,measure){
+  function addRow(id,values,bad=false){
     const row=document.createElement('tr');
-    const {dry,wet,peak,tail,diff}=measure;
-    for(const text of [title,String(count),db(dry),db(wet),db(peak),db(tail),diff.toExponential(1)]){
+    if(bad)row.className='bad';
+    for(const text of values){
       const td=document.createElement('td');td.textContent=text;row.append(td);
     }
-    document.getElementById('rows').append(row);
+    document.getElementById(id).append(row);
   }
-  const rate=48000,lead=.125,span=4,tail=4.25;
-  const create=()=>new OfflineAudioContext(4,Math.round((lead+span+tail)*rate),rate);
-  let decoded=0,renders=0,maxDrift=0,maxPeak=0,maxMonoDelta=0;
+  const rate=48000,lead=.125,tail=4.25;
+  const full=location.hash==='#full';
+  document.getElementById('pairs').hidden=full;
+  if(full) document.getElementById('scope').textContent='Full check · Every Christmas scene runs from start to finish at the home settings.';
+  const create=span=>new OfflineAudioContext(4,Math.round((lead+span+tail)*rate),rate);
+  let decoded=0,renders=0,maxDrift=0,maxPeak=0,maxTP=0,maxMonoDelta=0,clipped=0,maxLine=0;
+  const issues=[];
+  const verify=(ok,message)=>{if(!ok)issues.push(message)};
   async function check(pack,index,custom=false){
     const scene=pack.scenes[index],title=(index+1)+' · '+scene.name;
+    const span=(!custom&&(full||index===1))?scene.bars*240/pack.bpm:4;
+    const begin=Math.round(lead*rate),frames=Math.round(span*rate);
     status.textContent='QA RUNNING · '+title;
     const player=new PFTransport();
-    player.pack=pack;player.ctx=create();
+    player.pack=pack;player.ctx=create(span);
     const clips=await player.buffersFor(index);
     const count=clips.filter(Boolean).length;
     requireTrue(count===scene.clips.filter(c=>c&&c.chance!==0).length&&count>0,title+' decode count');
@@ -83,13 +193,14 @@ th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac
       requireTrue(delta<.1,title+' unexpected source duration');
     }
     async function render(name,settings={},knobs=pack.knobs,next=null){
-      const ctx=player.ctx;
-      const out=ctx.createGain(), split=ctx.createChannelSplitter(2), join=ctx.createChannelMerger(4);
+      status.textContent='QA RUNNING · '+name+' · Render '+(renders+1);
+      const ctx=player.ctx??(player.ctx=create(span));
+      const out=ctx.createGain(),split=ctx.createChannelSplitter(2),join=ctx.createChannelMerger(4);
       out.connect(split);split.connect(join,0,0);split.connect(join,1,1);
       const dry=ctx.createGain();dry.channelCountMode='explicit';dry.channelCount=1;dry.connect(join,0,2);
       join.connect(ctx.destination);
-      const desk=player.mixer=new PFMixer(ctx,pack.tracks,pack.bpm,out);
       const mix={...pack.mix,mono:true,...settings};
+      const desk=player.mixer=new PFMixer(ctx,pack.tracks,pack.bpm,out,mix.profile);
       try{
         desk.setMix(mix);desk.setKnobs(knobs);
         const group=player.makeGroup(index,clips,lead);
@@ -102,38 +213,71 @@ th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac
         }
         const result=await rendering,left=result.getChannelData(0),right=result.getChannelData(1),ref=result.getChannelData(2);
         const m={dry:0,wet:0,peak:0,tail:0,diff:0};
-        for(let j=lead*rate;j<left.length;j++){
+        let overload=0;
+        for(let j=0;j<left.length;j++){
           const l=left[j],r=right[j],peak=Math.max(Math.abs(l),Math.abs(r));
           m.peak=Math.max(m.peak,peak);m.diff=Math.max(m.diff,Math.abs(l-r));
-          if(j<(lead+span)*rate){m.dry+=ref[j]*ref[j];m.wet+=.5*(l*l+r*r);}
-          if(j>=(lead+span+4)*rate)m.tail=Math.max(m.tail,peak);
+          if(peak>=1)overload++;
+          if(j>=begin&&j<begin+frames){m.dry+=ref[j]*ref[j];m.wet+=.5*(l*l+r*r);}
+          if(j>=begin+frames+4*rate)m.tail=Math.max(m.tail,peak);
         }
-        m.dry=Math.sqrt(m.dry/(rate*span));m.wet=Math.sqrt(m.wet/(rate*span));
-        renders++;report(name,count,m);
+        m.dry=Math.sqrt(m.dry/frames);m.wet=Math.sqrt(m.wet/frames);
         requireTrue(Object.values(m).every(Number.isFinite),name+' non-finite values');
-        requireTrue(m.dry>.0008&&m.wet>.0008,name+' silent render');
-        requireTrue(m.peak<=10**(-2.49/20),name+' output exceeded the sample ceiling');
-        requireTrue(m.tail<.001,name+' residual signal after fade');
+        const tp=Math.max(reconstructedPeak(left),m.diff>0?reconstructedPeak(right):0);
+        const line=scanTones(left.subarray(begin),rate,frames);
+        maxLine=Math.max(maxLine,line.run);
+        const before=issues.length;
+        verify(m.dry>.0008&&m.wet>.0008,name+' silent render');
+        verify(m.peak<=10**(-2.49/20),name+' output exceeded the sample ceiling');
+        verify(tp<1&&!overload,name+' predicted clipping');
+        verify(m.tail<.001,name+' residual signal after fade');
+        verify(line.run<2,name+' sustained '+Math.round(line.hz)+' Hz · '+line.run.toFixed(2)+' s');
+        verify(line.lower<2.5,name+' sustained A5 · '+line.lower.toFixed(2)+' s');
         if(mix.mono){
           maxMonoDelta=Math.max(maxMonoDelta,m.diff);
-          requireTrue(m.diff<1e-6,name+' mono channels differ');
-        }else requireTrue(m.diff>1e-6,name+' stereo room missing');
-        maxPeak=Math.max(maxPeak,m.peak);
-        return m;
+          verify(m.diff<1e-6,name+' mono channels differ');
+        }else verify(m.diff>1e-6,name+' stereo room missing');
+        maxPeak=Math.max(maxPeak,m.peak);maxTP=Math.max(maxTP,tp);clipped+=overload;renders++;
+        const tone=line.run?Math.round(line.hz)+' Hz / '+line.run.toFixed(2)+' s':'—';
+        addRow('rows',[name,count,db(m.dry),db(m.wet),db(m.peak),db(tp),db(m.tail),
+          m.diff.toExponential(1),db(line.a5),tone],before!==issues.length);
+        // Copy only the active mono and dry reference spans needed for nulls.
+        if(!custom&&index===0)return {samples:left.slice(begin,begin+frames),input:ref.slice(begin,begin+frames)};
       }finally{
         desk.dispose();player.mixer=null;player.ctx=null;
       }
     }
     const main=await render(title);
-    if(!custom&&index===0){
-      player.ctx=create();
+    if(!custom&&index===0&&!full){
+      const classic={profile:'classic',master:-3,room:.35,echo:.25,tone:.5,drive:.2,
+        tracks:pack.tracks.map(()=>({gain:0,low:0,mid:0,high:0,cutoff:20000,send:.35,solo:false,mute:false}))};
+      const repeat=compareRenders(main,await render('Repeat · control'));
+      const old=compareRenders(await render('Classic · home',classic),main);
+      const floor=dbNumber(repeat.raw);
+      document.getElementById('control').textContent='Home repeat null '+db(repeat.raw)+' dB · Current vs classic home null '+
+        db(old.raw)+' dB · Level change '+old.level.toFixed(2)+' dB';
+      verify(floor<=-60,'Home repeat variation prevents a reliable knob comparison');
+      const getStats=async(i,settings,label)=>{
+        const endpoints=[];
+        for(const v of [0,1]){
+          const k=pack.knobs.slice();k[i]=v;
+          endpoints.push(await render('K'+(i+1)+' '+label+' '+(100*v)+'%',settings,k));
+        }
+        return compareRenders(...endpoints);
+      };
+      const format=m=>[db(m.raw),db(m.matched),m.level.toFixed(2)];
+      for(let i=0;i<4;i++){
+        const current=await getStats(i,{},'current'),baseline=await getStats(i,classic,'classic');
+        const good=dbNumber(current.raw)>=Math.max(-28,floor+12)&&dbNumber(current.matched)>=-32;
+        addRow('macros',['K'+(i+1)+' · '+macroNames[i],...format(current),...format(baseline)],!good);
+        verify(good,'K'+(i+1)+' weak mono response ('+db(current.raw)+' dB, matched '+db(current.matched)+' dB)');
+      }
       const motion=await render('Macro sweep',{},[.15,.2,.18,.05],[1,1,1,1]);
-      requireTrue(Math.abs(motion.wet-main.wet)>.000001,'No macro response');
-      player.ctx=create();
+      verify(dbNumber(compareRenders(main,motion).raw)>-35,'No macro sweep response');
       await render('EQ + output stress',{room:1,echo:1,drive:1,tone:1,master:6,
         tracks:pack.mix.tracks.map(t=>({...t,gain:6,send:1,high:3,mid:-2,low:2,cutoff:9500}))},[1,1,1,1]);
     }
-    if(custom){player.ctx=create();await render('Synth · stereo',{mono:false,room:.85});}
+    if(custom)await render('Synth · stereo',{mono:false,room:.85});
     player.buffers.clear();
   }
   try{
@@ -142,14 +286,17 @@ th:first-child,td:first-child{text-align:left}th{background:#191d21;color:#a3bac
     const pack=await readExample();
     requireTrue(pack.scenes.length===8&&pack.tracks.length===11,'Unexpected Christmas Eve dimensions');
     requireTrue(pack.tracks.every(t=>t.role!=='neutral'),'Missing role assignments');
+    verify(pack.mix.profile==='carol','Expected the carol profile in Christmas Eve');
     for(let i=0;i<pack.scenes.length;i++)await check(pack,i);
     const count=decoded;
     requireTrue(count===88,'Expected 88 decoded Christmas Eve clips');
     await check(PFLibrary.clean(PFVoices.after()),0,true);
-    summary.textContent='Maximum sample peak '+db(maxPeak)+' dBFS · Mono Δ '+maxMonoDelta.toExponential(1)+
-      ' · Longest source timing error '+(maxDrift*1000).toFixed(2)+' ms';
+    summary.textContent='Sample peak '+db(maxPeak)+' dBFS · Estimated 4× peak '+db(maxTP)+' dBFS · '+clipped+
+      ' clipped frames · Mono Δ '+maxMonoDelta.toExponential(1)+' · Longest high line '+maxLine.toFixed(2)+
+      ' s · Longest source timing error '+(maxDrift*1000).toFixed(2)+' ms';
+    requireTrue(!issues.length,issues.join(' · '));
     status.dataset.state='pass';
-    status.textContent='QA PASS · '+count+' Christmas Eve clips · '+(decoded-count)+' synth clips · '+renders+' renders · mono, stereo and ceiling';
+    status.textContent='QA PASS · '+count+' Christmas Eve clips · '+(decoded-count)+' synth clips · '+renders+' renders · '+(full?'8 complete scenes':'4 macro pairs')+' · mono, stereo and ceiling';
   }catch(e){
     status.dataset.state='error';
     status.textContent='QA ERROR · '+(e?.message||String(e));
