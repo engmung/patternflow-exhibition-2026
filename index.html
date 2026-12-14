@@ -2,20 +2,20 @@
 <html lang="en" translate="no">
 <head><script>if(location.protocol==='file:')location.replace('./Open%20Ensemble.html'+location.hash)</script><script src="./runtime/6dc3bf013ec68f/set-reader.js"></script>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ensemble · Patternflow</title>
-<meta name="theme-color" content="#101214"><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./mark.svg">
-  <script type="module" crossorigin src="./assets/index-DdCWY-vg.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DIs1iPG2.css">
+<title>Patternflow Ensemble</title>
+<meta name="theme-color" content="#101012"><link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <script type="module" crossorigin src="./assets/index-KMgpmnd6.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-B3G3nXhl.css">
 </head>
 <body data-examples="./examples/72454a20cf4a38/">
 <header id="top">
-  <button class="brand" data-page="home" aria-label="Ensemble home"><img src="./mark.svg" width="34" height="34" alt=""><span>Ensemble</span></button>
+  <button class="brand" data-page="home" aria-label="Patternflow Ensemble home"><img src="./mark.svg" width="31" height="26" alt=""><span>Ensemble</span></button>
   <nav id="nav" aria-label="Workspaces">
     <button data-page="home">Home</button><button data-page="panels">Panels</button><button data-page="nodes">Nodes</button><button data-page="visual">Create</button><button data-page="perform">Perform</button><button data-page="setup">Settings</button>
   </nav>
   <div class="spacer"></div>
   <button id="project" aria-haspopup="dialog">Project ▾</button><button id="save" title="Save checkpoint · Ctrl+S">Save</button>
-  <button id="share" class="mint">Share ↗</button>
+  <button id="share">Share</button>
 </header>
 <aside id="tabs" hidden></aside>
 <main id="workspace">
@@ -27,10 +27,10 @@
   <button id="route">Local only</button><button id="display" aria-label="Screen options">Screen options</button>
   <span id="signal" class="mono"></span><div class="spacer"></div>
   <button id="now" data-page="perform">No project</button>
-  <span id="clock" class="mono">— BPM</span><button id="play" class="mint">▶ Play</button><button id="stop" title="Stop audio · X" aria-label="Stop audio">■</button>
+  <span id="clock" class="mono">— BPM</span><button id="play" class="mint">▶ Play</button><button id="stop" title="Stop playback · X" aria-label="Stop playback" aria-keyshortcuts="x">■</button>
   <button id="mono">Mono</button><div class="volume"><meter id="meter" min="0" max="1" low=".01" high=".82" optimum=".35" value="0"></meter><input id="level" type="range" min="-60" max="12" step="0.5" value="-3" aria-label="Master gain"></div><span id="db" class="mono">−3 dB</span>
 </footer>
-<dialog id="dialog"><div class="dhead"><h2 id="dtitle"></h2><button id="dismiss" aria-label="Close">×</button></div><div id="body"></div></dialog>
+<dialog id="dialog" aria-labelledby="dtitle"><div class="dhead"><h2 id="dtitle"></h2><button id="dismiss" aria-label="Close">×</button></div><div id="body"></div><p id="feedback" role="alert" hidden></p></dialog>
 <div id="notice" role="status" hidden></div>
 <div id="wait" hidden><span id="task"></span></div>
 <input hidden type="file" id="pick" accept=".pfensemble,.pfsound,.pfm,.pfs,.json,.glsl" multiple>

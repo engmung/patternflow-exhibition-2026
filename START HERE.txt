@@ -1,14 +1,27 @@
 PATTERNFLOW  /  ENSEMBLE
 Portable edition    •    December 2026
 
-For the one-page setup guide, open show-guide.html. Choose English or 한국어.
-Ensemble-Panel-Trio.zip is for a compatible panel's own Patterns page.
-The laptop already includes these three patterns and the built-in Origin visual.
+PLAY ON A LAPTOP
+1. Extract Ensemble-Portable.zip. Keep the folder together. Open
+   Ensemble/Open Ensemble.html in desktop Chrome or Edge. Windows may hide
+   the .html extension. The four sets work offline without an account.
+2. On Home, click Christmas Eve or press 1. Demo and Local only are fine.
+   Leave Internal selected, lower the volume and press Play in the bottom bar.
+3. Drag K4 (Spark) up to add sleigh bells and light up the tree. Drag K2
+   (Bloom) up to open the branches into a spiral. Double-click to reset a
+   knob. Hold Shift while dragging for small changes.
+4. With playback running, press 2 for Saturn Eclipse or 3 for Neon Shift.
+   Press 0 to fade to the silent Origin pattern. Press X to stop.
 
-OPEN
-Extract the whole ZIP. Keep the folders together and open “Open Ensemble.html”
-in desktop Chrome or Edge. The kit works without an account or an internet
-connection. Windows may hide the .html extension.
+SHOW THE PICTURE ON A TV OR PROJECTOR
+Extend your desktop. In Perform, click Screen ↗ and allow the popup. If a
+menu opens, choose Open standalone window. Move the new window to the other
+display and press F there. F returns to windowed mode. Keep both windows open.
+The laptop plays the music. Choose its audio output before the show.
+
+These steps need no hardware. For the illustrated guide, open show-guide.html
+and choose English or 한국어. The optional Ensemble-Panel-Trio.zip contains
+patterns for a compatible panel's own Patterns page. It contains no firmware.
 
 The hosted edition is at https://engmung.github.io/patternflow-exhibition-2026/
 Christmas Eve     https://engmung.github.io/patternflow-exhibition-2026/#christmas
@@ -16,22 +29,23 @@ Saturn Eclipse    https://engmung.github.io/patternflow-exhibition-2026/#saturn
 Neon Shift        https://engmung.github.io/patternflow-exhibition-2026/#neon
 Origin            https://engmung.github.io/patternflow-exhibition-2026/#origin
 
-START A SHOW
-1. Plug in your hub and turn on the panel. Close other hub consoles.
-2. Open a performance on Home. For a silent show, choose Visuals only in
-   Perform before starting. Click Start show to start the performance,
-   connect USB and open the audience window. On a new laptop allow pop-ups
-   and choose the Ensemble USB port when asked.
-3. Move the audience window to the display and press F. Turn a knob.
-   Look for Panel #1 → Screen #2 above the scenes. Numbers can differ.
+CONNECT A PHYSICAL PANEL
+1. Power on a compatible panel paired with the Ensemble hub. Close other
+   consoles using the hub. Connect the hub by USB or use Panels → Wi-Fi.
+2. To start quietly, open Origin and keep Internal selected. Click Start
+   show to open the screen, start playback and connect the hub. If the set
+   is running, use Connect show. Allow the popup. If prompted, click
+   Choose USB hub and select Patternflow Ensemble.
+3. Turn a knob. Look for Panel #1 → Screen #2 in Perform. Numbers vary.
+   If Local only remains in the bottom bar, click it and choose the panel.
+   To troubleshoot a device or screen, see CONNECT A RIG below.
 
-If already running, Connect show finishes setup without restarting.
-Press Play or Run visuals to rehearse without a hub. X stops playback.
-To change installed LED patterns with the PC, see PANEL SYNC below.
+Knob control works without installing patterns. For matching patterns on
+the physical panel and the PC, continue to PANEL SYNC.
 
 SWITCH SETS WITHOUT STOPPING
-Choose a cover in Perform or press a number in Perform or the audience
-window. These shortcuts work with Internal and Visuals only.
+Click a cover on Home or press its number. The same keys switch sets in
+Perform and the audience window with Internal or Visuals only.
 
     1   Christmas Eve       2   Saturn Eclipse
     3   Neon Shift          0   Origin  ·  silent
@@ -137,17 +151,11 @@ Select Express during playback for an eight-bar ride at 108 BPM. Move a
 knob to take over. Recall returns the four controls to their saved positions.
 Find the panel files in Create → Assets → Review Neon Shift in Patterns.
 
-REHEARSE WITHOUT HARDWARE
-1. Choose a performance on Home. Start at low volume or select Visuals only.
-   Press Play or Run visuals.
-2. Turn the four controls by dragging vertically. Hold Shift to fine-tune.
-   Double-click a knob to recall its stored value. Click a scene for the next bar.
-3. On a set with music, select Star Voyage, Transit or Express to cue a move
-   on the next bar.
-   Scene link recalls the knob positions saved for each scene.
-4. Screen opens the audience view. Move the window to your display and press F.
-   V cues the journey. T toggles scene linking. X stops internal playback.
-5. Soundcheck.html tests actual project audio in memory with no speaker output.
+SCENES AND REHEARSAL
+Click a scene during playback to cue it for the next bar. On a set with
+music, press V for Star Voyage, Transit or Express. Moving a knob takes
+over. T toggles Scene link, which recalls the knob positions for each scene.
+Soundcheck.html tests the project audio in memory with no speaker output.
 
 CONNECT A RIG
 Close any other serial console first. Choose Panels → USB, pick your existing
@@ -198,8 +206,9 @@ Applying a layout needs your review. Device IDs and pairing stay local.
 CREATE
 Create → Sound edits loops, steps, levels and effects. Trimming or rate-matching
 sample loops changes pitch. Create → Visual edits and previews GLSL.
-Create → Create with AI generates a brief to copy into your preferred AI.
-Paste the reply, validate it and try it before applying. No API key required.
+In Create → Create with AI, describe the change and click Copy prompt.
+Paste the prompt into your AI tool. Bring the JSON response back to
+Ensemble and choose Validate & preview. Apply to project stops playback.
 Use authoring/example.json and authoring/ai.schema.json as starting points.
 
 Code MIT. Show content and documentation CC BY-SA 4.0, except as indicated
