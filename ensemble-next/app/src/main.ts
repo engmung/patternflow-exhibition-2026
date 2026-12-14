@@ -22,8 +22,10 @@ const note=(s:string)=>el('p','muted',s)
 const msg=(err:any)=>err?.message||String(err)
 let timer=0
 function notify(s:string){
- clearTimeout(timer);$('notice').textContent=s;$('notice').hidden=false
- timer=window.setTimeout(()=>$('notice').hidden=true,4700)
+ const inside=$('dialog').open,target=$(inside?'feedback':'notice')
+ clearTimeout(timer);$('notice').hidden=true
+ target.textContent=s;target.hidden=false
+ if(!inside)timer=window.setTimeout(()=>target.hidden=true,4700)
 }
 function attempt(fn:any){
  try{const r=fn();if(r?.catch)r.catch(e=>notify(msg(e)));return r}catch(e){notify(msg(e))}
@@ -42,6 +44,7 @@ const range=(title:string,min:number,max:number,value:number,fn:(v:number)=>void
 }
 const page=$('page'),dialog=$('dialog'),body=$('body'),rig=$('rig')
 function modal(title:string,...content:any[]){
+ $('feedback').hidden=true;$('notice').hidden=true
  $('dtitle').textContent=title;body.replaceChildren(...content)
  if(!dialog.open)dialog.showModal()
 }
@@ -60,6 +63,7 @@ async function busy(title:string,fn:any){
 }
 let current='home',lastCreate='visual',lastPanel='panels',lastNode='nodes'
 let p:any=blank(),localId='',rev=0,dirty=false,untitled=true,statusText='Save',saveTimer=0
+let failedRevision=-1,sourceSet=''
 let past:any[]=[],future:any[]=[],snapshot=copy(p),lastEdit=-Infinity
 let cleanup:any,update:any,screen:any,win:Window
 let playingScene=0,locked=false
@@ -119,13 +123,14 @@ function persist(explicit=false){
    const snap=await encode(data)
    await local.store(key,snap,explicit)
    if(key===localId&&v===rev){
-    dirty=false;statusText=explicit?'Saved ✓':'Draft ✓';transport()
+    dirty=false;failedRevision=-1;statusText=explicit?'Saved ✓':'Draft ✓';transport()
     if(current==='home')recent()
    }
-   if(explicit)notify('Checkpoint saved in this browser. Export a file to move it.')
+   if(explicit&&key===localId&&v===rev)notify('Checkpoint saved in this browser.')
   }catch(e){
-   if(key===localId){dirty=true;statusText='Export now';transport()}
-   notify('Local save failed. Export a file. '+msg(e))
+   if(key!==localId||v!==rev)return
+   dirty=true;failedRevision=v;statusText='Export now';transport()
+   notify('Browser storage failed. Choose Export now to keep a file. '+msg(e))
   }
  }
  return writeQueue=writeQueue.then(task,task)
@@ -146,13 +151,21 @@ function historyStep(back:boolean){
  rev++;statusText='Save •';dirty=true;lastEdit=-Infinity;clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>persist(),1000)
  go(current);refreshScreen()
 }
-async function replaceProject(raw:any,key='',text='Save',target='perform',fromSet=false){
+function importBlocked(){
+ if(locked)return 'Unlock Perform before opening a project.'
+ if(handoff||job||settingUp)return 'Finish the current operation before opening a project.'
+ return ''
+}
+async function replaceProject(raw:any,key='',text='Save',target='perform',fromSet=false,exampleName=''){
+ if(!fromSet&&(locked||handoff))throw Error('Finish the set change and unlock Perform before opening a project.')
  const candidate=cleanProject(raw)
- if(dirty){await persist();if(dirty)throw Error('Export your current work first. Local storage could not save it.')}
+ if(dirty){await persist();if(dirty)throw Error('Choose Export now and confirm you have the file before opening another project.')}
+ if(!fromSet&&(locked||handoff))throw Error('The performance is in use. Try again after unlocking it.')
  if(fromSet)stopTransport()
  else stop()
  resetAssetCache();clearTimeout(saveTimer);past=[];future=[];snapshot=copy(candidate)
  p=candidate;ctrl.reset(p);playingScene=0;dirty=false;untitled=false;localId=key;rev++;lastEdit=-Infinity;statusText=text
+ setAddress(exampleName)
  refreshScreen()
  graphStaged=false
  go(target,false,fromSet)
@@ -171,21 +184,23 @@ function apply(partial:any){
 }
 function transport(){
  $('project').textContent=(untitled?'Project':p.name)+' ▾';$('save').textContent=statusText;$('save').disabled=untitled
+ $('save').title=dirty&&failedRevision===rev?'Download a backup file':'Save checkpoint · Ctrl+S'
  $('share').disabled=untitled
  const silent=!untitled&&(patternsOnly||!hasScore(p.sound))
  $('play').textContent=player.busy?'Loading…':player.playing?(silent?'Visuals running':'Playing'):ctrl.external?'Live MIDI':silent?'▶ Run visuals':'▶ Play'
  $('play').disabled=untitled||isLive();$('stop').disabled=!isLive()
- $('now').textContent=untitled?'Choose a project':p.sound.scenes[ctrl.external?ctrl.extIdx:playingScene]?.name||p.name
+ $('now').textContent=untitled?'No set loaded':p.sound.scenes[ctrl.external?ctrl.extIdx:playingScene]?.name||p.name
+ $('now').disabled=untitled
  $('mono').textContent=p.sound.mix.mono?'Mono':'Stereo'
  $('level').value=p.sound.mix.master;$('db').textContent=p.sound.mix.master+' dB'
  $('level').disabled=$('mono').disabled=untitled
  inputInfo()
  showStatus()
- $('clock').textContent=silent?'Visuals only':p.sound.bpm+' BPM'
- document.title=(untitled?'':p.name+' · ')+'Ensemble'
+ $('clock').textContent=untitled?'':silent?'Visuals only':p.sound.bpm+' BPM'
+ document.title=(untitled?'':p.name+' · ')+'Patternflow Ensemble'
 }
 $('play').onclick=()=>play();$('stop').onclick=stop
-$('save').onclick=()=>persist(true)
+$('save').onclick=()=>dirty&&failedRevision===rev?exportProject():persist(true)
 function outputLevel(){
  player.apply()
  if(!handoff)return changed()
@@ -242,11 +257,11 @@ function deviceInfo(){
  inputInfo()
  showStatus()
  if($('devtitle')){
-  $('devtitle').textContent=title
-  $('devnote').textContent=s.mode==='demo'?'Try the simulated panels or connect a hub.':'Hub MIDI · '+(s.midi?.sent??'—')+' sent · '+(s.midi?.queued??'—')+' queued'
-  const bars=$('devbars')
-  if(bars.childElementCount!==live.length)bars.replaceChildren(...live.map(()=>el('i')))
-  live.forEach((x,i)=>{bars.children[i].style.setProperty('--k',((x.k?.[0]||0)*.068+18)+'%')})
+  const demo=s.mode==='demo'
+  $('devtitle').textContent=!s.connected?'Offline':demo?'Demo':s.mode==='usb'?'USB':'Wi-Fi'
+  $('devtitle').dataset.live=String(s.connected&&!demo)
+  $('devnote').textContent=!s.connected?'No hub connected':live.length+(demo?' simulated':'')+(live.length===1?' panel':' panels')+(screens?' · '+screens+(screens===1?' screen':' screens'):'')
+  $('openPanels').textContent=demo||!s.connected?'Connect a hub':'Manage panels'
  }
 }
 function inputInfo(){
@@ -292,8 +307,7 @@ function example(name:string,fromSet=false,sendPattern=false){
  return busy('Opening '+name+'…',async()=>{
   const next=await bundledSet(name,loadURL)
   if(fromSet)matchOutput(next)
-  await replaceProject(next,'','Save','perform',fromSet)
-  setAddress(name)
+  await replaceProject(next,'','Save','perform',fromSet,name)
   if(sendPattern)syncCurrent()
  })
 }
@@ -322,7 +336,7 @@ function share(){
   try{await navigator.clipboard.writeText(app.href)}catch{out.focus();out.select()}
  })
  const hosted=location.protocol==='https:'&&!['localhost','127.0.0.1'].includes(location.hostname)
- const original=performances.find(item=>item.name===p.name)
+ const original=performances.find(item=>item.name===sourceSet)
  const exampleLink=original?new URL(original.hash,hosted?new URL('./',location.href):'https://engmung.github.io/patternflow-exhibition-2026/'):null
  modal('Share '+p.name,note('The portable file includes sound, visuals, mappings and attached panel assets. Your device assignments stay here.'),
   button('Export .pfensemble ↓',exportProject,'mint'),...(exampleLink?[button('Copy original example link',async()=>{try{await navigator.clipboard.writeText(exampleLink.href);close();notify('Example link copied. Your edits are only in the exported file.')}catch{out.hidden=false;out.value=exampleLink.href;body.append(out);out.select()}})]:[]),el('hr'),...(hosted?[el('h3','','Link to your hosted file'),
@@ -332,13 +346,27 @@ function share(){
 $('share').onclick=share
 function exportProject(){
  close();return busy('Collecting project files…',async()=>{
-  const data=copy(p);data.sound.knobs=ctrl.k.slice()
+  const version=rev,data=copy(p);data.sound.knobs=ctrl.k.slice()
   const bytes=pack(await encode(cleanProject(data)))
-  download(p.name+'.pfensemble',bytes);notify('Exported '+p.name+' · '+(bytes.length/1048576).toFixed(1)+' MB')
+  const filename=data.name+'.pfensemble'
+  download(filename,bytes)
+  if(version===rev&&dirty&&failedRevision===version){
+   // A browser download request is not proof that the file reached disk.
+   modal('Check your download',note('Browser storage failed. Check that '+filename+' is in your downloads before switching projects.'),
+    row(button('Keep editing',close),button('I have the file',()=>{
+     close()
+     if(rev!==version)return notify('The project changed. Export the latest version.')
+     if(failedRevision!==version)return
+     dirty=false;failedRevision=-1;statusText='Save';transport()
+     notify('You can now open another project. Your backup is in the downloaded file.')
+    },'mint')))
+  }else notify('Download requested · '+filename+' · '+(bytes.length/1048576).toFixed(1)+' MB')
  })
 }
 async function openFiles(files:File[]){
  if(!files.length)return
+ const blocked=importBlocked()
+ if(blocked)return notify(blocked)
  close()
  await busy('Reading files…',async()=>{
   assert(files.reduce((t,f)=>t+f.size,0)<=MAX,'Selected files exceed 320 MiB.')
@@ -387,7 +415,7 @@ function details(duplicate=false){
 }
 function newDoc(){
  const name=field('Project name','Untitled')
- modal('Create a project',label('Project name',name),note('Start with four empty tracks and a live visual. You can also open an example and choose Remix.'),
+ modal('New project',label('Project name',name),note('Includes a visual and four empty tracks.'),
  button('Create project',async()=>{const doc=blank();doc.name=name.value||'Untitled';await replaceProject(doc,'','Save','visual');close();changed()},'mint'))
  name.select()
 }
@@ -410,38 +438,55 @@ async function recent(){
  const list=$('recents');if(!list)return
  try{
   const items=await local.list()
-  if(!items.length){list.replaceChildren(note('Save a checkpoint and your projects will appear here.'));return}
+  if(!items.length){list.replaceChildren(note('No projects saved in this browser.'));return}
   list.replaceChildren(...items.map(r=>{
-   const b=button(r.name,async()=>{const x=await local.restore(r.id);await replaceProject(x.project,r.id,r.dirty?'Draft ✓':'Saved ✓')},'recent')
+   const b=button(r.name,()=>{
+    if(r.id===localId)return go('perform')
+    return busy('Opening project…',async()=>{
+     const x=await local.restore(r.id)
+     await replaceProject(x.project,r.id,x.record.dirty?'Draft ✓':'Saved ✓')
+    })
+   },'recent')
    b.append(el('small','',new Date(r.time).toLocaleString()+(r.dirty?' · Recovery draft':'')))
-   return row(b,button('×',()=>modal('Remove local copy?',note(r.name+' and its local checkpoints will be removed. Exported files are unaffected.'),
-    button('Remove from this browser',async()=>{await local.remove(r.id);if(r.id===localId){localId='';statusText='Save';transport()}close();recent()},'danger')),'quiet'))
+   const remove=button('×',()=>modal('Remove local copy?',note(r.name+' and its local checkpoints will be removed. Exported files are unaffected.'),
+    button('Remove from this browser',async()=>{await local.remove(r.id);if(r.id===localId){localId='';statusText='Save';transport()}close();recent()},'danger')),'quiet')
+   remove.setAttribute('aria-label','Remove '+r.name+' from this browser')
+   return row(b,remove)
   }))
  }catch{list.replaceChildren(note('Browser storage unavailable. Open and export files to keep your work.'))}
 }
 function home(){
  page.innerHTML=`<div class="home">
- <div class="homeline"><div><small class="eyebrow">PATTERNFLOW  /  WORKSPACE</small><h1>Home</h1></div>
+ <div class="homeline"><h1>Live sets</h1>
  <div class="row" id="starts"></div></div>
  <div class="homegrid">
- <div><div class="sectionhead"><h2>Performances</h2><span>Open a playable example</span></div>
- <div class="gallery" id="performances"></div>
- <div class="sectionhead"><h2>Your projects</h2><span>On this device</span></div>
- <div id="recents" class="card"></div>
- </div>
- <aside><div class="sectionhead"><h2>Connections</h2></div>
- <div class="card stack"><div class="tag">PANEL HUB</div><h2 id="devtitle">Starting…</h2><div id="devbars"></div><div id="devnote"></div>
- <div class="row"><button data-page="panels" class="outline">Open Panels →</button><button data-page="midi">MIDI monitor</button></div></div>
- <div class="card poster"><img src="./art/weave.webp" alt=""><div class="tag">CREATOR TOOLS</div><h2>Build with AI</h2><p>Turn an idea into playable visuals and loops using your favorite AI.</p><button data-page="ai">Start creating ↗</button></div>
+ <div class="gallery" id="performances" role="group" aria-label="Open a live set"></div>
+ <aside class="shelf">
+ <section class="hub">
+ <div class="sectionhead"><h2>Panels</h2><span id="devtitle">Starting…</span></div>
+ <p id="devnote"></p>
+ <button class="shelf-link" id="openPanels" data-page="panels">Connect a hub</button>
+ <button class="shelf-link" data-page="midi">MIDI monitor</button>
+ </section>
+ <section><div class="sectionhead"><h2>Projects</h2></div>
+ <div id="recents"></div>
+ <button class="shelf-link" data-page="ai">Create with AI</button>
+ </section>
+ <a class="shelf-link guide" target="_blank" rel="noopener" href="./show-guide.html#en">Show setup guide</a>
  </aside></div></div>`
- $('starts').append(button('Open file…',chooseFiles),button('+ New project',newDoc,'mint'))
- if(!untitled)$('starts').prepend(button('Continue  →',()=>go('perform')))
+ $('starts').append(button('Open file',chooseFiles),button('New project',newDoc,'new-project'))
+ if(!untitled)$('starts').prepend(button('Resume',()=>go('perform'),'resume'))
  performances.forEach(({name,art,genre,bpm,scenes,tracks,key})=>{
   const tile=button('',()=>example(name,false,true),'art '+art)
-  const image=el('img'),over=el('div','over')
+  const image=el('img'),cover=el('span','cover'),info=el('span','set-info')
   image.alt='';image.src='./art/'+art+'.webp'
-  over.append(el('small','',key+' / '+genre.toUpperCase()),el('h2','',name),el('span','',art==='origin'?'Built-in pattern · No audio':bpm+' BPM · '+scenes+' scenes · '+tracks+' tracks'))
-  tile.append(image,over,el('i','','↗'))
+  tile.setAttribute('aria-keyshortcuts',key)
+  const shortcut=el('kbd','',key)
+  shortcut.setAttribute('aria-hidden','true')
+  cover.append(image,shortcut)
+  info.append(el('strong','',name),el('small','',art==='origin'?'Visual only':genre+' · '+bpm+' BPM'))
+  if(art!=='origin')tile.title=name+' · '+scenes+' scenes · '+tracks+' tracks'
+  tile.append(cover,info)
   $('performances').append(tile)
  })
  deviceInfo();recent()
@@ -480,7 +525,7 @@ function learn(target:string,manual=false){
 function mappings(){
  const wrap=el('div','mapping')
  const opts=targets(),dest=select('Destination',opts,opts[0][0])
- wrap.append(el('h1','','Connections'),note('These routes run on this computer. Use Hub graph to program panel-to-panel and MIDI behavior on the hub.'),
+ wrap.append(el('h1','','Connections'),note('Map knobs and MIDI to this project. For routes between devices, open Hub graph.'),
  row(dest,button('Learn',()=>learn(dest.value),'mint'),button('Restore four macros',()=>{p.bindings=defaultBindings();player.apply();changed(false,true);go('links')})))
  const group=el('div','maprows'),live=[]
  for(const b of p.bindings){
@@ -648,15 +693,20 @@ function showStatus(){
  if(!b)return
  const live=liveStatus(ctrl.state,ctrl.panel,output,player.playing||ctrl.external)
  const running=player.playing||ctrl.external
- const title=settingUp?'Connecting…':live?'●  '+live+'  ↗':running?'Connect show ↗':'▶  Start show'
+ const previewButton=$('previewPlay')
+ const label=patternsOnly||!hasScore(p.sound)?'Run visuals':'Play'
+ previewButton.hidden=running||settingUp
+ previewButton.disabled=player.busy||locked||!!handoff
+ if(previewButton.textContent!==label)previewButton.textContent=label
+ const title=settingUp?'Connecting…':live?'●  '+live+'  ↗':running?'Connect show ↗':'Start show'
  if(b.textContent!==title)b.textContent=title
  b.disabled=settingUp||!ready||locked
  b.className=live?'outline':'mint'
  const tip=settingUp?setupNote:live?output.display.asleep?'Screen asleep. Wake it in Panels → Map.':
-   'Turn a knob for sound and visuals. Press F in the screen window to fill the display.':
+   'Press F in the audience window for full screen.':
    setupNote||(ctrl.waiting!=null?'Waiting for panel #'+ctrl.waiting+'. It will resume automatically.':
-   running?'Connect your knobs and screen without restarting playback.':
-   'Connect your USB hub, open the audience screen and play. Use Play below for a solo preview.')
+   running?win&&!win.closed?'Press F in the audience window for full screen.':'Use Screen to open a separate audience window.':
+   (label==='Play'?'Play on this computer. ':'Run visuals without sound. ')+'Start show connects the USB hub and screen.')
  if(hint.textContent!==tip)hint.textContent=tip
 }
 function endSetup(note=''){
@@ -742,9 +792,20 @@ function advanceSetup(){
 function toggleLink(){p.sceneLink=!p.sceneLink;ctrl.take();changed(false,true)}
 function setAddress(name:string){
  const entry=performances.find(item=>item.name===name)
- if(entry)try{history.replaceState(null,'',entry.hash)}catch{}
+ sourceSet=entry?.name||''
+ try{
+  const url=new URL(location.href)
+  url.hash=entry?.hash||''
+  if(url.href!==location.href)history.replaceState(history.state,'',url.href)
+ }catch{
+  // Some file browsers disallow History writes even for fragment-only edits.
+  // An empty fragment triggers no load in openLink.
+  if(!entry&&location.protocol==='file:'&&location.hash)location.replace('#')
+ }
 }
 function activeSet(){
+ // An imported show file can still drive its installed pattern. Only the
+ // built-in examples get a public URL or a "Copy original" shortcut.
  return performances.findIndex(item=>item.name===p.name&&item.bpm===p.sound.bpm)
 }
 function setID(){return performances[activeSet()]?.art||''}
@@ -892,7 +953,7 @@ async function switchSet(index:number,sendPattern=true){
  const cue:Handoff={index,player:deck(),sendPattern}
  handoff=cue;lockChanges(true)
  try{
-  if(dirty){await persist();if(dirty)throw Error('Export the current project before switching.')}
+  if(dirty){await persist();if(dirty)throw Error('Choose Export now and confirm you have the file before switching.')}
   if(cue!==handoff)return
   const next=await bundledSet(target.name,loadURL)
   if(cue!==handoff)return
@@ -927,7 +988,7 @@ function perform(retained?:Dissolve){
  <aside class="card setlist">
  <div class="row"><h2 id="songTitle"></h2><div class="spacer"></div><button id="remix">Remix</button></div>
  <div id="sets"></div>
- <div class="launch"><button class="mint" id="startShow" aria-describedby="showHint">▶  Start show</button><p id="showHint" aria-live="polite"></p></div>
+ <div class="launch"><div class="showActions"><button id="previewPlay" aria-describedby="showHint">Play</button><button class="mint" id="startShow" aria-describedby="showHint">Start show</button></div><p id="showHint" aria-live="polite"></p></div>
  <div class="row" id="mode"></div><div class="row"><h3 id="scenesHeading">Scenes</h3><span id="transportBeat" class="mono"></span></div>
  <div id="songs"></div><div id="performBottom"></div>
  </aside></div>`
@@ -941,6 +1002,7 @@ function perform(retained?:Dissolve){
  drawSwitcher()
  $('songTitle').title=p.description||p.sound.tracks.length+' tracks · '+p.sound.bpm+' BPM'
  $('startShow').onclick=()=>attempt(()=>startShow())
+ $('previewPlay').onclick=()=>play()
  $('panelSync').onclick=panelDialog
  $('remix').onclick=()=>details(true)
  $('external').onclick=()=>screenAction(undefined,true)
@@ -1098,6 +1160,10 @@ window.addEventListener('keydown',e=>{
  if(dialog.open||e.isComposing||e.repeat)return
  const editing=(e.target as Element).closest?.('textarea,input:not([type=range]),select,[contenteditable=true]')
  const key=e.key.toLowerCase()
+ if(current==='home'&&!editing&&!locked&&!job&&!handoff&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){
+  const set=performances.find(item=>item.key===key)
+  if(set){e.preventDefault();attempt(()=>example(set.name,false,true));return}
+ }
  if(!editing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&setKey(key)){e.preventDefault();return}
  if(handoff){
   if(key==='x'&&!editing&&!e.ctrlKey&&!e.metaKey)stop()
@@ -1138,12 +1204,18 @@ function tick(now:number){
  if(player.playing)$('clock').textContent=(patternsOnly||player.visualOnly?'Visuals only':p.sound.bpm+' BPM')+'   '+player.position.bar+'.'+(player.position.beat+1)
 }
 function openLink(){
+ const blocked=importBlocked()
+ if(blocked){setAddress(sourceSet);notify(blocked);return}
  if(location.hash==='#rain'){
-  notify('After Rain has retired from Home. Open a saved copy in Your projects or choose Open file.')
+  setAddress(sourceSet)
+  notify('After Rain is no longer bundled. Open a saved copy in Projects or choose Open file.')
   return
  }
  const name=performances.find(item=>item.hash===location.hash)?.name
  if(name){
+  // Keep the previous address through confirmation, loading and cancellation.
+  // A successful handoff or replaceProject publishes the new address.
+  if(!untitled)setAddress(sourceSet)
   if(player.playing)modal('Switch to '+name+'?',note('The next set will fade in over '+fadeBars+' bars.'),button('Switch set',()=>{close();example(name)},'mint'))
   else if(isLive()||dirty)modal('Open '+name+'?',note('Switching projects will stop the current performance.'),button('Open example',()=>{close();example(name)},'mint'))
   else example(name)
@@ -1151,9 +1223,10 @@ function openLink(){
  }
  const addr=new URLSearchParams(location.hash.slice(1)).get('open')
  if(!addr)return
+ if(!untitled)setAddress(sourceSet)
  attempt(()=>{
   const u=urlFor(addr)
-  modal('Open shared project',note('Load a project from '+u.hostname+' for a local preview. Your hardware stays disconnected.'),
+  modal('Open shared project',note('Load the file from '+u.hostname+'? This replaces the current project and stops playback. An open audience screen will show the new visual. Connected inputs may still control it.'),
    button('Load preview',()=>{close();busy('Checking project…',async()=>openBytes(await loadURL(u)))},'mint'),
    note('If the host blocks direct downloads, download the .pfensemble file and use Open.'),button('Open file…',chooseFiles))
  })

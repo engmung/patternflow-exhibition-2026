@@ -1,35 +1,49 @@
 # Patternflow Ensemble
 
-[Launch](https://engmung.github.io/patternflow-exhibition-2026/) · [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) · [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) · [Neon Shift](https://engmung.github.io/patternflow-exhibition-2026/#neon) · [Origin](https://engmung.github.io/patternflow-exhibition-2026/#origin) · [Operator guide](public/START%20HERE.txt)
+One set of four knobs controls the picture and the music. You can play on a laptop, put the picture on a second screen, or use a Patternflow panel as the controller.
 
-Ensemble is a browser-based performance workspace for connected LED panels, MIDI, generative visuals and live loops. Chrome or Edge on a desktop is the primary target. The separate device console starts in simulation. Each project can run without a serial device or an external DAW.
+[Open Ensemble](https://engmung.github.io/patternflow-exhibition-2026/) · [Show setup](https://engmung.github.io/patternflow-exhibition-2026/show-guide.html#en) · [한국어 공연 준비](https://engmung.github.io/patternflow-exhibition-2026/show-guide.html#ko) · [Operator guide](public/START%20HERE.txt)
 
-### Working locally
+## Try it on a laptop
 
-Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. For the served production build, run `npm run preview`. The production build creates the offline web cache, icons, audio test helpers and the self-contained launcher. `npm run dev` starts the editor without the production service worker or Soundcheck bundle. Rebuild Christmas Eve with `node scripts/examples.mjs` using the adjacent frozen concert kit.
+1. Open [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) in desktop Chrome or Edge. Leave **Demo** and **Local only** as they are. You can play without a panel or a music app.
+2. At low volume, press **Play** in the bottom bar. Drag **K4 · Spark** up to add sleigh bells and light up the tree. Drag **K2 · Bloom** to open the branches into a spiral. Double-click a knob to reset it.
+3. Press **2** for Saturn Eclipse, **3** for Neon Shift or **1** to return. **0** fades to the silent Origin pattern. **X** stops playback.
 
-The portable distribution is the entire dist folder, including the runtime and all example files. Open **Open Ensemble.html** in the extracted folder. For web hosting, publish dist under HTTPS. Only the portable edition needs kits.js, portable.js and Open Ensemble.html. Serve all files with their original names. Keep the trailing slash in the site URL. A new service worker activates after windows using the previous version close.
+**On a TV or projector**, extend your desktop and click **Screen ↗** in Perform. Allow the popup, move the new window to the other display and press **F** there. The controls stay on the laptop. A standalone screen works without a hub.
 
-### Switching sets in Perform
+**Offline**, download [Ensemble-Portable.zip](https://raw.githubusercontent.com/engmung/patternflow-exhibition-2026/refs/heads/studio/ensemble-projects/ensemble-next/Ensemble-Portable.zip). Extract the entire folder, then open `Ensemble/Open Ensemble.html`. Keep the other files beside it. The four sets are included.
 
-Click a cover or press its number in Perform or the audience window. The keyboard numbers stay the same even when the installed pattern numbers differ across panels.
+**To move your work**, choose **Share → Export .pfensemble**. On another computer, use **Home → Open file**. **Save** keeps checkpoints in the current browser. To make your own version of a set, choose **Remix** in Perform.
+
+## Switch sets in Perform
+
+On Home, click a cover or press its number to open a set. The same keys switch sets in Perform and in the audience window. The keys stay the same even when the installed pattern numbers differ across panels.
 
 | Key | Set | K1 → K4 on screen | Sound controls | Default panel pattern |
 | --- | --- | --- | --- | --- |
-| 1 | Christmas Eve | Spin, Bloom, Palette, Spark | Groove, Room, Keys, Bells | `noel_portrait` (right knobs) or `noel_flip` (left) |
-| 2 | Saturn Eclipse | Tilt, Phase, Density, Roll | Strings, Light, Pulse, Space | `saturn_eclipse` |
-| 3 | Neon Shift | Speed, Spectrum, Traffic, Boost | Bass, Tone, Drums, Lift | `neon_shift` |
-| 0 | Origin | hue, speed, mode, freq | Silent | Built-in Origin |
+| 1 | [Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas) | Spin, Bloom, Palette, Spark | Groove, Room, Keys, Bells | `noel_portrait` (right knobs) or `noel_flip` (left) |
+| 2 | [Saturn Eclipse](https://engmung.github.io/patternflow-exhibition-2026/#saturn) | Tilt, Phase, Density, Roll | Strings, Light, Pulse, Space | `saturn_eclipse` |
+| 3 | [Neon Shift](https://engmung.github.io/patternflow-exhibition-2026/#neon) | Speed, Spectrum, Traffic, Boost | Bass, Tone, Drums, Lift | `neon_shift` |
+| 0 | [Origin](https://engmung.github.io/patternflow-exhibition-2026/#origin) | hue, speed, mode, freq | Silent | Built-in Origin |
 
 For music, choose **Internal → Play**. **Origin** contains no audio clips, so switching to it fades the music out. To keep every set silent, select **Visuals only**. If stopped, click **Run visuals** for timed transitions. Return to **Internal** to hear the active score. **Live MIDI** leaves playback to the external DAW and disables set switching.
 
 Choose **Fade** for 1, 2 or 4 bars of the outgoing set. Once the incoming set is ready, the transition begins on a bar line. Each deck keeps its own tempo and pitch. Both displays follow the same clock. The knob input, levels and mono setting carry over. Press **Esc** during loading to cancel or **X** to stop both decks. A stopped set opens without starting playback.
 
-### Linking installed panel patterns
+## Connect a physical panel
 
-Panel sync starts off. It sends only the chosen pattern number to each linked target. Select the knob input and optionally send knob changes back in **Perform input**.
+Use a compatible Ensemble hub and a paired panel. The panel ZIP contains patterns only. **Demo** lists simulated panels. Close any other console using the hub before connecting.
 
-1. Connect the hub in **Panels** using USB or Wi-Fi. In **Perform → Panel sync**, select a numbered physical panel and choose **Read patterns**. Demo lists simulated devices.
+1. Plug in the hub over USB and turn on the panel. For a quiet start, open **Origin**, leave **Internal** selected and click **Start show**. If a set is already playing, use **Connect show**. Allow the audience window and choose **Patternflow Ensemble** in the USB picker. For a network hub, connect in **Panels → Wi-Fi** first.
+2. Look for **Panel #1 → Screen #2** in Perform. Numbers vary. Turn a knob to check that the laptop follows. If you see **Local only**, click it and choose the physical panel. Choose **Auto** for a single panel.
+3. To send computer knob changes back, click the input in the bottom bar, check **Also send Perform changes to the selected panel** and choose the numbered panel again.
+
+### Switch the panel's own patterns
+
+Panel sync starts off. Enable it only if changing sets should also select patterns on the panel. You can use the knobs without installing anything.
+
+1. In **Perform → Panel sync**, select a numbered physical panel and choose **Read patterns**.
 2. Check the four assignments against that panel's inventory. The Christmas match prefers `noel_portrait` and falls back to `noel_flip`. Choose another installed item or **Keep pattern** to skip a key. Click **Link panel** and repeat for each target.
 3. To include the audience PC, use **Screen options** to connect its saved screen or add one to the hub. Wait for **Online**, return to **Panel sync** and choose **Link screen** under **PC · Screen #…**. The lowest-numbered linked panel supplies the screen's slot assignments. With the dialog closed in Perform, a new hub selection addressed to that screen can also select a PC set if exactly one key matches. Incoming selections do not echo back to the panels.
 4. Use **Sync current** to test. **Sent** acknowledges dispatch. **Confirmed** means the target reported the requested pattern. When you switch sets in Perform, linked targets receive the cue halfway through the fade, or on opening the set while stopped.
@@ -40,7 +54,11 @@ Assignments and recall permissions stay in the current connection and are exclud
 
 With **Pattern → Sync**, stepping through several slots quickly lands on the last one. A new panel selection replaces a pending set before the downbeat. If a fade is already starting or playing, **Up next** shows the final destination until the fade completes.
 
-The [show guide](public/show-guide.html) is available in English and Korean. Its offline copy sits beside Open Ensemble.html and Ensemble-Panel-Trio.zip in the portable edition.
+## Work on the app locally
+
+Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. Use `npm run preview` to serve that build. For editing, `npm run dev` starts the app without the production service worker or Soundcheck bundle. After editing `scripts/mark.mjs`, run `node scripts/mark.mjs` to refresh the development icons.
+
+The portable distribution is the entire `dist` folder. Keep its subfolders and filenames intact. When serving under HTTPS, only the portable edition needs `kits.js`, `portable.js` and `Open Ensemble.html`. Keep the trailing slash in the site URL. To activate an update, close every window using the old version before reopening Ensemble.
 
 ### Project sources
 
@@ -64,7 +82,7 @@ python scripts/saturn_score.py ../saturn-audio
 node scripts/saturn.mjs ../saturn-audio
 ```
 
-Christmas Eve uses the Winter live mixer profile. Its four knobs control groove, room depth, keyboard tone and bells. Projects without a mixer profile use the original processing. Open Soundcheck.html for a silent A/B comparison or Soundcheck.html#full for the full length of each Christmas scene. The performance clock starts the modulation on the first downbeat. The room and delay paths in Winter live have finite tails.
+Christmas Eve uses the Winter live mixer profile. Its four knobs control groove, room depth, keyboard tone and bells. Rebuild it with `node scripts/examples.mjs` using the adjacent `../Christmas-Live.zip` source kit. Projects without a mixer profile use the original processing. Open Soundcheck.html for a silent A/B comparison or Soundcheck.html#full for the full length of each Christmas scene. The performance clock starts the modulation on the first downbeat. The room and delay paths in Winter live have finite tails.
 
 ### App boundaries
 

@@ -173,13 +173,13 @@ export function mountAI(host:HTMLElement, api:any) {
   root.className='vx vx-ai'
   root.innerHTML=`
     <header class="vx-head">
-      <div><h2>AI workshop</h2><p>Copy a brief into your preferred AI tool. Bring its JSON response here for a private rehearsal.</p></div>
+      <div><h2>Create with AI</h2><p>Copy the prompt into your AI tool, then paste its JSON here.</p></div>
       <div class="vx-tools"><button data-id="rain">Try Lantern Ferry</button><button data-id="weave">Try Lumen Weave</button></div>
     </header>
     <div class="vx-columns">
       <div class="vx-stack">
         <section class="vx-card">
-          <div class="vx-tools"><h3>01　Describe the piece</h3>
+          <div class="vx-tools"><h3>Prompt</h3>
             <select data-id="scope" aria-label="What to generate">
               <option value="visual, sound and bindings">Full project</option>
               <option value="visual">Visual only</option>
@@ -187,18 +187,18 @@ export function mountAI(host:HTMLElement, api:any) {
               <option value="bindings">Connections only</option>
             </select>
           </div>
-          <textarea data-id="brief" aria-label="Creative brief" rows="3" maxlength="6000">Write a warm, lively winter gathering with interlocking 8- and 10-bar scenes. Let the four knobs move both the music and an elegant field of stars.</textarea>
+          <textarea data-id="brief" aria-label="Prompt" rows="3" maxlength="6000">Loop an 8-bar piano part against a 10-bar bell part. Use the fourth knob to add bells and brighten the stars.</textarea>
           <div class="vx-tools">
             <label class="vx-check"><input data-id="include" type="checkbox">Include current GLSL</label>
-            <button data-id="copy" class="vx-go">Copy request</button>
+            <button data-id="copy" class="vx-go">Copy prompt</button>
           </div>
-          <details data-id="request"><summary>Review request and schema</summary>
+          <details data-id="request"><summary>Full prompt and JSON format</summary>
             <textarea data-id="prompt" aria-label="Request and JSON contract" readonly rows="10"></textarea>
           </details>
-          <p data-id="privacy">No automatic upload. Review the request before sharing it. Audio files stay on this device.</p>
+          <p data-id="privacy">Ensemble only copies text. Audio stays on this device.</p>
         </section>
         <section class="vx-card">
-          <div class="vx-tools"><h3>02　Check the response</h3>
+          <div class="vx-tools"><h3>Response</h3>
             <input type="file" accept=".json,application/json" data-id="file" hidden>
             <button data-id="open">Open JSON</button>
           </div>
@@ -210,14 +210,14 @@ export function mountAI(host:HTMLElement, api:any) {
         </section>
       </div>
       <section class="vx-card vx-live">
-        <div class="vx-tools"><h3>03　Rehearse</h3><span class="vx-tag" data-id="tag">Current visual</span></div>
+        <div class="vx-tools"><h3>Preview</h3><span class="vx-tag" data-id="tag">Current visual</span></div>
         <div class="vx-stage" data-id="stage"></div>
         <div data-id="controls" class="vx-controls vx-small-controls"></div>
         <div class="vx-tools" data-id="player" hidden>
           <select aria-label="Preview scene" data-id="scene"></select>
           <button data-id="play">▶ Audition</button>
         </div>
-        <div class="vx-status" role="status" data-id="status">Check a response to preview its visual and audition loops. The project stays unchanged until you apply it.</div>
+        <div class="vx-status" role="status" data-id="status">Preview the response before applying changes.</div>
         <div data-id="details" class="vx-review"></div>
         <div class="vx-tools">
           <button data-id="revise" disabled>Request changes</button>
@@ -365,7 +365,7 @@ export function mountAI(host:HTMLElement, api:any) {
     player.stop()
     try {
       if (api.apply(patch)!==false) {
-        api.notify('Rehearsal applied to the project.')
+        api.notify('Project updated.')
         $('apply').disabled=true
       }
     } catch (e:any) { status(e.message,true) }
@@ -391,7 +391,7 @@ export function mountAI(host:HTMLElement, api:any) {
   $('revise').onclick=()=>{
     revision=JSON.stringify(readResponse(validText))
     $('brief').value=''
-    $('brief').placeholder='Describe what you want to change in this rehearsal…'
+    $('brief').placeholder='What should change?'
     $('brief').focus()
     $('privacy').textContent='The request includes your validated JSON draft. Choose a section to start a fresh request.'
     updatePrompt()
@@ -403,8 +403,8 @@ export function mountAI(host:HTMLElement, api:any) {
   }
   $('copy').onclick=async()=>{
     updatePrompt()
-    if (!$('brief').value.trim()) { $('brief').focus();api.notify('Write your creative brief first.');return }
-    try { await navigator.clipboard.writeText($('prompt').value);api.notify('Request copied. Paste it into your AI tool.') }
+    if (!$('brief').value.trim()) { $('brief').focus();api.notify('Enter a prompt first.');return }
+    try { await navigator.clipboard.writeText($('prompt').value);api.notify('Prompt copied.') }
     catch (_) {
       $('request').open=true
       $('prompt').select()

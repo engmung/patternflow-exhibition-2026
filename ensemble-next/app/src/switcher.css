@@ -14,7 +14,6 @@
 .sets-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
 .set-switcher .sets-tile{grid-template-rows:35px 30px;font-size:clamp(10px,3.3cqw,12px)}
 .set-switcher .sets-tile span{overflow-wrap:anywhere}
-@media(min-width:621px){.home .gallery{grid-template-columns:repeat(2,minmax(0,1fr))}.home .gallery .art{min-height:clamp(170px,26cqw,280px)}}
 .sets-tile{
   position:relative;isolation:isolate;overflow:hidden;
   display:grid;grid-template-rows:36px 27px;grid-template-columns:minmax(0,1fr);

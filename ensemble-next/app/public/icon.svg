@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-34 -66 416 416">
+  <title>Patternflow Ensemble</title>
+  <g fill="#101012"><rect x="-34" y="-66" width="416" height="416"/></g>
+  <g fill="#f4efe6">
+    <rect x="0" y="0" width="110" height="18"/>
+    <rect x="0" y="18" width="39" height="202"/>
+    <rect x="56" y="32" width="110" height="18"/>
+    <rect x="56" y="50" width="39" height="202"/>
+    <circle cx="276" cy="88" r="18"/>
+    <circle cx="330" cy="88" r="18"/>
+    <circle cx="276" cy="142" r="18"/>
+    <circle cx="330" cy="142" r="18"/>
+  </g>
+  <g fill="#e8552e"><rect x="112" y="64" width="110" height="220"/></g>
+</svg>

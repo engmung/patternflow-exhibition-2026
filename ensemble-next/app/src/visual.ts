@@ -371,7 +371,7 @@ export function mountVisual(host: HTMLElement, api: any) {
   root.className = 'vx vx-editor'
   root.innerHTML = `
     <header class="vx-head">
-      <div><h2>Visual studio</h2><p>Test a shader and its four controls before sending it to the screen.</p></div>
+      <div><h2>Visual editor</h2><p>Edits stay in the preview until you apply them.</p></div>
       <div class="vx-tools">
         <input type="file" accept=".glsl,.frag,.txt" data-id="file" hidden>
         <button data-id="open">Open GLSL</button><button data-id="export">Export GLSL</button>
@@ -384,7 +384,7 @@ export function mountVisual(host: HTMLElement, api: any) {
         <div class="vx-stage" data-id="stage"></div>
         <div class="vx-tools"><h3>Controls</h3><button data-id="follow" aria-pressed="true">Follow inputs</button></div>
         <div data-id="controls" class="vx-controls"></div>
-        <p>Drag to test locally. Follow inputs restores your live mappings. Learn assigns a controller to one visual parameter.</p>
+        <p>Drag to test. Choose Follow inputs to use the panel again.</p>
       </section>
       <section class="vx-card vx-source">
         <div class="vx-tools"><h3>Shader</h3><button data-id="restore">Reset draft</button></div>

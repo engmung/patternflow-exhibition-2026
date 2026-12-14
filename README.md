@@ -1,8 +1,20 @@
-# Patternflow in the field — cases, and the code they ran
+# Patternflow Ensemble
 
-[Patternflow](https://github.com/engmung/Patternflow) is an open-source LED panel with four knobs that plays generative patterns. This repository is where its outings are kept: each time it goes somewhere — an exhibition, an installation, an experiment — what ran there is put here whole, so that someone else can read it, rebuild it, or take a piece of it.
+[한국어](README.ko.md) · [Current app and performance kit](ensemble-next/README.md) · [Show setup guide](https://engmung.github.io/patternflow-exhibition-2026/show-guide.html#en)
 
-**One folder a case.** Each stands by itself: its own README, its own code, firmware, tools and notes, and its own word on licences. Nothing in one case needs another.
+Ensemble connects [Patternflow](https://github.com/engmung/Patternflow) panels and routes MIDI. It can also play music and visuals together in a browser.
+
+## Christmas on the big screen
+
+At the Seoul Design Startup Center networking party in December 2026, the four knobs on one panel controlled the music and the visuals on the big screen. [Watch it at the party](https://www.instagram.com/p/Dg68BQmyeos/).
+
+**[Open Christmas Eve](https://engmung.github.io/patternflow-exhibition-2026/#christmas)** in desktop Chrome or Edge. Press **Play**, then turn the fourth knob on screen. The tree sparkles and the sleigh bells come in. You can try this without a panel or Ableton Live.
+
+For a second display, click **Screen**, move the audience window to the display and press **F** in that window. To play offline, [download Ensemble-Portable.zip](https://raw.githubusercontent.com/engmung/patternflow-exhibition-2026/refs/heads/studio/ensemble-projects/ensemble-next/Ensemble-Portable.zip), extract the whole ZIP and open `Ensemble/Open Ensemble.html`.
+
+## Field archive
+
+These folders preserve the original setups. Each includes its own instructions and code. For the current browser app, use [`ensemble-next/`](ensemble-next/README.md).
 
 | Case | When | What it is | Folder |
 |---|---|---|---|
@@ -13,9 +25,9 @@
   <img src="exhibition_2026/media/demo.gif" width="300" alt="A hand turns the knobs of a Patternflow LED panel; the pattern on the LEDs changes as the knobs move">
 </p>
 
-## How the cases relate
+### How the festival setup grew out of Anbu
 
-Ensemble grew out of Anbu. At the show a second board, FlowLocal, ran the Wi-Fi and passed one panel's MIDI to a laptop; in Ensemble that board became the hub, and one panel became a room of them. The two share ideas and no files: each folder still builds and runs alone.
+At Anbu, a second board called FlowLocal ran the Wi-Fi and passed one panel's MIDI to a laptop. At Seoul Design Festival that board became the hub for a room of panels. Each archived setup builds and runs on its own.
 
 ## Adding a case
 
@@ -23,4 +35,4 @@ A new folder at the top (`<name>_<year>` for an event, a plain name for somethin
 
 ## Licences
 
-Code is MIT; documents, media, patterns and the Live set are CC BY-SA 4.0, and the six artists' patterns ask for credit to the artist as well. The details are per case: [`LICENSE.md`](LICENSE.md).
+Code is MIT. Documents, media, patterns and the Live set are CC BY-SA 4.0. For patterns based on the six artists' work, credit [the artist](exhibition_2026/CREDITS.md) as well. See [`LICENSE.md`](LICENSE.md) for details.

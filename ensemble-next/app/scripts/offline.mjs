@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import {build} from 'esbuild'
 import {createHash} from 'node:crypto'
 import {deflateSync} from 'node:zlib'
+import {markPixels,marks} from './mark.mjs'
 const out='dist/'
 const save=(name,value)=>fs.writeFile(out+name,value)
 const read=name=>fs.readFile(out+name)
@@ -53,7 +54,8 @@ await fs.unlink(out+'portable.css')
 await save('Open Ensemble.html',portable)
 await save('index.html',html.replace('<body>','<body data-examples="'+exampleDir+'">').replace('<head>', `<head><script>if(location.protocol==='file:')location.replace('./Open%20Ensemble.html'+location.hash)</script>`))
 await build({stdin:{contents:"import {unpack,decode} from './src/archive.ts';window.pfRead=b=>decode(unpack(b))",resolveDir:process.cwd()},bundle:true,format:'iife',minify:true,outfile:out+'read.js'})
-// Render the app's simple waveform mark as install icons, including PNG checksums.
+// Regenerate the same mark for the app, setup guide and installed app.
+for(const [name,svg] of Object.entries(marks))await save(name,svg)
 function icon(n){
  const uint=v=>{const b=Buffer.alloc(4);b.writeUInt32BE(v>>>0);return b}
  function chunk(name,b){
@@ -61,12 +63,7 @@ function icon(n){
   let c=-1;for(const x of d){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0)}
   return Buffer.concat([uint(b.length),d,uint(~c)])
  }
- const pixels=Buffer.alloc(n*(1+4*n)),strokes=[3,12,19,11,15,3]
- for(let i=0;i<n;i++)for(let j=0;j<n;j++){
-  const x=(j+.5)*64/n,y=Math.abs((i+.5)*64/n-32),z=i*(4*n+1)+j*4+1
-  const on=strokes.some((h,k)=>Math.hypot(x-12-8*k,Math.max(0,y-h))<2.5)
-  pixels.set(on?[16,21,23,255]:[141,255,208,255],z)
- }
+ const pixels=markPixels(n)
  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',Buffer.concat([uint(n),uint(n),Buffer.from([8,6,0,0,0])])),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))])
 }
 for(const n of [192,512])await save('icon-'+n+'.png',icon(n))
