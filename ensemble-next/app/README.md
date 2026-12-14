@@ -58,7 +58,7 @@ With **Pattern → Sync**, stepping through several slots quickly lands on the l
 
 Install Node 22.12+ or 24. From this directory run `npm ci`, `npm test`, then `npm run build`. Use `npm run preview` to serve that build. For editing, `npm run dev` starts the app without the production service worker or Soundcheck bundle. After editing `scripts/mark.mjs`, run `node scripts/mark.mjs` to refresh the development icons.
 
-The portable distribution is the entire `dist` folder. Keep its subfolders and filenames intact. When serving under HTTPS, only the portable edition needs `kits.js`, `portable.js` and `Open Ensemble.html`. Keep the trailing slash in the site URL. To activate an update, close every window using the old version before reopening Ensemble.
+The portable distribution is the entire `dist` folder. Keep its subfolders and filenames intact. When serving under HTTPS, only the portable edition needs `kits.js`, `portable.js` and `Open Ensemble.html`. Keep the trailing slash in the site URL. After an update finishes downloading, open a new tab for the new version. Existing performance windows keep running. Save your project before refreshing a tab.
 
 ### Project sources
 

@@ -73,9 +73,7 @@ for(const path of paths)hash.update(path).update(await read(path))
 const stamp=hash.digest('hex').slice(0,14)
 await save('sw.js',[
  'const name="ensemble-'+stamp+'",list='+JSON.stringify(paths.map(p=>'./'+p)),
- 'self.addEventListener("install",e=>e.waitUntil(caches.open(name).then(c=>c.addAll(list.map(url=>new Request(url,{cache:"reload"}))))))',
- 'self.addEventListener("activate",e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith("ensemble-")&&k!==name)await caches.delete(k);await clients.claim()})()))',
- 'self.addEventListener("fetch",e=>{const r=e.request;if(r.method!=="GET"||new URL(r.url).origin!==location.origin)return;e.respondWith((async()=>{const c=await caches.open(name);const cached=await c.match(r,{ignoreSearch:true});if(cached)return cached;if(r.mode==="navigate"&&new URL(r.url).pathname===new URL(self.registration.scope).pathname)return c.match("./index.html");return fetch(r)})())})'
+ await fs.readFile(new URL('./offline-worker.js',import.meta.url),'utf8')
 ].join(';\n'))
 console.log('Ensemble',stamp,'·',paths.length,'offline files ·',Object.keys(kits).length,'projects')
 

@@ -1150,7 +1150,27 @@ function preferences(){
  wrap.append(el('h2','','On this computer'),note('Connect USB or Wi-Fi in Panels. Perform follows a single physical panel automatically. With several panels, select an input in the footer. Choose Local only to ignore hardware knobs.'))
  const hint=note(location.protocol==='file:'?'Keep the whole folder together. Use a hosted HTTPS copy for installation and public links.':'Checking the offline cache…')
  wrap.append(hint);page.append(wrap)
- if(location.protocol!=='file:')caches.keys().then(keys=>hint.textContent=keys.some(x=>x.startsWith('ensemble-'))?'Offline files cached. Reopen after closing the other Ensemble windows to apply updates.':'The offline cache has not finished downloading.').catch(()=>{})
+ if(location.protocol!=='file:'){
+  const missing='Offline files unavailable. Keep a portable copy.'
+  if(!('serviceWorker' in navigator)||!('caches' in window))hint.textContent=missing
+  else navigator.serviceWorker.getRegistration().then(reg=>{
+   if(!reg){hint.textContent=missing;return}
+   const worker=reg.installing||reg.waiting||reg.active
+   if(!worker){hint.textContent=missing;return}
+   function checkCache(){
+    if(worker.state==='redundant'){hint.textContent=missing;return}
+    if(worker.state!=='activated'){
+     hint.textContent='Downloading offline files…'
+     worker.addEventListener('statechange',checkCache,{once:true})
+     return
+    }
+    caches.match(new URL('index.html',reg.scope)).then(cached=>{
+     hint.textContent=cached?'Offline files ready. Open a new tab for updates. This window keeps running.':missing
+    }).catch(()=>hint.textContent=missing)
+   }
+   checkCache()
+  }).catch(()=>hint.textContent=missing)
+ }
 }
 document.addEventListener('click',e=>{
  const target=(e.target as Element).closest?.('[data-page]') as HTMLElement
