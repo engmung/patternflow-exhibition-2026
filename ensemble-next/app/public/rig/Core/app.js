@@ -444,7 +444,7 @@
     scnNoteSet(obj);                      // a knob set from here: looked at against the scene the panels are in
     if (!UNDO.applying && !DID.quiet) didSend(obj);      // what Undo or Arrange sends is said once, as that
     const text = JSON.stringify(obj);
-    if ($('log-raw').checked) log('me', '→ ' + text);
+    if ($('log-raw').checked) log('me', '→ ' + (obj.pass ? JSON.stringify({ ...obj, pass: '…' }) : text));
     if (S.transport) S.transport.send(text);
   }
 
@@ -881,6 +881,8 @@
     if ($('log-raw').checked && m.t !== 'p' && m.t !== 'hub' && m.t !== 'hb' && m.t !== 'hk' && m.t !== 'nv' && m.t !== 'mi' && m.t !== 'midiout' && m.t !== 'mem' && m.t !== 'dg' && !(m.t === 'setup' && m.op === 'net')) log('raw', '← ' + text);
     switch (m.t) {
       case 'hello':
+        wfHello();
+        if (S.mode === 'demo') fakeNet('{"c":"net"}');
         linkHeard();
         log('', `Hub: protocol ${m.proto}${m.fw ? ', firmware ' + m.fw : ''}${m.ssid ? ', Wi-Fi ' + m.ssid : ''}`);
         if (S.page === 'nodes') setTimeout(ngOpen, 300);      // a hub (again): what does it run, and watch it
@@ -908,6 +910,7 @@
       case 'scene': case 'scenep': scnContentLine(m); break;                                                  // a scene's content, for this console's copy
       case 'wires': S.wires = m.m || []; renderInspector(); break;
       case 'setup': suLine(m); break;
+      case 'net': wfLine(m); break;
       case 'midiout': S.midiOut = m; renderStats(); break;
       case 'mem': S.mem = m; renderStats(); break;
       case 'usb': log('', 'USB: ' + JSON.stringify(m.d)); break;
@@ -976,6 +979,7 @@
       case 'err':
         if (m.c === 'dg') { rig?.screenLine(m); break; }
         if (m.c === 'graph') ngLine(m);
+        if (m.c === 'net') wfErr(m.m);
         log('err', `${m.c}: ${m.m}`);
         toast(m.m);
         break;
@@ -3926,6 +3930,12 @@
       }
       return json(200, { ok: true });
     }
+    if (path === '/api/wifi' || path === '/api/wifi/boot') {
+      const nets = p.wifi || (p.wifi = ['PatternflowEnsemble']), sent = new URLSearchParams(new TextDecoder().decode(body));
+      if (m.m === 'POST' && sent.get('ssid') && !nets.includes(sent.get('ssid'))) nets.push(sent.get('ssid'));
+      if (m.m === 'DELETE') p.wifi = nets.filter((n) => n !== new URLSearchParams(m.path.split('?')[1] || '').get('ssid'));
+      return json(200, { ok: true, bootIdx: 0, networks: p.wifi.map((ssid) => ({ ssid })) });
+    }
     if (m.m === 'POST' && path === '/api/wifi/reboot') { p.born = performance.now(); return json(200, { ok: true }); }
     // The player. What plays is only a pattern that changes every two seconds (fakeShowsTick).
     const showStatus = () => {
@@ -5549,6 +5559,7 @@
     const due = panels.filter((p) => suRow(p.uid).checked).length;
     $('su-update').disabled = SU.busy || !SU.image || !due || !S.connected;
     $('su-update').textContent = !SU.image ? 'Choose firmware.bin first' : due ? `Put ${SU.image.version} on ${nOf(due, 'panel')}` : 'Update the ticked panels';
+    wfRender();
   }
 
   async function suOpen() {
@@ -5563,8 +5574,338 @@
     suRender();
   }
 
+  // ── Setup: which Wi-Fi the hub and the panels are on ───────────────────
+  // The hub's own hotspot, or the room's Wi-Fi. The hub decides by itself
+  // when to give the room's up (core/pfe_air.h). A panel goes after it to any
+  // network it knows, so the panels are given the room's first, stored and
+  // not joined, and then the hub is sent there. The network a panel starts
+  // from stays the hub's hotspot: that is where it looks for the hub when the
+  // room's Wi-Fi has gone.
+  const WF = { net: null, list: [], looking: false, busy: false, moving: false, stop: false, typed: false, good: null, rows: new Map(), without: [], wait: null, said: '', of: '' };
+  const wfRow = (uid) => { if (!WF.rows.has(uid)) WF.rows.set(uid, { text: '', tone: '' }); return WF.rows.get(uid); };
+  const wfHere = (uid) => [...S.panels.values()].find((p) => p.uid === uid && p.on);
+  const wfIds = (uids) => {
+    const ids = uids.map((uid) => ([...S.panels.values()].find((p) => p.uid === uid) || { id: '?' }).id);
+    return ids.length === 1 ? `Panel ${ids[0]}` : `Panels ${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`;
+  };
+  // Where a hub is, as one word to compare. A sentence in the box is about the place the hub was at when it was said.
+  const wfPlace = (n) => (!n ? '' : n.at === 'room' ? `room ${n.room}` : n.at);
+  function wfSay(text, tone) {
+    const el = $('wf-status');
+    WF.said = text ? wfPlace(WF.net) : '';
+    el.textContent = text || '';
+    el.style.color = tone === 'bad' ? 'var(--bad)' : tone === 'ok' ? 'var(--ok)' : '';
+  }
+
+  // What a panel knows, by name: a panel gives no password back.
+  async function wfKnows(uid) {
+    const r = await panelHttp(uid, 'GET', '/api/wifi', { timeout: 8000 });
+    if (r.status !== 200 || !r.json) throw new Error(`It did not say which Wi-Fi it knows (HTTP ${r.status})`);
+    return { names: (r.json.networks || []).map((n) => n && n.ssid), boot: r.json.bootIdx };
+  }
+  const wfForm = (fields) => ({ headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new TextEncoder().encode(new URLSearchParams(fields).toString()), timeout: 8000, retry: 2 });
+  // The room's Wi-Fi into one panel. -> whether it is new to it. One that
+  // knows it already keeps the password it has, until the hub has been on
+  // that Wi-Fi with this one: a slip of the finger is not to cost a panel a
+  // password that was right.
+  async function wfGive(uid, name, pass, proven) {
+    let has = await wfKnows(uid);
+    const fresh = !has.names.includes(name);
+    if (fresh && pass == null) throw new Error('It does not know this Wi-Fi yet. Type the password once more');
+    if (fresh || proven) {
+      const r = await panelHttp(uid, 'POST', '/api/wifi', wfForm({ ssid: name, pass }));
+      if (r.status !== 200) throw new Error(`It did not take the Wi-Fi: ${(r.json && r.json.error) || 'HTTP ' + r.status}`);
+      has = await wfKnows(uid);
+    }
+    const own = has.names.indexOf(WF.net.own);
+    if (own < 0 || !has.names.includes(name)) throw new Error('Its list of Wi-Fi is not what it should be. Look at it on the panel\'s own page');
+    if (has.boot !== own) {
+      const r = await panelHttp(uid, 'POST', '/api/wifi/boot', wfForm({ bootIdx: own }));
+      if (r.status !== 200) throw new Error(`It could not be told to start from the hub's hotspot (HTTP ${r.status})`);
+    }
+    return fresh;
+  }
+  // Off those panels again: the hub did not get onto that Wi-Fi.
+  async function wfTakeBack(uids, name) {
+    await mapLimit(uids, 2, async (uid) => {
+      const until = performance.now() + 40000;
+      while (!wfHere(uid) && performance.now() < until && S.connected) await sleep(500);
+      try {
+        await panelHttp(uid, 'DELETE', '/api/wifi?ssid=' + encodeURIComponent(name), { timeout: 8000 });
+        wfRow(uid).text = '';
+      } catch (_) {
+        wfRow(uid).text = `Still has ${name} in its list`;
+      }
+      wfRender();
+    });
+  }
+
+  // Tells the hub to go somewhere. -> what it says once it is there, or has given up.
+  function wfMove(line, want, secs) {
+    return new Promise((resolve) => {
+      let begun = false;
+      const done = (m) => { clearTimeout(timer); WF.wait = null; resolve(m); };
+      const timer = setTimeout(() => done({ at: '', m: 'the hub does not answer' }), secs * 1000);
+      WF.wait = (m) => {
+        if (m.at === want && !m.try) done(m);
+        else if (m.try) begun = true;
+        else if (m.at === '' || (begun && m.at !== 'none')) done(m);
+      };
+      send(line);
+    });
+  }
+  // The panels, after the hub has moved. -> the ones that have not come along.
+  async function wfFollow(uids, at, secs) {
+    for (const uid of uids) Object.assign(wfRow(uid), { text: 'On its way …', tone: '' });
+    wfRender();
+    await sleep(S.mode === 'demo' ? 400 : 4000);          // for three seconds the hub still counts one as here that is not
+    const until = performance.now() + secs * 1000;
+    let left = uids;
+    while (performance.now() < until && S.connected && WF.net && WF.net.at === at) {
+      left = uids.filter((uid) => !wfHere(uid));
+      for (const uid of uids) Object.assign(wfRow(uid), left.includes(uid) ? { text: 'On its way …', tone: '' } : { text: 'Here', tone: 'ok' });
+      wfRender();
+      if (!left.length) break;
+      await sleep(500);
+    }
+    for (const uid of left) Object.assign(wfRow(uid), { text: 'Has not come along', tone: 'bad' });
+    return left;
+  }
+
+  async function wfGo(anyway) {
+    const net = WF.net;
+    if (WF.busy || !net || !S.connected) return;
+    const typed = $('wf-name').value, name = WF.list.some((n) => n.ssid === typed) ? typed : typed.trim();
+    const heard = WF.list.find((n) => n.ssid === name), good = WF.good && WF.good.name === name ? WF.good.pass : null;
+    let pass = $('wf-pass').value;
+    if (!pass) pass = good != null ? good : name === net.kept ? null : '';
+    let why = '';
+    if (!name) why = 'Which Wi-Fi? Press Look around, or type its name';
+    else if (name === net.own) why = 'That is the hub\'s own hotspot';
+    else if (new TextEncoder().encode(name).length > 32) why = 'That is longer than the name of a Wi-Fi can be';
+    else if (heard && heard.lock === 2) why = `${name} asks for a user name as well. The hub and the panels cannot join such a Wi-Fi`;
+    else if (pass ? pass.length < 8 || pass.length > 63 : pass != null && heard && heard.lock) why = 'The password has 8 to 63 characters';
+    if (why) { wfSay(why, 'bad'); $(name ? 'wf-pass' : 'wf-name').focus(); return; }
+
+    const panels = patPanels().map((p) => p.uid).filter((uid) => !anyway || !WF.without.includes(uid));
+    const fresh = [], failed = [];
+    WF.busy = true;
+    WF.stop = false;
+    WF.rows.clear();
+    try {
+      wfSay(panels.length ? `Giving ${name} to ${nOf(panels.length, 'panel')} …` : '');
+      wfRender();
+      await mapLimit(panels, 3, async (uid) => {
+        const row = wfRow(uid);
+        row.text = 'Giving it the Wi-Fi …';
+        wfRender();
+        try {
+          if (await wfGive(uid, name, pass, good != null && good === pass)) fresh.push(uid);
+          Object.assign(row, { text: 'Knows it', tone: 'ok' });
+        } catch (e) {
+          failed.push(uid);
+          Object.assign(row, { text: e.message, tone: 'bad' });
+          log('err', `Wi-Fi, ${wfIds([uid])}: ${e.message}`);
+        }
+        wfRender();
+      });
+      WF.without = failed;
+      if (failed.length) { wfSay(`${wfIds(failed)} did not take it, so nothing has moved. Try again, or move without`, 'bad'); return; }
+
+      WF.moving = true;
+      wfSay(`The hub is getting onto ${name} …`);
+      wfRender();
+      let said = await wfMove({ c: 'net', op: 'room', ssid: name, ...(pass == null ? {} : { pass }) }, 'room', 45);
+      let left = [];
+      if (said.at === 'room') {
+        if (pass != null) WF.good = { name, pass };
+        $('wf-pass').value = '';
+        wfSay(`The hub is on ${name}. The panels are on their way …`);
+        left = await wfFollow(panels, 'room', 100);
+        if (WF.net && WF.net.at !== 'room') said = WF.net;
+      }
+      if (said.at === 'room') {
+        if (left.length) wfSay(`${wfIds(left)} did not come along to ${name}. Go back to the hub's hotspot and move once more: then every panel gets this password afresh`, 'bad');
+        else wfSay(`Everything is on ${name}.` + (panels.length ? ' The address beside a panel opens its page, for anyone on that Wi-Fi' : ''), 'ok');
+        log(left.length ? 'err' : '', `Wi-Fi: the hub and ${panels.length - left.length} of ${nOf(panels.length, 'panel')} are on ${name}`);
+        return;
+      }
+      wfSay(WF.stop ? 'Back on the hub\'s hotspot' : `${name}: ${said.m || 'the hub did not get onto it'}. The hub stays on its own hotspot`, WF.stop ? '' : 'bad');
+      await wfFollow(panels, 'own', 60);
+      await wfTakeBack(fresh, name);
+    } finally {
+      WF.busy = WF.moving = false;
+      wfRender();
+    }
+  }
+
+  async function wfOwn() {
+    if (!WF.net || !S.connected) return;
+    if (WF.busy) {                       // on the way to the room's: turn round, and wfGo sees to the rest
+      if (WF.moving) { WF.stop = true; send({ c: 'net', op: 'own' }); }
+      return;
+    }
+    const panels = WF.net.at === 'room' ? patPanels().map((p) => p.uid) : [];
+    WF.busy = true;
+    WF.rows.clear();
+    try {
+      wfSay('The hub opens its hotspot …');
+      wfRender();
+      const said = await wfMove({ c: 'net', op: 'own' }, 'own', 20);
+      if (said.at !== 'own') { wfSay(said.m || 'The hub did not open its hotspot', 'bad'); return; }
+      const left = await wfFollow(panels, 'own', 90);
+      if (left.length) wfSay(`${wfIds(left)} did not come back to the hub's hotspot. Switch it off and on`, 'bad');
+      else wfSay('Everything is on the hub\'s own hotspot', 'ok');
+    } finally {
+      WF.busy = false;
+      wfRender();
+    }
+  }
+
+  // A hub said hello. Where it is comes in a line of its own, from a hub that can move. What was
+  // heard and typed for another hub, the demo's say, is of no use to this one.
+  function wfHello() {
+    WF.net = null;
+    if (WF.of === S.mode) return;
+    WF.of = S.mode;
+    WF.list = [];
+    WF.typed = false;
+    $('wf-name').value = $('wf-pass').value = '';
+  }
+  // The hub's lines about it.
+  function wfLine(m) {
+    if (m.op === 'scan') {
+      WF.looking = false;
+      WF.list = (m.list || []).filter((n) => n && n.ssid);
+      if (m.m) wfSay(m.m, 'bad');
+      else wfSay(WF.list.length ? '' : 'No Wi-Fi heard. The hub and the panels hear 2.4 GHz only', 'bad');
+      wfRender();
+      return;
+    }
+    const before = WF.net;
+    WF.net = m;
+    if (before && before.at === 'room' && m.at !== 'room' && m.m && !WF.busy) {       // by itself, perhaps in the middle of a show
+      const what = `The hub is back on its own hotspot. ${m.not}: ${m.m}`;
+      WF.rows.clear();
+      wfSay(what, 'bad');
+      toast(what);
+    } else if (!WF.busy && WF.said && WF.said !== wfPlace(m)) {       // it moved without this page (a restart, another hub), so what the box says is over
+      WF.rows.clear();
+      wfSay('');
+    }
+    if (!before && !WF.busy && m.at === 'own' && m.m) wfSay(`${m.not}: ${m.m}`, 'bad');      // what happened while no console was looking
+    if (WF.wait) WF.wait(m);
+    wfRender();
+  }
+  function wfErr(why) {
+    WF.looking = false;
+    wfSay(why, 'bad');
+    if (WF.wait) WF.wait({ at: '', m: why });
+    wfRender();
+  }
+
+  function wfRender() {
+    const n = WF.net;
+    $('wf-group').hidden = !n;           // a hub from before it could move says nothing of this
+    if (!n || S.page !== 'setup') return;
+    const room = n.at === 'room', cable = S.mode !== 'wifi', name = $('wf-name');
+    $('wf-at').textContent = n.try ? `Getting onto ${n.room} …` : room ? `On ${n.room}, as ${n.ip}` : n.at === 'own' ? `On the hub's hotspot, ${n.own}` : 'Its hotspot opens in a moment';
+    if (!WF.typed && !name.value && n.kept) name.value = n.kept;
+    const same = name.value.trim() === n.kept && n.kept !== '';
+    $('wf-pass').placeholder = same ? 'The hub has it' : '';
+    name.disabled = $('wf-pass').disabled = WF.busy || !cable;
+    $('wf-scan').disabled = WF.busy || WF.looking || !S.connected;
+    $('wf-scan').textContent = WF.looking ? 'Looking …' : 'Look around';
+    $('wf-go').disabled = WF.busy || !S.connected || !cable || !name.value.trim() || (room && same && !$('wf-pass').value);
+    $('wf-go').textContent = WF.busy ? 'Moving …' : 'Move to the room\'s Wi-Fi';
+    const skip = !WF.busy && WF.without.length > 0;
+    $('wf-skip').hidden = !skip;
+    if (skip) $('wf-skip').textContent = `Move without ${wfIds(WF.without).toLowerCase()}`;
+    $('wf-own').hidden = !(room || n.try || n.start === 'room');
+    $('wf-own').disabled = !S.connected || !cable || (WF.busy && !WF.moving);
+    $('wf-own').textContent = room || n.try ? 'Back to the hub\'s hotspot' : 'Stay on the hub\'s hotspot';
+    $('wf-next').hidden = cable && !(n.at === 'own' && n.start === 'room' && !n.try);
+    $('wf-next').textContent = !cable ? 'Moving is for a console on the USB cable: this one would cut itself off.' : `When the hub starts next, it looks for ${n.kept} again.`;
+
+    const nets = $('wf-nets');
+    nets.textContent = '';
+    nets.hidden = !WF.list.length;
+    for (const w of WF.list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn small toggle';
+      b.textContent = `${w.ssid}  ${w.rssi}`;
+      b.setAttribute('aria-pressed', String(w.ssid === name.value));
+      b.disabled = WF.busy || !cable || w.lock === 2;
+      b.title = w.lock === 2 ? 'Asks for a user name as well: not for the hub and the panels' : w.lock ? 'With a password' : 'Open, no password';
+      b.addEventListener('click', () => {
+        WF.typed = true;
+        name.value = w.ssid;
+        $('wf-pass').value = '';
+        wfSay('');
+        wfRender();
+        if (w.lock) $('wf-pass').focus();
+      });
+      nets.append(b);
+    }
+
+    const ul = $('wf-panels');
+    ul.textContent = '';
+    for (const p of [...S.panels.values()].filter((q) => !isScreen(q)).sort((a, b) => a.id - b.id)) {
+      const row = WF.rows.get(p.uid), at = room && p.on && p.ip;
+      if (!at && !(row && row.text)) continue;
+      const li = document.createElement('li'), lab = document.createElement('label'), num = document.createElement('b'), called = document.createElement('span');
+      num.textContent = p.id;
+      called.className = 'name';
+      called.textContent = p.n || 'Panel ' + p.id;
+      lab.append(num, called);
+      const state = document.createElement(at ? 'a' : 'span');
+      state.className = 'state ' + (at ? 'mono' : row.tone);
+      state.textContent = at ? p.ip : row.text;
+      if (at) { state.href = `http://${p.ip}/patterns`; state.target = '_blank'; state.rel = 'noopener noreferrer'; }
+      li.append(lab, state);
+      ul.append(li);
+    }
+  }
+
+  function wireWifi() {
+    $('wf-form').addEventListener('submit', (ev) => { ev.preventDefault(); wfGo(false); });
+    $('wf-skip').addEventListener('click', () => wfGo(true));
+    $('wf-own').addEventListener('click', wfOwn);
+    $('wf-scan').addEventListener('click', () => {
+      WF.looking = true;
+      wfSay('');
+      wfRender();
+      send({ c: 'net', op: 'scan' });
+      setTimeout(() => { if (WF.looking) wfErr('The hub did not answer'); }, 16000);
+    });
+    $('wf-name').addEventListener('input', () => { WF.typed = true; WF.without = []; wfRender(); });
+    $('wf-pass').addEventListener('input', wfRender);
+    $('wf-show').addEventListener('change', () => { $('wf-pass').type = $('wf-show').checked ? 'text' : 'password'; });
+  }
+
+  // The demo's hub goes wherever it is told.
+  const fakeWifi = { at: 'own', own: 'PatternflowEnsemble', room: '', ip: '192.168.66.1', kept: '', start: 'own' };
+  function fakeNet(text) {
+    const say = (ms, more) => setTimeout(() => { if (S.mode === 'demo') { Object.assign(fakeWifi, more); onLine(JSON.stringify({ t: 'net', ...fakeWifi })); } }, ms);
+    if (!text.startsWith('{"c":"net"')) return false;
+    let m;
+    try { m = JSON.parse(text); } catch (_) { return true; }
+    if (m.op === 'scan') {
+      setTimeout(() => onLine(JSON.stringify({ t: 'net', op: 'scan', seen: 3, list: [{ ssid: 'Workshop', rssi: -48, lock: 1 }, { ssid: 'Guests', rssi: -61, lock: 0 }, { ssid: 'eduroam', rssi: -70, lock: 2 }] })), 900);
+    } else if (m.op === 'room') {
+      const name = m.ssid || fakeWifi.kept;
+      setTimeout(() => onLine(JSON.stringify({ t: 'net', ...fakeWifi, room: name, try: 1 })), 40);
+      say(1500, { at: 'room', room: name, ip: '10.0.0.20', kept: name, start: 'room' });
+    } else if (m.op === 'own') say(300, { at: 'own', room: fakeWifi.kept, ip: '192.168.66.1', start: 'own' });
+    else say(40);
+    return true;
+  }
+
   // The demo has no radio: two hotspots that are not there, and a hub that says it went.
   function fakeSetup(text) {
+    if (fakeNet(text)) return true;
     if (!text.startsWith('{"c":"setup"')) return false;
     let m;
     try { m = JSON.parse(text); } catch (_) { return true; }
@@ -5582,6 +5923,7 @@
   }
 
   function wireSetup() {
+    wireWifi();
     calibration = panelSettings();
     $('page-setup').addEventListener('click', () => setPage('setup'));
     $('su-scan').addEventListener('click', () => {

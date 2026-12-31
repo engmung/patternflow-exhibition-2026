@@ -30,8 +30,8 @@
 // take 15 (ESP_WIFI_MAX_CONN_NUM), but the hotspot's DHCP server remembers
 // only eight leases (CONFIG_LWIP_DHCPS_MAX_STATION_NUM=8 in the Arduino
 // core's build) and forgets the oldest when a ninth device asks, so two
-// panels can end up with one address. For more than eight panels use router
-// mode, below.
+// panels can end up with one address. For more than eight panels use a
+// router, below.
 #ifndef HUB_AP_MAX_CONN
 #  define HUB_AP_MAX_CONN 10
 #endif
@@ -54,14 +54,17 @@
 #  define HUB_AP_INACTIVE_S 30
 #endif
 
-// ── Router mode ─────────────────────────────────────────────
-// Define HUB_STA_SSID / HUB_STA_PASS (hub_secrets.h) and the hub joins that
-// network instead of opening a hotspot. The panels join the same router and
-// find the hub by broadcast, so nothing else changes - and an ordinary
-// router has neither of the limits above.
+// ── The room's Wi-Fi ────────────────────────────────────────
+// Instead of its hotspot the hub can be on a Wi-Fi that is there already,
+// the venue's or a router brought along. The console's Setup page sends it
+// there and back (core/pfe_air.h), and the hub keeps the network in flash.
+// The panels join the same network and find the hub by broadcast, so
+// nothing else changes, and an ordinary router has neither of the limits
+// above. HUB_STA_SSID / HUB_STA_PASS in hub_secrets.h are what a hub starts
+// with that no console has told anything yet.
 
 // ── Names ───────────────────────────────────────────────────
-// http://pf-ensemble.local/ in router mode, and the USB port's name.
+// http://pf-ensemble.local/ on the room's Wi-Fi, and the USB port's name.
 #ifndef HUB_HOSTNAME
 #  define HUB_HOSTNAME "pf-ensemble"
 #endif

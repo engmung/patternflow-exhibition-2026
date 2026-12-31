@@ -199,7 +199,7 @@ details.more[open] > summary { margin-bottom: 8px; }
 .row .val { width: 62px; flex: none; text-align: right; color: var(--muted); font-size: 12.5px; }
 .note { color: var(--faint); font-size: 12px; margin: 0; }
 input[type="range"] { width: 100%; accent-color: var(--led); margin: 0; }
-input[type="text"], input[type="number"], select {
+input[type="text"], input[type="password"], input[type="number"], select {
   border: 1px solid var(--rule); background: var(--cream); border-radius: 6px; padding: 4px 7px; min-width: 0; width: 100%; }
 .row input[type="number"] { flex: 1; width: auto; padding: 4px 5px; appearance: textfield; -moz-appearance: textfield; }
 .row input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
@@ -1029,7 +1029,21 @@ dialog.studio[open] { display: flex; flex-direction: column; }
 </main>
 
 <main class="pats" id="setup-page" hidden lang="en">
-  <section class="col" aria-label="New panels">
+  <section class="col" aria-label="Wi-Fi and new panels">
+    <div class="group" id="wf-group" hidden>
+      <div class="pat-head"><h2>Wi-Fi</h2><span class="note" id="wf-at"></span></div>
+      <p class="note">The hub and its panels are on one Wi-Fi together: the hub's own hotspot, or the room's. On the room's, a phone there can open a panel's page and send it a pattern while the ensemble plays. If that Wi-Fi does not let the hub on, or goes away later, the hub is on its hotspot by itself and the panels follow. A move takes up to a minute, and the panels do not hear each other meanwhile: before a show, not during one.</p>
+      <form class="group" id="wf-form">
+        <div class="row"><label for="wf-name">Network</label><input type="text" id="wf-name" class="grow" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="The room's Wi-Fi, 2.4 GHz"><button type="button" class="btn" id="wf-scan">Look around</button></div>
+        <div class="actions" id="wf-nets" hidden></div>
+        <div class="row"><label for="wf-pass">Password</label><input type="password" id="wf-pass" class="grow" autocomplete="off" autocapitalize="off" spellcheck="false"><label class="check"><input type="checkbox" id="wf-show"> Show</label></div>
+        <button type="submit" class="btn primary" id="wf-go" disabled>Move to the room's Wi-Fi</button>
+        <div class="actions"><button type="button" class="btn" id="wf-skip" hidden></button><button type="button" class="btn" id="wf-own" hidden></button></div>
+      </form>
+      <p class="note" id="wf-next" hidden></p>
+      <ul class="pat-panels" id="wf-panels"></ul>
+      <p class="note" id="wf-status" role="status"></p>
+    </div>
     <div class="group">
       <div class="pat-head"><h2>New panels</h2><button type="button" class="btn" id="su-scan">Look for new panels</button></div>
       <p class="note">A panel that knows no Wi-Fi starts a hotspot of its own: <span class="mono">patternflow-</span> and four digits. The hub goes onto that hotspot, gives the panel the hub's Wi-Fi, and comes back. While it is away, some ten seconds for each panel, the panels already here lose the hub and find it again. So this is for before a show, not during one.</p>
@@ -1311,6 +1325,7 @@ dialog.studio[open] { display: flex; flex-direction: column; }
       <h3>New panels and firmware (Setup)</h3>
       <p>Open <b>Setup</b>. A panel that knows no Wi-Fi starts a hotspot of its own (<span class="mono">patternflow-</span> and four digits). <b>Look for new panels</b> finds those; <b>Bring them in</b> sends the hub onto each hotspot to give the panel the hub's Wi-Fi. While the hub is away, about ten seconds a panel, the panels already attached lose it and find it again, so do this before a show. Choose the ensemble's <span class="mono">firmware.bin</span> once on the right: a new panel running anything else gets it as it comes in, and attached panels can be updated with it (about twenty seconds each). Afterwards: place the panel on the Map, give it the set on Patterns. Before the doors open, <b>For the show</b> locks the panels' long-press menus, so a visitor turns the knobs and nothing else.</p>
       <p>A panel that knows another Wi-Fi in its reach (the room's) joins that and starts no hotspot, and the hub cannot see it. <b>Panels on this computer's Wi-Fi</b> is for those: with this computer on that same Wi-Fi and the USB cable to the hub, tick the panel (or add it by its name, <span class="mono">patternflow-</span> and four digits) and <b>Send them to the hub</b>.</p>
+      <p><b>Wi-Fi</b>, the first box there, moves the hub and its panels to the room's Wi-Fi: <b>Look around</b>, pick the network, type its password, <b>Move to the room's Wi-Fi</b>. A phone on that Wi-Fi can then open a panel's page (the address beside the panel) and send it a pattern while the ensemble plays. If that Wi-Fi does not work or goes away, the hub is back on its own hotspot by itself and the panels follow. It needs the USB cable to the hub.</p>
       <h3>Patterns</h3>
       <ol>
         <li>Open <b>Patterns</b> at the top.</li>

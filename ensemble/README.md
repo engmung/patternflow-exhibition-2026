@@ -101,7 +101,7 @@ Open [`console/index.html`](console/index.html) in Chrome or Edge, press **USB**
 
 That is done once. The browser remembers the port for this page, and from then on the console opens on the hub by itself: nothing to press, no port to pick. Opened before the hub is plugged in, it starts in the demo and leaves it for the hub when the cable goes in. A dot on **USB** says the hub is on the cable and the console is not on it; one press connects. **USB** pressed while connected asks for another port.
 
-Over Wi-Fi instead (the laptop on the hub's hotspot, or on the same router as the hub), press **Wi-Fi** and send the hub's address once: `192.168.66.1` on its hotspot, `pf-ensemble.local` on a router. From then on the console, opened with no hub on the cable, starts the demo and tries that address for about ten seconds. The top says **Demo · trying Wi-Fi** meanwhile. When the hub answers the console goes to it; when it does not, the demo goes on and the log line says so. A hub on the cable comes first, and **Demo** pressed by hand calls the try off.
+Over Wi-Fi instead (the laptop on the hub's hotspot, or on the room's Wi-Fi with the hub), press **Wi-Fi** and send the hub's address once: `192.168.66.1` on its hotspot, `pf-ensemble.local` on the room's Wi-Fi. From then on the console, opened with no hub on the cable, starts the demo and tries that address for about ten seconds. The top says **Demo · trying Wi-Fi** meanwhile. When the hub answers the console goes to it; when it does not, the demo goes on and the log line says so. A hub on the cable comes first, and **Demo** pressed by hand calls the try off.
 
 When the hub is lost (the cable out, the computer asleep, the hub restarted) the top says **Looking for the hub**, the page keeps what it last showed, greyed, and the console connects again when the port is back. Over Wi-Fi a dropped connection is opened again the same way. **Demo**, pressed by hand, keeps that tab in the demo until **USB** or **Wi-Fi** is pressed. **Help → Connecting** has the same in a table.
 
@@ -124,7 +124,29 @@ The **Setup** page does this from the console.
 
 A panel that already knows another Wi-Fi goes there and opens no hotspot. If this computer is on that Wi-Fi, **Panels on this computer's Wi-Fi** and **Send them to the hub** do the same job from the computer.
 
+A panel with a new ESP32-S3 module in it is a new panel to the hub. Bring it in like one and give it the old number and place. The two swap numbers. No scene knows the new module, so save the scenes again.
+
 [`tools/panels.py`](tools/panels.py) does all of this from a command line, for many panels at once. The Korean notes have its commands.
+
+#### On the room's Wi-Fi
+
+The hub's own hotspot needs nothing from the place you are in, and it has no internet. **Setup → Wi-Fi** moves the hub and its panels to a Wi-Fi that is there already. A phone on that Wi-Fi can then open a panel's page and send it a pattern from the community while the ensemble plays.
+
+1. Press **Look around** and pick the network, or type its name. The list is what the hub hears. The hub and the panels have 2.4 GHz only, so neither can join a network that is missing from it.
+2. Type the password and press **Move to the room's Wi-Fi**. The console gives the network to every panel, the hub goes there, and the panels follow.
+3. The address beside a panel opens its page.
+
+A pattern sent to a panel's page goes onto that panel only, and it can move the numbers of the patterns after it. Before the panels play together again, give them all one set ([step 5](#5-put-the-same-patterns-on-every-panel)).
+
+The hub keeps the network and starts on it from then on. It is back on its own hotspot without anybody doing anything, and the panels come after it, when that Wi-Fi
+
+- does not let it on (a wrong password),
+- has been gone for fifteen seconds, or
+- lets nobody hear a panel for a minute and a half. A guest network that keeps its devices apart looks like this.
+
+It stays there until you press the button again or the hub restarts. **Back to the hub's hotspot** is the way home by hand. A panel keeps the hub's hotspot as the network it starts from, and tries the room's when it does not find that.
+
+Only a console on the USB cable can move the hub. Everybody on the room's Wi-Fi can open the hub's console at `http://pf-ensemble.local/`, as they can open a panel's page, so use a Wi-Fi whose password you give to people you trust with that.
 
 ### 5. Put the same patterns on every panel
 
@@ -137,6 +159,8 @@ Put the rows in the order you want with ↑ and ↓, or drag them. ✕ takes a r
 On the right each panel says which patterns it holds now. Tick the panels and press **Install …**. Nothing is sent yet: the console first says how many panels it will empty, about how long that takes, and which pattern numbers will mean other patterns, with the scenes that call those numbers. **Empty and fill** then does it, and each ticked panel is emptied and filled with the set. The computer needs the internet for this, because the browser fetches the files and passes them through the hub.
 
 A scene keeps a pattern number for each panel, and so does a Program Change in a DAW's clip. After a set in another order, call each scene the console named, choose its patterns again and save it.
+
+A panel straight from the web flasher can refuse every pattern: its storage has never been formatted. Open the panel's `/patterns` page and press **Format** once, or use `patterns-push` of [`tools/panels.py`](tools/panels.py), which does it by itself. There is nothing on it to lose.
 
 The time is an estimate. Until one install has been timed in your browser it is a guess; after that the console goes by how long the last one took.
 
@@ -252,11 +276,14 @@ A panel's number is its MIDI channel. [`core/pfe_midi.h`](core/pfe_midi.h) is th
 
 ## Limits and known problems
 
-- **Keep pattern modules under about 40 KB.** A module has to fit in one free block of a panel's memory, and the image this tree builds, `ensemble v0.2.1` on Patternflow's `main` at commit `cd44a909` or later, leaves a block of 43 to 47 KB. When a set's largest module does not fit, **Install** stops with "Still not enough memory after a restart". Leaving the largest patterns out is the simple way round it. At the festival the panels ran `v0.2.0`, built from this repository at commit `386b8f9` against Patternflow `v3.12.0`, where the block is 54 to 57 KB.
+- **Keep pattern modules under about 40 KB.** A module has to fit in one free block of a panel's memory, and the image this tree builds, on Patternflow's `main` at commit `cd44a909` or later, leaves a block of 43 to 47 KB (measured with `ensemble v0.2.1`). When a set's largest module does not fit, **Install** stops with "Still not enough memory after a restart". Leaving the largest patterns out is the simple way round it. At the festival the panels ran `v0.2.0`, built from this repository at commit `386b8f9` against Patternflow `v3.12.0`, where the block is 54 to 57 KB.
+- **`JOINED` and an address stayed on the panels for a minute.** Patternflow writes that on the LEDs after a panel was handed a Wi-Fi, and up to `v0.2.1` a panel did it each time it found its way back to the hub by itself. `v0.2.2` is `v0.2.0` without it, and eight panels run it since 31 December 2026. The tree has the same change as `v0.2.3`, and that image has not been on a panel yet.
+- **A strong signal does not prove a good link.** One panel heard the hub at -38 dBm and answered 2 requests of 11, where three others answered all of theirs. An image that took the others 20 to 46 seconds had not gone through after five minutes. It was the same on two Wi-Fis and after a restart. With a new ESP32-S3 module the panel answered 12 of 12. If one panel is much slower than the rest, stop waiting and look at that panel.
 - **A scene saved in the last second and a half is not in flash yet.** The hub writes a change to its flash 1.5 seconds after it is made. Switch the hub off sooner than that and the change is gone.
 - **The hub has little memory to spare.** With eight panels attached about 60 KB is free. At an estimated 18 KB it still heard the panels and could no longer open a connection to one, and every pattern install failed with "The panel does not answer". When it is low the console's top bar says **Hub memory** in red; the figure is always among the hub's numbers, a press on that line away.
+- **Four browsers at a time on the hub's own page.** Each one takes some of that memory. With eight panels on, three of them and a few uploads used it all up and the hub restarted, and six that opened the page at the same moment left it deaf until it was restarted (28 December 2026). Now the page goes out to two browsers at a time and the next ones try again by themselves. While memory is short the consoles go without some lines. Since then the hub has come through six browsers opening the page at once, sixteen times in a row. A console on the USB cable is not one of the four.
 - **The hub's flash for settings is 20 KB.** The layout, the scenes and the node graph share it. The graphs that scenes keep share 4 KB between them. A graph of a dozen nodes is about 150 bytes.
-- **Eight panels on the hub's own hotspot.** The hotspot takes ten devices and its address server remembers eight. For more, the hub and the panels can all join an ordinary router (`HUB_STA_SSID` in `hub_secrets.h`), up to 24 panels. That mode has not been run on hardware.
+- **Eight panels on the hub's own hotspot.** The hotspot takes ten devices and its address server remembers eight. For more, move the hub and the panels to an ordinary router ([On the room's Wi-Fi](#on-the-rooms-wi-fi)), up to 24 panels. This was tried with eight panels on 28 December 2026. Everything was together again about a minute after the button. A laptop sent four of the panels a pattern at the same moment while the hub kept moving a knob on all eight and two more consoles were open. Each pattern was there in about a second, and every move arrived. A restarted hub had the eight back in 12 seconds. With two panels, a test build that could no longer find that Wi-Fi had everything on the hotspot again in 23 seconds. A phone and a router that really loses its power are still to be tried.
 - **A node graph's drawing lives in one browser.** Another browser can run the hub's graph and cannot show it. Export the drawing to move it.
 - **Installing patterns is slow.** Each file is one request, sent in pieces over USB serial and on over Wi-Fi. It gets there, and it takes a while.
 - **Only Chrome and Edge.** The USB console needs Web Serial.

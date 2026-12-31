@@ -9,8 +9,8 @@
 #define HUB_AP_SSID "PatternflowEnsemble"
 #define HUB_AP_PASS "change-this-password"   // 8 to 63 characters
 
-// Router mode: uncomment both and the hub joins this network instead of
-// opening a hotspot. The panels join the same router and find the hub by
-// themselves. Use it from about ten panels on (see platformio.ini).
+// The room's Wi-Fi, for a hub that starts on it without ever having been
+// told by a console. Leave this alone and use the console's Setup page: it
+// gives the network to the panels as well.
 // #define HUB_STA_SSID "venue-router"
 // #define HUB_STA_PASS "its-password"

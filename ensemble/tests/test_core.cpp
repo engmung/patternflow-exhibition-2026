@@ -10,6 +10,7 @@
 #include "../core/pfe_sim.h"
 #include "../core/pfe_midi.h"
 #include "../core/pfe_relay.h"
+#include "../core/pfe_air.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2882,6 +2883,223 @@ static void testSceneNodes() {
   CHECK(sim->conductor().sceneUsed(2) && !sim->graph().kept(2));
 }
 
+// ── Which Wi-Fi the hub is on (pfe_air.h) ───────────────────────────────
+// A radio in a place with networks that come and go. Getting on takes 3 s,
+// a wrong password fails after 4 s, a network that is not there after 2 s.
+struct FakeRadio : AirRadio {
+  std::string place, word;       // the one network here, "" for none, and its password
+  bool own = false;
+  std::string on, tryName, tryWord;
+  bool at = false;               // on `on`, or would be if it were there
+  uint32_t due = 0;
+  uint8_t failed = 0, why = 0, refusal = 15;       // what a wrong password looks like here
+  int opened = 0, closedOff = 0; // times the hotspot was opened; times it was closed with nothing else to be on
+  void openOwn() override { own = true; opened++; at = false; tryName.clear(); }
+  void closeOwn() override { if (!linked()) closedOff++; own = false; }
+  void join(const char* ssid, const char* pass) override {
+    tryName = ssid; tryWord = pass; at = false; failed = why = 0; arm();
+  }
+  void leave() override { at = false; tryName.clear(); }
+  bool linked() override { return at && on == place; }
+  uint8_t fails() override { return failed; }
+  uint8_t reason() override { return why; }
+  void arm() { due = T + (tryName != place ? 2000 : tryWord != word ? 4000 : 3000); }
+  void step() {
+    if (tryName.empty() || at || (int32_t)(T - due) < 0) return;
+    if (tryName == place && tryWord == word) { at = true; on = tryName; return; }
+    failed++;
+    why = tryName != place ? AIR_NOT_HEARD : refusal;
+    arm();
+  }
+};
+static FakeRadio airRadio;
+static Air* air = nullptr;
+static void airNew(const char* place, const char* word) {
+  airRadio = FakeRadio();
+  airRadio.place = place;
+  airRadio.word = word;
+  delete air;
+  air = new Air();
+  T = 0xFFFFF000u;               // the clock wraps four seconds in
+  air->begin(&airRadio, Air::Times(), T);
+}
+// `panels`: how many the hub hears while it is on its hotspot, and on the room's Wi-Fi.
+static void airRun(uint32_t ms, int onOwn = 2, int onRoom = 2) {
+  for (uint32_t t = 0; t < ms; t += 100) {
+    T += 100;
+    airRadio.step();
+    air->tick(T, air->where() == Air::OWN ? onOwn : air->where() == Air::ROOM ? onRoom : 0);
+  }
+}
+static std::string airLine() {
+  char buf[700];
+  Out o(buf, sizeof(buf));
+  air->write(o, "PatternflowEnsemble", "192.168.66.1");
+  return o.overflow ? "" : o.buf;
+}
+static bool airSays(const char* what) { return airLine().find(what) != std::string::npos; }
+
+static void testAir() {
+  g_test = "air";
+  // A hub that knows nothing but its hotspot: silent for twelve seconds, then up for good.
+  airNew("venue", "12345678");
+  air->start(T);
+  airRun(11900);
+  CHECK(!airRadio.own && air->where() == Air::NOWHERE);
+  airRun(200);
+  CHECK(airRadio.own && air->where() == Air::OWN);
+  airRun(600000);
+  CHECK(airRadio.own && airRadio.opened == 1 && !air->takeDirty());
+
+  // Sent to the room's Wi-Fi: beside the hotspot until it is on it, and kept once a panel is there.
+  air->takeChanged();
+  CHECK(air->toRoom("venue", "12345678", 2, T) == nullptr);
+  CHECK(air->trying() && airRadio.own && airSays("\"try\":1"));
+  airRun(2900);
+  CHECK(airRadio.own);
+  airRun(200);
+  CHECK(air->where() == Air::ROOM && !airRadio.own && airRadio.closedOff == 0);
+  CHECK(airSays("\"at\":\"room\"") && airSays("\"wait\":1") && !air->takeDirty());
+  airRun(3000);                                  // what still counts as here from the hotspot is no panel on this Wi-Fi
+  CHECK(!air->takeDirty());
+  airRun(3000);
+  CHECK(air->takeDirty() && air->startsThere() && !airSays("wait"));
+  CHECK(!strcmp(air->keptSsid(), "venue") && !strcmp(air->keptPass(), "12345678"));
+  CHECK(!airSays("12345678"));                   // no password in what everybody reads
+  airRun(600000);
+  CHECK(air->where() == Air::ROOM && airRadio.opened == 1);
+
+  // It stutters: nothing. It goes away: the hotspot. It comes back: not in the middle of a show.
+  airRadio.place = "";
+  airRun(12000);
+  airRadio.place = "venue";
+  airRun(30000);
+  CHECK(air->where() == Air::ROOM && airRadio.opened == 1);
+  airRadio.place = "";
+  airRun(14800);
+  CHECK(air->where() == Air::ROOM);
+  airRun(400);
+  CHECK(air->where() == Air::OWN && airRadio.own && airSays("it went away") && airSays("\"not\":\"venue\""));
+  airRadio.place = "venue";
+  airRun(900000);
+  CHECK(air->where() == Air::OWN && air->startsThere() && !air->takeDirty());
+  // Called back there by the console, which need not say the name or the password again.
+  CHECK(air->toRoom(nullptr, nullptr, 2, T) == nullptr);
+  airRun(10000);
+  CHECK(air->where() == Air::ROOM && !airSays("\"m\":"));
+  // And home, from now on.
+  air->toOwn();
+  CHECK(air->where() == Air::OWN && airRadio.own && air->takeDirty() && !air->startsThere());
+  CHECK(!strcmp(air->keptSsid(), "venue"));
+  air->forget();
+  CHECK(air->takeDirty() && !air->keptSsid()[0] && !air->keptPass()[0]);
+  CHECK(air->toRoom(nullptr, nullptr, 2, T) != nullptr);
+
+  // A wrong password: the hotspot never closes, and nothing is kept.
+  const int opened = airRadio.opened;
+  CHECK(air->toRoom("venue", "87654321", 2, T) == nullptr);
+  airRun(13000);
+  CHECK(air->where() == Air::OWN && !air->trying() && airRadio.own && airRadio.opened == opened);
+  CHECK(airSays("did not take the password") && !air->takeDirty() && !air->startsThere());
+  // Not there, or 5 GHz only.
+  CHECK(air->toRoom("venue-5G", "12345678", 2, T) == nullptr);
+  airRun(7000);
+  CHECK(!air->trying() && airSays("2.4 GHz only") && airRadio.opened == opened);
+  // A second try before the first is over is the one that counts.
+  CHECK(air->toRoom("venue-5G", "12345678", 2, T) == nullptr);
+  airRun(1000);
+  CHECK(air->toRoom("venue", "12345678", 2, T) == nullptr);
+  airRun(10000);
+  CHECK(air->where() == Air::ROOM);
+  // From one room's Wi-Fi to another, which is not there: the hotspot.
+  CHECK(air->toRoom("elsewhere", "12345678", 2, T) == nullptr);
+  CHECK(air->where() == Air::NOWHERE && air->trying());
+  airRun(7000);
+  CHECK(air->where() == Air::OWN && airRadio.own && !strcmp(air->keptSsid(), "venue"));
+  // Home while it is still trying.
+  CHECK(air->toRoom("venue", "12345678", 2, T) == nullptr);
+  air->toOwn();
+  airRun(10000);
+  CHECK(air->where() == Air::OWN && !air->trying() && airRadio.own);
+
+  // A guest network that keeps its devices apart: no panel is heard, so back, and it is not kept.
+  airNew("guest", "");
+  air->start(T);
+  airRun(13000);
+  CHECK(air->toRoom("guest", "", 8, T) == nullptr);
+  airRun(4000, 8, 0);
+  CHECK(air->where() == Air::ROOM);
+  airRun(88000, 8, 0);
+  CHECK(air->where() == Air::ROOM);
+  airRun(3000, 8, 0);
+  CHECK(air->where() == Air::OWN && airSays("no panel was heard there") && !air->takeDirty() && !air->startsThere());
+  // With no panel switched on there is nobody to wait for.
+  CHECK(air->toRoom("guest", "", 0, T) == nullptr);
+  airRun(200000, 0, 0);
+  CHECK(air->where() == Air::ROOM && air->takeDirty());
+
+  // A start with the room's Wi-Fi kept: straight there, the hotspot never up.
+  airNew("venue", "12345678");
+  air->keep("venue", "12345678", true);
+  air->start(T);
+  airRun(3200, 0, 0);
+  CHECK(air->where() == Air::ROOM && airRadio.opened == 0 && !air->takeDirty());
+  airRun(300000, 0, 0);
+  CHECK(air->where() == Air::ROOM && airRadio.opened == 0);
+
+  // The router starts slower than the hub does: the hotspot meanwhile, and over once it is up.
+  airNew("", "12345678");
+  air->keep("venue", "12345678", true);
+  air->start(T);
+  airRun(11900);
+  CHECK(air->where() == Air::NOWHERE && !airRadio.own);
+  airRun(300);
+  CHECK(air->where() == Air::OWN && airSays("\"look\":1"));
+  airRun(80000);
+  airRadio.place = "venue";
+  airRun(36000);
+  CHECK(air->where() == Air::ROOM && !air->takeDirty());
+  // It never comes: looked for five minutes and no longer.
+  airNew("", "");
+  air->keep("venue", "12345678", true);
+  air->start(T);
+  airRun(290000);
+  CHECK(airSays("\"look\":1"));
+  airRun(20000);
+  CHECK(!airSays("look") && air->where() == Air::OWN);
+  airRadio.place = "venue";
+  airRadio.word = "12345678";
+  airRun(600000);
+  CHECK(air->where() == Air::OWN && airRadio.opened == 1);
+  // Its password was changed: asked once.
+  airNew("venue", "changed!");
+  air->keep("venue", "12345678", true);
+  air->start(T);
+  airRun(20000);
+  CHECK(air->where() == Air::OWN && !airSays("look") && airSays("did not take the password"));
+  // The same from an access point that says nothing to a wrong password.
+  airNew("venue", "changed!");
+  airRadio.refusal = 2;
+  air->keep("venue", "12345678", true);
+  air->start(T);
+  airRun(20000);
+  CHECK(air->where() == Air::OWN && !airSays("look") && airSays("Is the password right?"));
+
+  // What cannot be a network's name or password.
+  CHECK(air->toRoom("a-name-that-is-longer-than-32-bytes", "12345678", 0, T) != nullptr);
+  CHECK(air->toRoom("venue", "short", 0, T) != nullptr);
+  CHECK(air->toRoom("other", nullptr, 0, T) != nullptr);
+  CHECK(!air->trying());
+  // The longest line there is fits one line of the hub's (HUB_LINE_MAX 1100), quotes and all.
+  airNew("", "");
+  const std::string worst(32, '"');
+  CHECK(air->toRoom(worst.c_str(), "12345678", 0, T) == nullptr);
+  airRun(8000);
+  CHECK(!airLine().empty());
+  delete air;
+  air = nullptr;
+}
+
 int main() {
   testCodec();
   testFollower();
@@ -2904,6 +3122,7 @@ int main() {
   testK4AsKnob();
   testManyPanels();
   testRelay();
+  testAir();
   testNames();
   testSolo();
   testGraph();
