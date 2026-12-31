@@ -45,6 +45,7 @@
 #include "../../src/core_encoders.h"   // InputFrame, btn1..btn4
 #include "../../src/core_sleep.h"      // PatternflowSleep::isSleeping()
 #include "../../src/core_ui_text.h"    // PatternflowUiText
+#include "../../src/core_banner.h"     // PatternflowBanner: words on the LEDs
 #include "../../src/core_wifi.h"       // PatternflowWifi: the saved networks, and a join
 
 #include "pfe_follower.h"
@@ -189,6 +190,10 @@ inline void comeHome(uint32_t now) {
   homeAtMs = now;
   homeTries++;
   PatternflowWifi::applyCredentials(ssid, pass);
+  // Nobody asked for this, so nobody is told. The core writes on the LEDs how
+  // a join went, "JOINED 192.168..." for a minute, and every panel did so
+  // each time it came back to its hub by itself (2026-12-31).
+  PatternflowWifi::joinState = PatternflowWifi::JOIN_NONE;
 }
 
 // Whatever the engine has to say, to the hub - or, while no hub is known,
@@ -253,6 +258,13 @@ inline void loop(const PFFeatureFrame& frame) {
   }
   flush(now);
   comeHome(now);
+
+  // A network that a person did hand over is announced the same way. With its
+  // hub the panel has said enough: the console shows it, address and all.
+  if (engine.linked(now) && PatternflowBanner::active() &&
+      strncmp(PatternflowBanner::message(), "JOINED ", 7) == 0) {
+    PatternflowBanner::clear();
+  }
 
   if (engine.rebootRequested() && !rebootArmed) {
     rebootArmed = true;

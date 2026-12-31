@@ -245,6 +245,13 @@ int main() {
   CHECK(stub::joins.size() == 1);
   CHECK(!stub::joins.empty() && stub::joins[0].ssid == "PatternflowEnsemble" && stub::joins[0].pass == "hub-pass");
   CHECK(stub::serial.find("no hub on \"Studio\" - trying \"PatternflowEnsemble\" again") != std::string::npos);
+  // Its own idea: the core has nothing to write on the LEDs about it.
+  CHECK(PatternflowWifi::joinState == PatternflowWifi::JOIN_NONE);
+  // With no hub to hear, the address a phone needs stays on the LEDs.
+  PatternflowBanner::show("JOINED 10.0. 0.5", 60000);
+  frames(60);
+  CHECK(PatternflowBanner::active());
+  PatternflowBanner::clear();
   // The hub's network is not there yet; the core goes back to the studio.
   PatternflowWifi::activeSsid = "Studio";
   frames(30000 / 16);
@@ -261,6 +268,15 @@ int main() {
   hubUp = true;
   frames(60);
   CHECK(hub.panel(me).online);
+  // Handed the network by a person: gone as soon as the hub is heard.
+  // Other words are not the ensemble's to take away.
+  PatternflowBanner::show("JOINED 192.168. 66.5", 60000);
+  frames(2);
+  CHECK(!PatternflowBanner::active());
+  PatternflowBanner::show("HELLO", 60000);
+  frames(2);
+  CHECK(PatternflowBanner::active());
+  PatternflowBanner::clear();
   frames(70000 / 16);
   CHECK(stub::joins.size() == 2);
 

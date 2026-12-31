@@ -17,6 +17,9 @@ inline String savedPasses[MAX_NETWORKS];
 inline int savedCountValue = 0;
 inline int bootIdx = 0;
 inline String activeSsid;
+// How the join a person asked for went. The core writes it on the LEDs.
+enum JoinState : uint8_t { JOIN_NONE = 0, JOIN_TRYING, JOIN_OK, JOIN_FAILED };
+inline JoinState joinState = JOIN_NONE;
 
 inline int savedCount() { return savedCountValue; }
 inline const String& savedSsid(int i) { return savedSsids[i]; }
@@ -25,5 +28,6 @@ inline const String& currentSsid() { return activeSsid; }
 inline void applyCredentials(const String& ssid, const String& pass) {
   stub::joins.push_back({ssid.c_str(), pass.c_str()});
   activeSsid = ssid;
+  joinState = JOIN_TRYING;
 }
 }  // namespace PatternflowWifi
